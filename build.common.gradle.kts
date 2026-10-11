@@ -161,6 +161,7 @@ tasks.withType<Copy>().matching { it.name == "processResources" }.configureEach 
         "forge_version_range" to "[47,)",
         "minecraft_version_range" to "[$minecraftVersion,)",
     )
+    inputs.property("modVersion",modVersion)
 
     filesMatching(listOf("fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml")) {
         expand(props)
