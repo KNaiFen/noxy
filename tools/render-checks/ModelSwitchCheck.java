@@ -111,6 +111,9 @@ public class ModelSwitchCheck {
                         sampler.invoke(rf.get(natural),atlas,1024,1024);
                         int leafFlags=natural.renderToOutput(state,buffer);
                         if((leafFlags&8)==0||(leafFlags&4)!=0)throw new AssertionError("Natural leaves must use cutout");
+                        var leafAlphas=new TreeSet<Integer>();
+                        for(int i=0;i<16*16*6;i++)leafAlphas.add((MemoryUtil.memGetInt(buffer+i*8)>>>24)&255);
+                        if(!leafAlphas.equals(new TreeSet<>(List.of(0,255))))throw new AssertionError("Vanilla leaf holes lost: "+leafAlphas);
                         if(bakery.naturalLeaves)throw new AssertionError("Active bakery changed with mutable config");
                     }finally{natural.free();me.cortex.voxy.client.config.VoxyConfig.CONFIG.naturalLeaves=false;}
                 }

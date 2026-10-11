@@ -10,3 +10,5 @@ Noxy 的九项模型修复与渲染优化见 [配置与迁移验证](../docs/nox
 自 `0.2.15-beta-noxy.3` 起原生包含 Voxy Shadows 的远近地形阴影、Photon 接口和重载管理；请移除独立 `voxy-shadows` JAR。使用阴影需要 Oculus/Iris 与配套光影包，普通渲染无需它们。配置及验收边界见 [阴影迁移](../docs/noxy/shadows-migration-validation.md)。
 
 `0.2.15-beta-noxy.4` 修复迁移组合审查发现的空查询及邻接网格竞态、渲染器重建后的近景遮挡恢复、光影采样器泄漏；实现与验证见 [修复记录](../docs/noxy/integration-fix-plan.md)。
+
+`0.2.15-beta-noxy.5` 合并群系颜色表重建，按就绪模型 ID 唤醒网格，并将预算上传后的映射发布与唤醒交给模型工作线程。模型等待／上传预算仍默认关闭；需要限制上传长帧时建议成对开启。新增默认关闭的“自然树叶”选项，阴影仍使用简化实心轮廓；实测范围与消融结果见 [客户端优化执行记录](../docs/noxy/client-optimization-implementation.md)。
