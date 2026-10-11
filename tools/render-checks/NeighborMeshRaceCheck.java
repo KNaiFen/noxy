@@ -123,6 +123,19 @@ public class NeighborMeshRaceCheck {
             long latest=coverage.neighborMeshGeneration(center,face);
             if(latest==expected||(latest&1)!=0)throw new AssertionError("Facing write not published");
         }
+        // Lighting-only voxels still carry children and their own race stamp. Do
+        // not use child occupancy as a proxy for the actual geometry being empty.
+        for(int i=0;i<32768;i++)section._unsafeGetRawDataArray()[i]=Mapper.airWithLight((byte)i);
+        section._unsafeSetNonEmptyChildren((byte)255);
+        var empty=factory.generateMesh(section);
+        if(!empty.isEmpty()||!empty.isCurrent()||empty.childExistence!=(byte)255)throw new AssertionError("Lighting-only children");
+        coverage.meshBegin(0,0,0,1);
+        section._unsafeGetRawDataArray()[32767]=stone;
+        coverage.meshEnd(0,0,0,1);
+        if(empty.isCurrent())throw new AssertionError("Air shortcut certified a concurrent write");
+        var lastVoxel=factory.generateMesh(section);
+        if(lastVoxel.isEmpty())throw new AssertionError("Last voxel was omitted");
+        empty.free();lastVoxel.free();
         factory.free();neighbor.release();
         field(WorldSection.class,"tracker").set(section,null);section.release();coverage.closeUnconfirmed();
         System.out.println("NEIGHBOR_MESH_RACE_PASS six faces preserved after late/cached results; all axes/LODs; storage generation unchanged");

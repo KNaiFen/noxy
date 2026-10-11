@@ -264,6 +264,8 @@ public class RenderDataFactory {
 
                 neighborAcquireMskAndFlags |= getNeighborMsk(notEmpty, i);
                 neighborAcquireMskAndFlags |= opaque!=0?(1<<6):0;
+                neighborAcquireMskAndFlags |= fluid!=0?(1<<7):0;
+                neighborAcquireMskAndFlags |= nonOpaque!=0?(1<<8):0;
 
                 opaque = 0;
                 notEmpty = 0;
@@ -861,16 +863,20 @@ public class RenderDataFactory {
         }
     }
 
-    private void generateYZFaces() {
+    private void generateYZFaces(int flags) {
         for (int axis = 0; axis < 2; axis++) {//Y then Z
             this.blockMesher.axis = axis;
 
-            this.generateYZOpaqueInnerGeometry(axis);
-            this.generateYZOpaqueOuterGeometry(axis);
+            if ((flags & 1) != 0) {
+                this.generateYZOpaqueInnerGeometry(axis);
+                this.generateYZOpaqueOuterGeometry(axis);
+            }
 
-            this.generateYZFluidInnerGeometry(axis);
-            this.generateYZFluidOuterGeometry(axis);
-            if (CHECK_NEIGHBOR_FACE_OCCLUSION) {
+            if ((flags & 2) != 0) {
+                this.generateYZFluidInnerGeometry(axis);
+                this.generateYZFluidOuterGeometry(axis);
+            }
+            if (CHECK_NEIGHBOR_FACE_OCCLUSION && (flags & 4) != 0) {
                 this.generateYZNonOpaqueInnerGeometry(axis);
                 this.generateYZNonOpaqueOuterGeometry(axis);
             }
@@ -1608,21 +1614,24 @@ public class RenderDataFactory {
         }
     }
 
-    private void generateXFaces() {
-        this.generateXOpaqueInnerGeometry();
-        this.generateXOuterOpaqueGeometry();
+    private void generateXFaces(int flags) {
+        if ((flags & 1) != 0) {
+            this.generateXOpaqueInnerGeometry();
+            this.generateXOuterOpaqueGeometry();
 
-        for (var mesher : this.xAxisMeshers) {
-            mesher.finish();
+            for (var mesher : this.xAxisMeshers) {
+                mesher.finish();
+            }
         }
+        if ((flags & 2) != 0) {
+            this.generateXInnerFluidGeometry();
+            this.generateXOuterFluidGeometry();
 
-        this.generateXInnerFluidGeometry();
-        this.generateXOuterFluidGeometry();
-
-        for (var mesher : this.xAxisMeshers) {
-            mesher.finish();
+            for (var mesher : this.xAxisMeshers) {
+                mesher.finish();
+            }
         }
-        if (CHECK_NEIGHBOR_FACE_OCCLUSION) {
+        if (CHECK_NEIGHBOR_FACE_OCCLUSION && (flags & 4) != 0) {
             this.generateXNonOpaqueInnerGeometry();
             this.generateXNonOpaqueOuterGeometry();
 
@@ -1689,6 +1698,14 @@ public class RenderDataFactory {
         var mesh=generateMesh0(section,coverage);mesh.stamp(coverage,generation);return mesh;
     }
     private BuiltSection generateMesh0(WorldSection section, me.cortex.voxy.common.world.remote.CoverageStore coverage) {
+        // Lighting-only sections have no geometry. Keep their data and child/snapshot
+        // semantics, but avoid preparing 32K models and running every face mesher.
+        boolean air = true;
+        for (long voxel : section._unsafeGetRawDataArray()) {
+            if (!Mapper.isAir(voxel)) { air = false; break; }
+        }
+        if (air) return BuiltSection.emptyWithChildren(section.key,
+                me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(section, true));
         //TODO: FIXME: because of the exceptions that are thrown when aquiring modelId
         // this can result in the state of all block meshes and well _everything_ from being incorrect
         //THE EXCEPTION THAT THIS THROWS CAUSES MAJOR ISSUES
@@ -1751,8 +1768,8 @@ public class RenderDataFactory {
         }
 
         try {
-            this.generateYZFaces();
-            this.generateXFaces();
+            this.generateYZFaces(flags);
+            this.generateXFaces(flags);
         } catch (IdNotYetComputedException e) {
             e.auxBitMsk = neighborMsk;
             e.auxData = this.neighboringFaces;
