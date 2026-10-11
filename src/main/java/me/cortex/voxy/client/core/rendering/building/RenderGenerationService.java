@@ -140,6 +140,10 @@ public class RenderGenerationService {
         //long time = BuiltSection.getTime();
         boolean shouldFreeSection = true;
 
+        // A null lookup is a snapshot too: never stamp it with a later write's generation.
+        var coverage = task.section == null ? this.world.getCoverage() : null;
+        if (coverage != null) coverage.prepareMesh(task.position);
+        long lookupGeneration = coverage == null ? 0 : coverage.meshGeneration(task.position);
         WorldSection section;
         if (task.section == null) {
             section = this.acquireSection(task.position);
@@ -161,8 +165,7 @@ public class RenderGenerationService {
         if (section == null) {
             if (this.resultConsumer != null) {
                 var empty=BuiltSection.empty(task.position);
-                var coverage=this.world.getCoverage();
-                if(coverage!=null&&coverage.remote()){coverage.prepareMesh(task.position);empty.stamp(coverage,coverage.meshGeneration(task.position));}
+                empty.stamp(coverage, lookupGeneration);
                 this.resultConsumer.accept(empty);
             }
             return;
