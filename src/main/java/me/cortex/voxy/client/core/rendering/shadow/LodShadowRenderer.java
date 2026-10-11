@@ -1,6 +1,7 @@
 package me.cortex.voxy.client.core.rendering.shadow;
 
 import me.cortex.voxy.client.core.rendering.Viewport;
+import me.cortex.voxy.client.core.IGetVoxyRenderSystem;
 import me.cortex.voxy.client.mixin.sodium.AccessorSodiumWorldRenderer;
 import me.cortex.voxy.client.mixin.sodium.AccessorRenderSectionManager;
 import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
@@ -97,6 +98,8 @@ public final class LodShadowRenderer {
     private final Cascade supplemental;
     private GlBuffer builtMask;
     private IntBuffer builtBits;
+    private long builtRevision = -1;
+    private int builtMinX, builtMinZ, builtWidth;
     private final GlBuffer maskUniform = new GlBuffer(48);
     private final GlBuffer commands = new GlBuffer(20L * MAX_SECTIONS);
     private final GlBuffer count = new GlBuffer(4);
@@ -377,14 +380,20 @@ public final class LodShadowRenderer {
         int height = mc.level.getSectionsCount();
         int words = (height + 31) / 32;
         int length = width * width * words;
+        int minX = ((int)Math.floor(camera.cameraX) >> 4) - radius;
+        int minZ = ((int)Math.floor(camera.cameraZ) >> 4) - radius;
+        long revision = ((IGetVoxyRenderSystem)mc.levelRenderer).voxy$getRenderSystem().chunkBoundRenderer.getSectionRevision();
+        float ordinaryRadius = Math.max(0, Math.min(nativeRadius, ShadowRenderer.renderDistance * 16) - 16);
+        // The accepted near meshes change only through the existing section-info
+        // notifications. Camera motion within the same section leaves this mask intact.
+        if (this.builtBits != null && this.builtRevision == revision && this.builtMinX == minX
+                && this.builtMinZ == minZ && this.builtWidth == width && this.ordinaryRadius == ordinaryRadius) return;
         if (this.builtBits == null || this.builtBits.capacity() != length) {
             if (this.builtBits != null) { MemoryUtil.memFree(this.builtBits); this.builtMask.free(); }
             this.builtBits = MemoryUtil.memAllocInt(length);
             this.builtMask = new GlBuffer(length * 4L);
         }
         MemoryUtil.memSet(MemoryUtil.memAddress(this.builtBits), 0, length * 4L);
-        int minX = ((int)Math.floor(camera.cameraX) >> 4) - radius;
-        int minZ = ((int)Math.floor(camera.cameraZ) >> 4) - radius;
         var manager = ((AccessorSodiumWorldRenderer)SodiumWorldRenderer.instance()).getRenderSectionManager();
         var sections = ((AccessorRenderSectionManager)manager).getSections();
         this.builtSectionCount = 0;
@@ -404,9 +413,13 @@ public final class LodShadowRenderer {
         MemoryUtil.memPutInt(ptr + 16, height);
         MemoryUtil.memPutInt(ptr + 20, words);
         // Only remove casters inside the ordinary shadow's guaranteed central range.
-        this.ordinaryRadius = Math.max(0, Math.min(nativeRadius, ShadowRenderer.renderDistance * 16) - 16);
+        this.ordinaryRadius = ordinaryRadius;
         MemoryUtil.memPutFloat(ptr + 32, this.ordinaryRadius);
         UploadStream.INSTANCE.commit();
+        this.builtRevision = revision;
+        this.builtMinX = minX;
+        this.builtMinZ = minZ;
+        this.builtWidth = width;
     }
 
     public void addDebug(List<String> lines) {

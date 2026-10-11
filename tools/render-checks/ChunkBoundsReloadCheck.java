@@ -37,9 +37,11 @@ public class ChunkBoundsReloadCheck {
         var section=new BuiltSection();field(RenderSection.class,"built").setBoolean(section,true);field(RenderSection.class,"flags").setInt(section,1);
         long pos=SectionPos.asLong(1,0,2);
         var old=renderer();old.restoreSections(level,List.of(section));
+        if(old.getSectionRevision()!=1)throw new AssertionError("Initial mask revision");
         var restored=renderer();restored.restoreSections(level,List.of(section));
         if(!set(old,"addQueue").contains(pos)||!set(restored,"addQueue").contains(pos))throw new AssertionError("Existing terrain not restored");
         set(restored,"addQueue").clear();restored.updateSection(level,section);
+        if(restored.getSectionRevision()!=2)throw new AssertionError("Mesh update did not invalidate shadow mask");
         if(!set(restored,"addQueue").isEmpty())throw new AssertionError("Unchanged solid duplicated");
         section.opaque=false;restored.updateSection(level,section);
         if(!set(restored,"remQueue").contains(pos)||set(restored,"solidSections").contains(pos))throw new AssertionError("Nonempty partial section not removed");
@@ -50,6 +52,7 @@ public class ChunkBoundsReloadCheck {
         field(RenderSection.class,"built").setBoolean(section,true);section.opaque=false;
         restored.restoreSections(level,List.of(section));if(!set(restored,"solidSections").isEmpty())throw new AssertionError("Partial terrain restored as solid");
         section.opaque=true;restored.restoreSections(level,List.of(section));restored.reset();
+        if(restored.getSectionRevision()!=8)throw new AssertionError("Reset did not invalidate shadow mask");
         for(String name:List.of("addQueue","remQueue","solidSections"))if(!set(restored,name).isEmpty())throw new AssertionError("Reset retained "+name);
         System.out.println("CHUNK_BOUNDS_RELOAD_PASS existing sections restored; solid/partial/unload transitions; no duplicates; reset clears pending state");
     }

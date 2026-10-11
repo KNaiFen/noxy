@@ -49,6 +49,9 @@ public class ChunkBoundRenderer {
     private final LongOpenHashSet addQueue = new LongOpenHashSet();
     private final LongOpenHashSet remQueue = new LongOpenHashSet();
     private final LongOpenHashSet solidSections = new LongOpenHashSet();
+    private long sectionRevision;
+
+    public long getSectionRevision() { return this.sectionRevision; }
 
     private final AbstractRenderPipeline pipeline;
     public ChunkBoundRenderer(AbstractRenderPipeline pipeline) {
@@ -91,6 +94,7 @@ public class ChunkBoundRenderer {
     }
 
     public void updateSection(ClientLevel level, RenderSection section) {
+        this.sectionRevision++;
         int x = section.getChunkX(), y = section.getChunkY(), z = section.getChunkZ();
         long pos = SectionPos.asLong(x, y, z);
         boolean solid = section.isBuilt() && !section.isDisposed() && section.getFlags() != 0
@@ -283,6 +287,7 @@ public class ChunkBoundRenderer {
     }
 
     public void reset() {
+        this.sectionRevision++;
         this.chunk2idx.clear();
         this.addQueue.clear();
         this.remQueue.clear();
