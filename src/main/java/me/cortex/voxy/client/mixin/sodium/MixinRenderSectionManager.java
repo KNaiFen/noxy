@@ -16,9 +16,6 @@ import net.caffeinemc.mods.sodium.client.render.chunk.map.ChunkTrackerHolder;
 import net.caffeinemc.mods.sodium.client.render.chunk.translucent_sorting.SortBehavior;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
-import net.minecraft.core.BlockPos;
-import java.util.HashSet;
-import java.util.Set;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -34,35 +31,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value = RenderSectionManager.class, remap = false)
 public class MixinRenderSectionManager {
     @Shadow(aliases = "world") @Final private ClientLevel level;
-    @Unique private final Set<Long> voxy$nonSolidBounds=new HashSet<>();
     @Inject(method="updateSectionInfo",at=@At("TAIL"))
     private void voxy$solidBounds(RenderSection section,BuiltSectionInfo info,CallbackInfo ci){
         var renderer=((IGetVoxyRenderSystem)(Object)net.minecraft.client.Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
-        if(renderer==null)return;
-        int chunkX=section.getChunkX(),sectionY=section.getChunkY(),chunkZ=section.getChunkZ();
-        long pos=SectionPos.asLong(chunkX,sectionY,chunkZ);
-        if(section.getFlags()==0){voxy$nonSolidBounds.remove(pos);return;}
-        var blocks=level.getChunkSource().getChunk(chunkX,chunkZ,ChunkStatus.FULL,false)
-                .getSections()[level.getSectionIndexFromSectionY(sectionY)];
-        var blockPos=new BlockPos.MutableBlockPos();
-        boolean solid=true;
-        // Voxy's depth box covers all 16^3 blocks, including air above land.
-        // Only a completely opaque section can safely contribute that box.
-        outer: for(int y=0;y<16;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
-            if(!blocks.getBlockState(x,y,z).isSolidRender(level,blockPos.set((chunkX<<4)+x,(sectionY<<4)+y,(chunkZ<<4)+z))){
-                solid=false;break outer;
-            }
-        }
-        if(!solid){
-            if(voxy$nonSolidBounds.add(pos))renderer.chunkBoundRenderer.removeSection(pos);
-        }else if(voxy$nonSolidBounds.remove(pos)){
-            renderer.chunkBoundRenderer.addSection(pos);
-        }
-    }
-
-    @Inject(method="onSectionRemoved",at=@At("HEAD"))
-    private void voxy$removeNonSolidBound(int x,int y,int z,CallbackInfo ci){
-        voxy$nonSolidBounds.remove(SectionPos.asLong(x,y,z));
+        if(renderer!=null)renderer.chunkBoundRenderer.updateSection(this.level,section);
     }
 
 
@@ -207,14 +179,7 @@ public class MixinRenderSectionManager {
             x-=sector<<10;
             y+=16+(256-32-sector*30);
         }
-        long pos = SectionPos.asLong(x,y,z);
-        if (wasBuilt) {//Remove
-            //TODO: on chunk remove do ingest if is surrounded by built chunks (or when the tracker says is ok)
-
-            system.chunkBoundRenderer.removeSection(pos);
-        } else {//Add — chunk newly built for the first time
-            system.chunkBoundRenderer.addSection(pos);
-
+        if (!wasBuilt) {//Chunk newly built for the first time
             // FIX: ingest newly explored chunks here, where Sodium has already compiled
             // the geometry and lighting is guaranteed to be available. The onChunkAdded
             // hook fires too early (before lighting arrives for freshly generated chunks).

@@ -175,6 +175,17 @@ public class VoxyRenderSystem {
             }
 
             this.chunkBoundRenderer = new ChunkBoundRenderer(this.pipeline);
+            var sodium = net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer.instanceNullable();
+            if (sodium != null) {
+                var manager = ((me.cortex.voxy.client.mixin.sodium.AccessorSodiumWorldRenderer) sodium).getRenderSectionManager();
+                if (manager != null) {
+                    var sections = (me.cortex.voxy.client.mixin.sodium.AccessorRenderSectionManager) manager;
+                    // During world transitions the old Sodium manager can still be attached.
+                    if (sections.voxy$getLevel() == Minecraft.getInstance().level) {
+                        this.chunkBoundRenderer.restoreSections(sections.voxy$getLevel(), sections.getSections().values());
+                    }
+                }
+            }
 
             Logger.info("Voxy render system created with " + this.geometryData.getMaxCapacity() + " geometry capacity, using pipeline '" + this.pipeline.getClass().getSimpleName() + "' with renderer '" + sectionRenderer.getClass().getSimpleName() + "'");
         } catch (RuntimeException e) {

@@ -14,6 +14,12 @@ import me.cortex.voxy.client.core.rendering.util.SharedIndexBuffer;
 import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.common.Logger;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.caffeinemc.mods.sodium.client.render.chunk.RenderSection;
+import me.cortex.voxy.commonImpl.VoxyCommon;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector3i;
@@ -42,6 +48,7 @@ public class ChunkBoundRenderer {
 
     private final LongOpenHashSet addQueue = new LongOpenHashSet();
     private final LongOpenHashSet remQueue = new LongOpenHashSet();
+    private final LongOpenHashSet solidSections = new LongOpenHashSet();
 
     private final AbstractRenderPipeline pipeline;
     public ChunkBoundRenderer(AbstractRenderPipeline pipeline) {
@@ -77,6 +84,35 @@ public class ChunkBoundRenderer {
         if (!this.addQueue.remove(pos)) {
             this.remQueue.add(pos);
         }
+    }
+
+    public void restoreSections(ClientLevel level, Iterable<RenderSection> sections) {
+        for (var section : sections) this.updateSection(level, section);
+    }
+
+    public void updateSection(ClientLevel level, RenderSection section) {
+        int x = section.getChunkX(), y = section.getChunkY(), z = section.getChunkZ();
+        long pos = SectionPos.asLong(x, y, z);
+        boolean solid = section.isBuilt() && !section.isDisposed() && section.getFlags() != 0
+                && isFullyOpaque(level, level.getChunk(x, z).getSection(level.getSectionIndexFromSectionY(y)), x, y, z);
+        if (solid ? this.solidSections.add(pos) : this.solidSections.remove(pos)) {
+            // Match Voxy's existing Mine in Abyss coordinate transform.
+            if (VoxyCommon.IS_MINE_IN_ABYSS) {
+                int sector = (x + 512) >> 10;
+                x -= sector << 10;
+                y += 16 + (256 - 32 - sector * 30);
+            }
+            if (solid) this.addSection(SectionPos.asLong(x, y, z));
+            else this.removeSection(SectionPos.asLong(x, y, z));
+        }
+    }
+
+    private static boolean isFullyOpaque(ClientLevel level, LevelChunkSection blocks, int x, int y, int z) {
+        var pos = new BlockPos.MutableBlockPos();
+        for (int by = 0; by < 16; by++) for (int bz = 0; bz < 16; bz++) for (int bx = 0; bx < 16; bx++) {
+            if (!blocks.getBlockState(bx, by, bz).isSolidRender(level, pos.set((x << 4) + bx, (y << 4) + by, (z << 4) + bz))) return false;
+        }
+        return true;
     }
 
     //Bind and render, changing as little gl state as possible so that the caller may configure how it wants to render
@@ -242,6 +278,9 @@ public class ChunkBoundRenderer {
 
     public void reset() {
         this.chunk2idx.clear();
+        this.addQueue.clear();
+        this.remQueue.clear();
+        this.solidSections.clear();
     }
 
     public void free() {

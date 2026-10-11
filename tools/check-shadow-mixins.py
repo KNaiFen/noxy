@@ -15,7 +15,7 @@ with zipfile.ZipFile(extras) as z:(OUT/'mixinextras.jar').write_bytes(z.read('ME
 paths.insert(0,str(OUT/'mixinextras.jar'))
 cp=os.pathsep.join([str(OUT),*paths])
 mixins=['iris.MixinProgramSet','iris.MixinIrisRenderingPipeline','iris.MixinIris','iris.MixinStandardMacros',
-        'sodium.AccessorSodiumWorldRenderer','sodium.AccessorRenderSectionManager']
+        'sodium.AccessorSodiumWorldRenderer','sodium.AccessorRenderSectionManager','sodium.MixinRenderSectionManager']
 targets=['net.irisshaders.iris.shaderpack.programs.ProgramSet','net.irisshaders.iris.pipeline.IrisRenderingPipeline',
          'net.irisshaders.iris.Iris','net.irisshaders.iris.gl.shader.StandardMacros',
          'me.jellysquid.mods.sodium.client.render.SodiumWorldRenderer','me.jellysquid.mods.sodium.client.render.chunk.RenderSectionManager']
