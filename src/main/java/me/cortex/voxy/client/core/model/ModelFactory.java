@@ -319,18 +319,22 @@ public class ModelFactory {
 
     public boolean processAllThings() {
         var biomeEntry = this.biomeQueue.poll();
+        boolean biomesChanged = false;
         while (biomeEntry != null) {
             var biomeRegistry = Minecraft.getInstance().level.registryAccess().registryOrThrow(Registries.BIOME);
             var mcbiomeEntry = biomeRegistry.getOptional(ResourceLocation.parse(biomeEntry.biome));
             if (!mcbiomeEntry.isPresent()) {
                 Logger.error("Could not find biome: " + biomeEntry.biome + " using default");
             }
-            var res = this.addBiome0(biomeEntry.id, mcbiomeEntry.orElse(DEFAULT_BIOME));
+            biomesChanged |= this.addBiome0(biomeEntry.id, mcbiomeEntry.orElse(DEFAULT_BIOME));
+            biomeEntry = this.biomeQueue.poll();
+        }
+        if (biomesChanged) {
+            var res = this.buildBiomeUpload();
             if (res != null) {
                 this.biomeUploads.incrementAndGet();
                 this.uploadResults.add(res);
             }
-            biomeEntry = this.biomeQueue.poll();
         }
 
         while (this.processModelResult());
@@ -837,7 +841,7 @@ public class ModelFactory {
         }
     }
 
-    private BiomeUploadResult addBiome0(int id, Biome biome) {
+    private boolean addBiome0(int id, Biome biome) {
         if (biome == null) {
             throw new IllegalStateException("Null biome");
         }
@@ -851,9 +855,12 @@ public class ModelFactory {
         }
         if (oldBiome == biome) {
             Logger.error("Biome added was a duplicate: " + id);
-            return null;
+            return false;
         }
+        return true;
+    }
 
+    private BiomeUploadResult buildBiomeUpload() {
         if (this.modelsRequiringBiomeColours.isEmpty()) return null;
 
         var result = new BiomeUploadResult(this.biomes.size(), this.modelsRequiringBiomeColours.size());
