@@ -8,6 +8,7 @@ import java.util.*;
 
 /** Client coverage keys only; independent of the server's LOD column database. */
 public final class CoverageDatabase implements AutoCloseable {
+    static {RocksDB.loadLibrary();}
     private final Options options;
     private final RocksDB db;
     private final Cache cache;

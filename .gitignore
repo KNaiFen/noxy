@@ -5,6 +5,9 @@ build/
 run/
 out/
 logs/
+.logs/
+.run/
+.tools/
 
 bin/
 .classpath
