@@ -34,6 +34,8 @@ public class Mipper {
         // it could be a heavily weighted average with a huge preference to the top most lighting value
         if (!Mapper.isAir(I111)) {
             max = (mapper.getBlockStateOpacity(I111)<<4)|0b111;
+            // Highest tie-break index and maximum opacity: no other voxel can win.
+            if (max == 0xF7) return I111;
         }
         if (!Mapper.isAir(I110)) {
             max = Math.max((mapper.getBlockStateOpacity(I110)<<4)|0b110, max);

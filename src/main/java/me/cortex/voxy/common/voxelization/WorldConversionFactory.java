@@ -20,6 +20,7 @@ import net.minecraft.world.level.chunk.Palette;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.chunk.SingleValuePalette;
+import net.minecraft.world.level.chunk.DataLayer;
 import java.util.WeakHashMap;
 
 public class WorldConversionFactory {
@@ -43,6 +44,37 @@ public class WorldConversionFactory {
 
     //TODO: create a mapping for world/mapper -> local mapping
     private static final ThreadLocal<Cache> THREAD_LOCAL = ThreadLocal.withInitial(Cache::new);
+
+    /** Owned snapshot path: a single block/biome/light value remains identical at every mip. */
+    public static VoxelizedSection convertAndMip(VoxelizedSection section, Mapper mapper,
+            PalettedContainer<BlockState> blocks, PalettedContainerRO<Holder<Biome>> biomes,
+            DataLayer blockLight, DataLayer skyLight) {
+        if (blocks.data.storage() instanceof ZeroBitStorage
+                && (blockLight == null || blockLight.isDefinitelyHomogenous())
+                && (skyLight == null || skyLight.isDefinitelyHomogenous())) {
+            var state = blocks.data.palette().valueFor(0);
+            var biome = biomes.get(0, 0, 0);
+            boolean uniform = true;
+            if (!state.isAir()) {
+                for (int y = 0; y < 4 && uniform; y++) for (int z = 0; z < 4 && uniform; z++) for (int x = 0; x < 4; x++)
+                    if (biomes.get(x, y, z) != biome) { uniform = false; break; }
+            }
+            if (uniform) {
+                int light = (skyLight == null ? 0 : skyLight.get(0, 0, 0))
+                        | ((blockLight == null ? 0 : blockLight.get(0, 0, 0)) << 4);
+                long value = state.isAir() ? Mapper.airWithLight((byte) light)
+                        : Mapper.composeMappingId((byte) light, mapper.getIdForBlockState(state), mapper.getIdForBiome(biome));
+                java.util.Arrays.fill(section.section, value);
+                section.lvl0NonAirCount = state.isAir() ? 0 : 4096;
+                return section;
+            }
+        }
+        convert(section, mapper, blocks, biomes, (x, y, z) -> (byte)
+                ((skyLight == null ? 0 : skyLight.get(x, y, z))
+                | ((blockLight == null ? 0 : blockLight.get(x, y, z)) << 4)));
+        WorldVoxilizedSectionMipper.mipSection(section, mapper);
+        return section;
+    }
 
     private static boolean setupLithiumLocalPallet(Palette<BlockState> vp, Reference2IntOpenHashMap<BlockState> blockCache, Mapper mapper, int[] pc)  {
         if (vp instanceof LithiumHashPalette<BlockState>) {
