@@ -347,7 +347,6 @@ public class ModelFactory {
     public boolean processUploads(long budgetNanos) {
         long deadline = System.nanoTime() + budgetNanos;
         boolean budgeted = NoxyRenderConfig.CONFIG.budgetModelUploads;
-        boolean completeBiomeBatch = this.biomeUploads.get() != 0;
         var upload = this.uploadResults.poll();
         if (upload==null) return false;
         IntArrayList completed = budgeted ? new IntArrayList() : null;
@@ -362,13 +361,13 @@ public class ModelFactory {
             upload.upload(this.storage);
             upload.free();
             if (modelId == -1) {
-                completeBiomeBatch = true;
                 this.biomeUploads.decrementAndGet();
             }
             else if (budgeted) completed.add(modelId);
-            // Biome relocation changes colour offsets of visible models. Drain that FIFO batch atomically.
-            completeBiomeBatch |= this.biomeUploads.get() != 0;
-            if (budgeted && !completeBiomeBatch && System.nanoTime() >= deadline) break;
+            // Models preceding a relocation use the old stride; complete through
+            // that relocation atomically. Later models already use the new stride
+            // and can wait for the next frame without exposing mismatched colours.
+            if (budgeted && this.biomeUploads.get() == 0 && System.nanoTime() >= deadline) break;
             upload = this.uploadResults.poll();
         } while (upload != null);
         UploadStream.INSTANCE.commit();

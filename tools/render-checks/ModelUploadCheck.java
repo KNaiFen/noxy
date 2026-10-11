@@ -73,17 +73,20 @@ public class ModelUploadCheck {
             int stride=(48*32>>level)*4;
             for(int m=1;m<=4;m++)if(pixels.get((m*48>>level)*4)!=(byte)(m*10))throw new AssertionError("Mip upload differs");MemoryUtil.memFree(pixels);
         }
-        // A biome relocation must drain models queued after it as part of the same original FIFO batch.
+        // Complete the old-stride models and relocation together; defer the new-stride tail.
         Class<?> biomeType=loader.loadClass(name+"$BiomeUploadResult");var biomeCtor=biomeType.getDeclaredConstructor(int.class,int.class);biomeCtor.setAccessible(true);
         Object biome=biomeCtor.newInstance(2,1);MemoryBuffer biomeColours=(MemoryBuffer)field(biomeType,"biomeColourBuffer").get(biome);
         MemoryUtil.memPutInt(biomeColours.address,0xFF112233);MemoryUtil.memPutInt(biomeColours.address+4,0xFF445566);
         MemoryBuffer pairs=(MemoryBuffer)field(biomeType,"modelBiomeIndexPairs").get(biome);MemoryUtil.memPutLong(pairs.address,1);
+        Object before=ctor.newInstance();field(entryType,"modelId").set(before,11);queue.add(before);
         ((AtomicInteger)field(type,"biomeUploads").get(factory)).incrementAndGet();queue.add(biome);
         for(int m=5;m<=6;m++){Object e=ctor.newInstance();field(entryType,"modelId").set(e,m);queue.add(e);}factory.processUploads(0);
         worker.submit(()->{try{publish.invoke(factory);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}}).get();worker.shutdown();
-        if(!queue.isEmpty())throw new AssertionError("Biome batch was split after relocation");
+        if(queue.size()!=2)throw new AssertionError("Relocation failed to respect the tail budget");
         var colourRead=MemoryUtil.memAlloc(8);glGetNamedBufferSubData(colours.id,0,colourRead);
         if(colourRead.getInt(0)!=0xFF112233||colourRead.getInt(4)!=0xFF445566)throw new AssertionError("Relocated biome colours");MemoryUtil.memFree(colourRead);
+        factory.processUploads(0);if(queue.size()!=1)throw new AssertionError("New-stride tail did not resume");
+        factory.processUploads(0);if(!queue.isEmpty())throw new AssertionError("New-stride tail did not finish");
         // Disabled budget drains all entries and keeps original public mappings.
         me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.waitForModels = true;me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.budgetModelUploads = false;
         for(int m=7;m<=10;m++){Object e=ctor.newInstance();field(entryType,"modelId").set(e,m);queue.add(e);}factory.processUploads(0);
