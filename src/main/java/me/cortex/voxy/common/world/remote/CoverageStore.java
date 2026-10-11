@@ -98,6 +98,8 @@ public final class CoverageStore {
         volatile boolean unsafe;
         volatile long explorationRevision;
         final java.util.concurrent.atomic.AtomicLongArray meshes=new java.util.concurrent.atomic.AtomicLongArray(4681);
+        // L0 writes always touch a boundary. Coarser nodes keep independent face generations.
+        final java.util.concurrent.atomic.AtomicLongArray meshFaces=new java.util.concurrent.atomic.AtomicLongArray((4681-4096)*6);
         final ConcurrentHashMap<Integer,RenderMask> renderMasks=new ConcurrentHashMap<>();
         final BitSet directoryDirty=new BitSet(1024);
         Directory directory;
@@ -109,7 +111,7 @@ public final class CoverageStore {
         database=openDatabase(path.resolveSibling(path.getFileName()+".rocksdb"));
     }
     public synchronized void height(int min,int max){if(minY!=min||maxY!=max){directories.clear();for(var p:lru.values())p.directory=null;}minY=min;maxY=max;}
-    public synchronized void remote(int min,int max,int memoryMiB){height(min,max);maxPages=Math.max(8,(int)(memoryMiB*1048576L/400000));remote=true;}
+    public synchronized void remote(int min,int max,int memoryMiB){height(min,max);maxPages=Math.max(8,(int)(memoryMiB*1048576L/430000));remote=true;}
     public synchronized void active(int x,int z,int r){centerX=x;centerZ=z;radius=r;}
     public synchronized Usage usage(){return new Usage(lru.size(),maxPages);}
     public boolean pressure(){return pressure;}
@@ -157,11 +159,13 @@ public final class CoverageStore {
     public long revision(){return revision;}
     private static int meshIndex(long node){int l=(int)(node>>>60),w=16>>l,offset=(32768-(32768>>(3*l)))/7;return offset+((ny(node)&(w-1))*w+(nz(node)&(w-1)))*w+(nx(node)&(w-1));}
     public long meshGeneration(long node){int l=(int)(node>>>60);Page p=pages.get(pageKey(nx(node)<<(l+1),ny(node)<<(l+1),nz(node)<<(l+1)));return p==null?0:p.meshes.get(meshIndex(node));}
-    /** Mesh boundary reads depend on all six neighbours; storage acknowledgements remain per node. */
+    /** Only the facing boundary is read from a neighbour; its interior cannot change the mesh. */
     public long neighborMeshGeneration(long position, int face) {
-        int axis = face >> 1, offset = (face & 1) == 0 ? -1 : 1;
-        return meshGeneration(node((int)(position >>> 60), nx(position) + (axis == 0 ? offset : 0),
-                ny(position) + (axis == 1 ? offset : 0), nz(position) + (axis == 2 ? offset : 0)));
+        int l=(int)(position>>>60),axis=face>>1,offset=(face&1)==0?-1:1;
+        long neighbor=node(l,nx(position)+(axis==0?offset:0),ny(position)+(axis==1?offset:0),nz(position)+(axis==2?offset:0));
+        if(l==0)return meshGeneration(neighbor);
+        Page p=pages.get(pageKey(nx(neighbor)<<(l+1),ny(neighbor)<<(l+1),nz(neighbor)<<(l+1)));
+        return p==null?0:p.meshFaces.get((meshIndex(neighbor)-4096)*6+(face^1));
     }
     /** Mesh workers must restore persisted split restrictions before publishing their first mesh. */
     public void prepareMesh(long node){
@@ -189,7 +193,18 @@ public final class CoverageStore {
         try{for(var entry:deferredUpdates.entrySet())world.markDirty(entry.getKey(),entry.getValue()&255,entry.getValue()>>>8);}
         finally{for(var section:deferredUpdates.keySet())section.release();deferredUpdates.clear();}
     }
-    private void meshToggle(int x,int z,int min,int max){for(int l=0;l<=4;l++)for(int y=min>>(l+1);y<=((max-1)>>(l+1));y++){long k=node(l,x>>(l+1),y,z>>(l+1));Page p=page(x,y<<(l+1),z);int i=meshIndex(k);p.meshes.set(i,(++meshSequence<<1)|((p.meshes.get(i)&1)^1));}}
+    private void meshToggle(int x,int z,int min,int max){
+        for(int l=0;l<=4;l++)for(int y=min>>(l+1);y<=((max-1)>>(l+1));y++){
+            long k=node(l,x>>(l+1),y,z>>(l+1));Page p=page(x,y<<(l+1),z);int i=meshIndex(k);
+            long generation=(++meshSequence<<1)|((p.meshes.get(i)&1)^1);p.meshes.set(i,generation);
+            if(l==0)continue;
+            int mask=(2<<l)-1,low=y<<(l+1),high=low+mask,faces=0;
+            if((x&mask)==0)faces|=1;if((x&mask)==mask)faces|=2;
+            if(min<=low)faces|=4;if(max>high)faces|=8;
+            if((z&mask)==0)faces|=16;if((z&mask)==mask)faces|=32;
+            for(int face=0;face<6;face++)if((faces&(1<<face))!=0)p.meshFaces.set((i-4096)*6+face,generation);
+        }
+    }
     public static long node(int l,int x,int y,int z){return ((long)l<<60)|((long)(y&255)<<52)|((long)(z&0xffffff)<<28)|((long)(x&0xffffff)<<4);}
     public static long group(int x,int y,int z){return node(1,x>>2,y>>2,z>>2);}
     public static long bit(int x,int y,int z){return 1L<<((x&3)|((z&3)<<2)|((y&3)<<4));}
@@ -476,6 +491,7 @@ public final class CoverageStore {
             // Reject meshes built before the recovered coarse restrictions were known.
             long generation=++meshSequence<<1;
             for(int i=0;i<live.meshes.length();i++)live.meshes.set(i,generation);
+            for(int i=0;i<live.meshFaces.length();i++)live.meshFaces.set(i,generation);
         }
     }
     private static void migrate(Path path,CoverageDatabase db) {

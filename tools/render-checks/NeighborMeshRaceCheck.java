@@ -93,12 +93,35 @@ public class NeighborMeshRaceCheck {
             long center=CoverageStore.node(level,0,0,0);long[] generations=new long[6];
             for(int f=0;f<6;f++)generations[f]=coverage.neighborMeshGeneration(center,f);
             var mesh=BuiltSection.empty(center);mesh.stamp(coverage,coverage.meshGeneration(center));mesh.stampNeighbors(generations);
-            int delta=(face&1)==0?-1:1,axis=face>>1,span=2<<level;
-            int x=axis==0?delta*span:0,y=axis==1?delta*span:0,z=axis==2?delta*span:0;
+            int span=2<<level,delta=(face&1)==0?-1:span,axis=face>>1;
+            int x=axis==0?delta:0,y=axis==1?delta:0,z=axis==2?delta:0;
             coverage.meshBegin(x,z,y,y+1);
             if(mesh.isCurrent())throw new AssertionError("In-flight neighbor accepted "+level+"/"+face);
             coverage.meshEnd(x,z,y,y+1);
             if(mesh.isCurrent())throw new AssertionError("Changed neighbor accepted "+level+"/"+face);
+        }
+        // Coarse neighbours depend on their facing plane, not every write within the node.
+        for(int level=1;level<=4;level++)for(int face=0;face<6;face++)for(int origin:new int[]{-1,0,15}){
+            int span=2<<level,axis=face>>1,side=(face&1)==0?-1:1;
+            long center=CoverageStore.node(level,origin,origin,origin);
+            int[] n={origin,origin,origin};n[axis]+=side;
+            long neighborPos=CoverageStore.node(level,n[0],n[1],n[2]);
+            long expected=coverage.neighborMeshGeneration(center,face);
+            // Both an interior column and the opposite plane leave the dependency current.
+            for(int coordinate:new int[]{1,side<0?0:span-1}){
+                int[] xyz={n[0]*span+1,n[1]*span+1,n[2]*span+1};xyz[axis]=n[axis]*span+coordinate;
+                coverage.meshBegin(xyz[0],xyz[2],xyz[1],xyz[1]+1);
+                if(coverage.neighborMeshGeneration(center,face)!=expected)throw new AssertionError("Unread coarse plane invalidated "+level+"/"+face);
+                if((coverage.meshGeneration(neighborPos)&1)==0)throw new AssertionError("Own generation did not track write");
+                coverage.meshEnd(xyz[0],xyz[2],xyz[1],xyz[1]+1);
+                if(coverage.neighborMeshGeneration(center,face)!=expected)throw new AssertionError("Interior end invalidated plane");
+            }
+            int[] xyz={n[0]*span+1,n[1]*span+1,n[2]*span+1};xyz[axis]=n[axis]*span+(side<0?span-1:0);
+            coverage.meshBegin(xyz[0],xyz[2],xyz[1],xyz[1]+1);
+            if((coverage.neighborMeshGeneration(center,face)&1)==0)throw new AssertionError("Facing write not marked in progress");
+            coverage.meshEnd(xyz[0],xyz[2],xyz[1],xyz[1]+1);
+            long latest=coverage.neighborMeshGeneration(center,face);
+            if(latest==expected||(latest&1)!=0)throw new AssertionError("Facing write not published");
         }
         factory.free();neighbor.release();
         field(WorldSection.class,"tracker").set(section,null);section.release();coverage.closeUnconfirmed();
