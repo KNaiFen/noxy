@@ -6,7 +6,6 @@ import me.cortex.voxy.common.world.other.Mapper;
 
 /** Native sparse writes and the corresponding occupancy, coverage and publication. */
 public final class RemoteLodWorld {
-    public static final int API_VERSION=1;
     private static final ThreadLocal<Boolean> BACKGROUND=ThreadLocal.withInitial(()->false);
     public static boolean background(){return BACKGROUND.get();}
     public static void insertFull(WorldEngine world,VoxelizedSection section,long revision) {

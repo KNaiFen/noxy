@@ -15,7 +15,6 @@ public final class CoverageDatabase implements AutoCloseable {
     private final WriteOptions writes = new WriteOptions();
 
     CoverageDatabase(Path path,long cacheBytes) {
-        RocksDB.loadLibrary();
         cache=new LRUCache(cacheBytes);
         options=new Options().setCreateIfMissing(true).setCompressionType(CompressionType.LZ4_COMPRESSION)
                 .setTableFormatConfig(new BlockBasedTableConfig().setBlockCache(cache))
