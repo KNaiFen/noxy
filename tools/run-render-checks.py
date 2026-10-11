@@ -14,7 +14,8 @@ cache = Path.home() / '.gradle/caches/modules-2/files-2.1'
 paths += [str(p) for p in (cache / 'org.lwjgl').glob('*/*/*/*-natives-windows.jar') if '3.3.1' in str(p)]
 cp = os.pathsep.join([str(OUT), *dict.fromkeys(paths)])
 checks = sys.argv[1:] or ['ModelSwitchCheck', 'BiomeCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
-                         'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck']
+                         'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck',
+                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'ChunkBoundsReloadCheck', 'SamplerLifecycleCheck']
 
 def run(args, name):
     with (OUT / (name + '.log')).open('w', encoding='utf-8') as log:

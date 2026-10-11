@@ -8,3 +8,5 @@ Voxy is an LoD rendering mod for minecraft
 Noxy 的九项模型修复与渲染优化见 [配置与迁移验证](../docs/noxy/render-cpu-boost-migration-validation.md)，默认值沿用 Render CPU Boost；修改 `config/noxy-render.json` 后重启。与 Render CPU Boost 配合时请升级到 `0.4.2+1.20.1`，避免旧版重复注入。
 
 自 `0.2.15-beta-noxy.3` 起原生包含 Voxy Shadows 的远近地形阴影、Photon 接口和重载管理；请移除独立 `voxy-shadows` JAR。使用阴影需要 Oculus/Iris 与配套光影包，普通渲染无需它们。配置及验收边界见 [阴影迁移](../docs/noxy/shadows-migration-validation.md)。
+
+`0.2.15-beta-noxy.4` 修复迁移组合审查发现的空查询及邻接网格竞态、渲染器重建后的近景遮挡恢复、光影采样器泄漏；实现与验证见 [修复记录](../docs/noxy/integration-fix-plan.md)。
