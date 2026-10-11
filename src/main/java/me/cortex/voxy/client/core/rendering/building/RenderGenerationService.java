@@ -63,6 +63,8 @@ public class RenderGenerationService {
     private final WorldEngine world;
     private final ModelBakerySubsystem modelBakery;
     private Consumer<BuiltSection> resultConsumer;
+    private boolean waitForConsumption;
+    private final java.util.function.LongConsumer buildCompletion = this::finishConsumedTask;
     private final boolean emitMeshlets;
 
     private final Service service;
@@ -92,6 +94,10 @@ public class RenderGenerationService {
 
     public void setResultConsumer(Consumer<BuiltSection> consumer) {
         this.resultConsumer = consumer;
+    }
+    public void setResultConsumer(Consumer<BuiltSection> consumer, boolean waitForConsumption) {
+        this.resultConsumer = consumer;
+        this.waitForConsumption = waitForConsumption;
     }
 
     //NOTE: the biomes are always fully populated/kept up to date
@@ -155,12 +161,9 @@ public class RenderGenerationService {
 
 
         if (section == null) {
-            this.finishTask(task);
-            if (this.resultConsumer != null) {
-                var empty=BuiltSection.empty(task.position);
-                empty.stamp(coverage, lookupGeneration);
-                this.resultConsumer.accept(empty);
-            }
+            var empty=BuiltSection.empty(task.position);
+            empty.stamp(coverage, lookupGeneration);
+            this.publishResult(task, empty);
             return;
         }
         section.assertNotFree();
@@ -243,12 +246,24 @@ public class RenderGenerationService {
         }
         section.release();
 
-        this.finishTask(task);
+        this.publishResult(task, mesh);
+    }
+
+    private void publishResult(BuildTask task, BuiltSection mesh) {
+        if (this.waitForConsumption && this.resultConsumer != null) mesh.onBuildConsumed(this.buildCompletion);
+        else this.finishTask(task);
         if (this.resultConsumer != null) {
             this.resultConsumer.accept(mesh);
         } else {
             mesh.free();
         }
+    }
+
+    private void finishConsumedTask(long position) {
+        long stamp = this.taskMapLock.readLock();
+        BuildTask task = this.taskMap.get(position);
+        this.taskMapLock.unlockRead(stamp);
+        this.finishTask(task);
     }
 
     private void finishTask(BuildTask task) {

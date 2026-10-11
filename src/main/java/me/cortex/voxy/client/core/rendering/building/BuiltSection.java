@@ -12,6 +12,14 @@ public final class BuiltSection {
     private long generation;
     private long[] neighborGenerations;
     private int neighborMask;
+    private java.util.function.LongConsumer buildCompletion;
+    public void onBuildConsumed(java.util.function.LongConsumer completion) { this.buildCompletion = completion; }
+    /** Release the per-position build slot after the node manager has accepted or rejected this result. */
+    public void buildConsumed() {
+        var completion = this.buildCompletion;
+        this.buildCompletion = null;
+        if (completion != null) completion.accept(this.position);
+    }
     public void stamp(me.cortex.voxy.common.world.remote.CoverageStore coverage,long generation){this.coverage=coverage;this.generation=generation;}
     public me.cortex.voxy.common.world.remote.CoverageStore coverage(){return coverage;}
     public long generation(){return generation;}

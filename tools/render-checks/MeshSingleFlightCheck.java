@@ -53,6 +53,20 @@ public class MeshSingleFlightCheck {
             world.section.release();world.section=null;
             renderer.enqueueTask(0);if(!service.steal())throw new AssertionError("Empty permit");process.invoke(renderer,mesh,new IntOpenHashSet());
             if(outputs.get()!=201||renderer.getTaskCount()!=0)throw new AssertionError("Empty lookup lost");
+            var queued=new AtomicReference<BuiltSection>();
+            renderer.setResultConsumer(queued::set,true);
+            for(int round=0;round<100;round++){
+                renderer.enqueueTask(0);if(!service.steal())throw new AssertionError("Queued result permit");
+                process.invoke(renderer,mesh,new IntOpenHashSet());
+                for(int i=0;i<1000;i++)renderer.enqueueTask(0);
+                if(renderer.getTaskCount()!=0||service.numJobs()!=0)throw new AssertionError("Build overtook unconsumed result");
+                queued.getAndSet(null).buildConsumed();
+                if(renderer.getTaskCount()!=1||!service.steal())throw new AssertionError("Consumption lost update");
+                process.invoke(renderer,mesh,new IntOpenHashSet());
+                queued.getAndSet(null).buildConsumed();
+                if(renderer.getTaskCount()!=0||service.numJobs()!=0)throw new AssertionError("Consumption duplicated update");
+            }
+            renderer.setResultConsumer(m->{m.free();m.buildConsumed();},true);
             world.section=WorldSection._createRawUntrackedUnsafeSection(0,0,0,0);world.section.acquire();
             mesh.entered=new CountDownLatch(1);mesh.release=new CountDownLatch(1);
             renderer.enqueueTask(0);if(!service.steal())throw new AssertionError("Shutdown initial permit");

@@ -126,7 +126,7 @@ public class AsyncNodeManager {
                 renderService.enqueueTask(pos);
             }
         }, renderService::enqueueTask, this::submitChildChange);
-        renderService.setResultConsumer(this::submitGeometryResult);
+        renderService.setResultConsumer(this::submitGeometryResult, true);
 
         this.manager = new NodeManager(maxNodeCount, this.geometryManager, this.router);
 
@@ -268,7 +268,8 @@ public class AsyncNodeManager {
             if (job == null)
                 break;
             workDone++;
-            this.manager.processGeometryResult(job);
+            try { this.manager.processGeometryResult(job); }
+            finally { job.buildConsumed(); }
             if (job.geometryBuffer!=null) {
                 estimatedGeometryUploadAmount += job.geometryBuffer.size;
             }
@@ -672,6 +673,7 @@ public class AsyncNodeManager {
     private void submitGeometryResult(BuiltSection geometry) {
         if (!this.running) {
             geometry.free();
+            geometry.buildConsumed();
             return;
         }
         this.geometryUpdateQueue.add(geometry);
@@ -754,6 +756,7 @@ public class AsyncNodeManager {
             var buffer = this.geometryUpdateQueue.poll();
             if (buffer == null) break;
             buffer.free();
+            buffer.buildConsumed();
         }
 
         while (true) {
