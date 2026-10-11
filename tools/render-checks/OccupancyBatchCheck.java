@@ -35,6 +35,20 @@ public class OccupancyBatchCheck {
             batch.finish();
             for(var section:world.sections.values())if(section.lvl>0){int before=section.getNonEmptyChildren()&255;RemoteLodWorld.occupancy(section);if(before!=(section.getNonEmptyChildren()&255))throw new AssertionError("Incremental occupancy differs from full scan");checked++;}
         }
+        // Match a network batch: adjacent columns share parents until the bounded flush.
+        var adjacent=new RemoteLodWorld.Batch(world);int savesBefore=world.saves;
+        var pendingField=field(RemoteLodWorld.Batch.class,"pending");int peak=0;
+        for(int column=0;column<128;column++){
+            for(int y=-4;y<20;y++){
+                source.setPosition(column&15,y,column>>4);Arrays.fill(source.section,stone);source.lvl0NonAirCount=4096;
+                synchronized(coverage){RemoteLodWorld.insertSparse(world,source,0,1000,false,adjacent);}
+            }
+            peak=Math.max(peak,((Map<?,?>)pendingField.get(adjacent)).size());adjacent.flushIfFull();
+        }
+        adjacent.finish();
+        if(!((Map<?,?>)pendingField.get(adjacent)).isEmpty()||world.saves<=savesBefore)throw new AssertionError("Bounded batch did not finish");
+        for(var section:world.sections.values())if(section.lvl>0){int before=section.getNonEmptyChildren()&255;RemoteLodWorld.occupancy(section);if(before!=(section.getNonEmptyChildren()&255))throw new AssertionError("Adjacent batch occupancy mismatch");}
+        System.out.println("OCCUPANCY_ADJACENT_PASS columns=128 peak_pending="+peak+" published="+(world.saves-savesBefore));
         if(world.dirty==0||world.saves!=world.dirty)throw new AssertionError("Batch publication lost");
         for(var section:world.sections.values()){if(section.getRefCount()!=1)throw new AssertionError("Batch reference leak");section.release();}coverage.closeUnconfirmed();
         System.out.println("OCCUPANCY_BATCH_PASS minimum L0-L4, negative coordinates, mixed octants, solid/AIR replacements, full-scan comparisons="+checked);
