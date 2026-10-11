@@ -43,6 +43,7 @@ public class RenderGenerationService {
             int lvl = WorldEngine.MAX_LOD_LAYER-WorldEngine.getLevel(this.position);
             lvl = Math.min(lvl, 3);//Make the 2 highest quality have equal priority
             this.priority = (((lvl*3L + Math.min(this.attempts, 3))*2 + this.addin) <<32) + Integer.toUnsignedLong(unique);
+            if(me.cortex.voxy.common.world.remote.RemoteLodHooks.worldId!=null)this.priority&=0xffffffffL;
             this.addin = 0;
         }
     }

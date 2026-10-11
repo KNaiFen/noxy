@@ -26,6 +26,8 @@
 #import <voxy:lod/quad_util.glsl>
 
 layout(location = 0) out flat uvec4 interData;
+layout(location = 2) out flat uint distantLevel;
+layout(location = 3) out vec2 distantXZ;
 #ifndef USE_NV_BARRY
 layout(location = 1) out vec2 uv;
 #endif
@@ -52,10 +54,12 @@ void main() {
 
     QuadData quad;
     uvec2 pos = positionBuffer[gl_BaseInstance];
+distantLevel = getLoDLevel(pos);
     setupQuad(quad, quadData[uint(gl_VertexID)>>2], pos, (gl_VertexID&3) == 1);
 
     uint cornerId = gl_VertexID&3;
 
+    distantXZ = quad.basePoint.xz + swizzelDataAxis(quad.axis, vec3(quad.quadSizeAddin * vec2((gl_VertexID >> 1) & 1, gl_VertexID & 1) * quad.lodScale, 0)).xz - cameraSubPos.xz;
     gl_Position =
     #ifdef USE_NV_JANK
     #ifdef GL_NV_gpu_shader5

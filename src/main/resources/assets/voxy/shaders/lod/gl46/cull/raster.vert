@@ -53,7 +53,14 @@ void main() {
     //Me when data race condition between visibilityData in the vert shader and frag shader
     uint previous = visibilityData[sid]&0x7fffffffu;
     bool wasVisibleLastFrame = previous==(frameId-1);
-    value = (frameId&0x7fffffffu)|(uint(wasVisibleLastFrame)<<31);//Encode if it was visible last frame
+    value = (frameId&0x7fffffffu)|(uint(wasVisibleLastFrame)<<31);
+    // A box containing the camera has no conservative rasterized front surface.
+    vec3 relativeCamera = cameraSubPos - vec3(pos);
+    vec3 boxMin = vec3(aabbOffset - EXPANSION) * float(1 << detail);
+    vec3 boxMax = vec3(aabbOffset + size + EXPANSION) * float(1 << detail);
+    if (all(greaterThanEqual(relativeCamera, boxMin)) && all(lessThanEqual(relativeCamera, boxMax))) {
+        visibilityData[sid] = value;
+    }//Encode if it was visible last frame
 }
 
 

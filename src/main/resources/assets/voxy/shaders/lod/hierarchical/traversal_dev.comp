@@ -145,7 +145,7 @@ void traverse(in UnpackedNode node) {
                 bool shouldRenderSelf = renderDistance<0.0f;
                 if (!shouldRenderSelf) {
                     vec3 far = furthestPointToCamera(node);
-                    shouldRenderSelf = (far.x*far.x+far.z*far.z+(16*16*16))<=renderDistance;//the +16*16 is to add some buffer room
+                    shouldRenderSelf = isWithinRenderDistance(node);//the +16*16 is to add some buffer room
                 }
 
                 if (shouldRenderSelf) {

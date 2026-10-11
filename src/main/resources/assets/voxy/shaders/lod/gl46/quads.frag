@@ -18,6 +18,9 @@ layout(binding = 2) uniform sampler2D depthTex;
 // however they are not a full block
 
 layout(location = 0) in flat uvec4 interData;
+layout(location = 2) in flat uint distantLevel;
+layout(location = 3) in vec2 distantXZ;
+uniform float distantRadiusSquared;
 #ifndef USE_NV_BARRY
 layout(location = 1) in vec2 uv;
 #endif
@@ -151,13 +154,14 @@ void main() {
     #endif
     //#endif
 
+    if (distantRadiusSquared >= 0.0 && dot(distantXZ, distantXZ) > distantRadiusSquared) discard;
     if (any(notEqual(clamp(tile, vec2(0), vec2((interData.x>>8)&0xFu, (interData.x>>12)&0xFu)), tile))) {
         discard;
         return;
     }
 
     //Check the minimum bounding texture and ensure we are greater than it
-    if (DEPTH_SCALAR_COMPARE(gl_FragCoord.z, texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r)) {
+    if (distantLevel == 0u && DEPTH_SCALAR_COMPARE(gl_FragCoord.z, texelFetch(depthTex, ivec2(gl_FragCoord.xy), 0).r)) {
         discard;
         return;
     }

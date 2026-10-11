@@ -54,6 +54,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
     private static final int STATISTICS_BUFFER_BINDING = 8;
     private final Shader terrainShader;
     private final Shader translucentTerrainShader;
+    private final int opaqueRadiusLocation,translucentRadiusLocation;
 
     private final Shader commandGenShader = Shader.make()
             .define("TRANSLUCENT_WRITE_BASE", 1024)
@@ -132,6 +133,9 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         translucentFrag = translucentFrag==null?frag:translucentFrag;
 
         this.translucentTerrainShader = tryCompilePatchedOrNormal(builder.define("TRANSLUCENT"), translucentFrag, frag);
+        this.opaqueRadiusLocation=org.lwjgl.opengl.GL20C.glGetUniformLocation(this.terrainShader.id(),"distantRadiusSquared");
+        this.translucentRadiusLocation=org.lwjgl.opengl.GL20C.glGetUniformLocation(this.translucentTerrainShader.id(),"distantRadiusSquared");
+        if(this.opaqueRadiusLocation<0||this.translucentRadiusLocation<0)throw new IllegalStateException("LOD radius uniform missing");
 
         if (this.pipeline.hasTAA()) {
             this.cullShader = Shader.make()
@@ -219,6 +223,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
 
     @Override
     public void renderOpaque(MDICViewport viewport) {
+        org.lwjgl.opengl.GL41C.glProgramUniform1f(this.terrainShader.id(),this.opaqueRadiusLocation,me.cortex.voxy.common.world.remote.RemoteLodHooks.radiusSquared);
         if (this.geometryManager.getSectionCount() == 0) return;
 
         this.uploadUniformBuffer(viewport);
@@ -228,6 +233,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
 
     @Override
     public void renderTranslucent(MDICViewport viewport) {
+        org.lwjgl.opengl.GL41C.glProgramUniform1f(this.translucentTerrainShader.id(),this.translucentRadiusLocation,me.cortex.voxy.common.world.remote.RemoteLodHooks.radiusSquared);
         if (this.geometryManager.getSectionCount() == 0) return;
 
         glEnable(GL_BLEND);
