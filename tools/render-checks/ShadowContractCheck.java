@@ -11,6 +11,10 @@ import java.util.Set;
 /** Verify pack JSON inheritance, receiver names and the no-Iris selection boundary. */
 public class ShadowContractCheck {
     public static void main(String[] args) throws Exception {
+        var config=me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG;
+        if(!config.terrainShadows||!config.shadowGpuTiming)throw new AssertionError("Shadow defaults");
+        String saved=java.nio.file.Files.readString(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get().resolve("noxy-render.json"));
+        if(!saved.contains("features.terrainShadows")||!saved.contains("diagnostics.shadowGpuTiming"))throw new AssertionError("New settings not persisted");
         Class<?> patch=Class.forName(IrisShaderPatch.class.getName()+"$PatchGson");
         var gson=new Gson();
         var options=(ShadowOptions)gson.fromJson("{\"lodShadowResolution\":1024,\"lodShadowNearResolution\":512,\"lodShadowDistance\":256}",patch);
