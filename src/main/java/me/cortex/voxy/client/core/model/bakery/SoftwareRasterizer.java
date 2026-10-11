@@ -1,5 +1,7 @@
 package me.cortex.voxy.client.core.model.bakery;
 
+import me.cortex.voxy.common.config.NoxyRenderConfig;
+
 import me.cortex.voxy.client.core.model.ModelFactory;
 import net.caffeinemc.mods.sodium.api.util.ColorABGR;
 import net.caffeinemc.mods.sodium.api.util.ColorARGB;
@@ -189,7 +191,10 @@ public class SoftwareRasterizer {
         //Funny jank depth test
         long depthVal = ((long) (((double)z)*((1<<24)-1)))<<(64-24);
         if (depthVal == DEPTH_MASK) depthVal--;//We wanto render _something_ at least
-        if (Long.compareUnsigned(this.framebuffer[index],depthVal)<=0) {
+        // Colour/stencil bits must not let an equal-depth transparent triangle pass again.
+        long previousDepth = NoxyRenderConfig.CONFIG.modelDepthComparison
+                ? this.framebuffer[index] & DEPTH_MASK : this.framebuffer[index];
+        if (Long.compareUnsigned(previousDepth,depthVal)<=0) {
             return;//Depth test failed, (using a strictly LESS_THAN comparison)
         }
         //Set the pixels depth value

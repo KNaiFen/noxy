@@ -1,5 +1,7 @@
 package me.cortex.voxy.common.world.other;
 
+import me.cortex.voxy.common.config.NoxyRenderConfig;
+
 import com.mojang.serialization.Dynamic;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import me.cortex.voxy.common.Logger;
@@ -266,12 +268,20 @@ public class Mapper {
         return this.blockId2stateEntry.get(blockId).opacity;
     }
 
+    // IDs remain stable for the lifetime of this mapper; never share across worlds.
+    private final java.util.concurrent.ConcurrentHashMap<Holder<Biome>, Integer> biomeIds = new java.util.concurrent.ConcurrentHashMap<>();
+
     public int getIdForBiome(Holder<Biome> biome) {
+        if (NoxyRenderConfig.CONFIG.cacheBiomeIds) {
+            Integer cached = this.biomeIds.get(biome);
+            if (cached != null) return cached;
+        }
         String biomeId = biome.unwrapKey().get().location().toString();
         var entry = this.biome2biomeEntry.get(biomeId);
         if (entry == null) {
             entry = this.registerNewBiome(biomeId);
         }
+        if (NoxyRenderConfig.CONFIG.cacheBiomeIds) this.biomeIds.put(biome, entry.id);
         return entry.id;
     }
 

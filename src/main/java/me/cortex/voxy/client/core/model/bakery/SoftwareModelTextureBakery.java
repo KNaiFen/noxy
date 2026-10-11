@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import me.cortex.voxy.client.core.model.ModelFactory;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.common.util.UnsafeUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
@@ -31,6 +32,9 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.lwjgl.system.MemoryUtil;
+
+//? if forge
+import net.minecraftforge.client.model.data.ModelData;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -103,6 +107,23 @@ public class SoftwareModelTextureBakery {
                 .getModelManager()
                 .getBlockModelShaper()
                 .getBlockModel(state);
+
+        //? if forge {
+        if (NoxyRenderConfig.CONFIG.forgeModelLayers) {
+            for (var modelLayer : model.getRenderTypes(state, new SingleThreadedRandomSource(42L), ModelData.EMPTY)) {
+                // Query actual layer quads while preserving Voxy's solid-leaf policy.
+                var bakeLayer = state.getBlock() instanceof LeavesBlock ? RenderType.solid() : modelLayer;
+                for (Direction direction : new Direction[] { Direction.DOWN, Direction.UP, Direction.NORTH,
+                        Direction.SOUTH, Direction.WEST, Direction.EAST, null }) {
+                    for (var quad : model.getQuads(state, direction, new SingleThreadedRandomSource(42L), ModelData.EMPTY, modelLayer)) {
+                        (bakeLayer == RenderType.translucent() ? this.translucentVC : this.opaqueVC)
+                                .quad(quad, state.is(BlockTags.LEAVES), bakeLayer);
+                    }
+                }
+            }
+            return;
+        }
+        //? }
 
         for (Direction direction : new Direction[] { Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH,
                 Direction.WEST, Direction.EAST, null }) {
