@@ -59,8 +59,8 @@ public final class RemoteLodWorld {
                     neighbors|=((source.z^(source.z-1))>>(level+1))==0?0:16;
                     neighbors|=((source.z^(source.z+1))>>(level+1))==0?0:32;
                 }
-                int child=minimum>0?1<<WorldSection.getChildIndex((source.x>>level)&1,(source.y>>level)&1,(source.z>>level)&1):0;
-                batch.add(target,neighbors,child,minimum==0);
+                int child=level>0?1<<WorldSection.getChildIndex((source.x>>level)&1,(source.y>>level)&1,(source.z>>level)&1):0;
+                batch.add(target,neighbors,child);
             }finally{target.release();}
         }
         state.received(source.x,source.y,source.z,version,minimum,air);
@@ -70,24 +70,24 @@ public final class RemoteLodWorld {
         private final WorldEngine world;
         private final java.util.Map<Long,Node> pending=new java.util.HashMap<>();
         public Batch(WorldEngine world){this.world=world;}
-        private void add(WorldSection section,int neighbors,int children,boolean full){
+        private void add(WorldSection section,int neighbors,int children){
             world.getCoverage().awaitingSave(section.key);
             var node=pending.get(section.key);
             if(node==null){section.acquire();node=new Node(section);pending.put(section.key,node);}
-            node.neighbors|=neighbors;node.children|=children;node.fullOccupancy|=full;
+            node.neighbors|=neighbors;node.children|=children;
         }
         public void flushIfFull(){if(pending.size()>=MAX_PENDING)finish();}
         public void finish(){
             synchronized(world.getCoverage()){
                 try{for(var node:pending.values()){
                     var section=node.section;
-                    if(section.lvl>0){if(node.fullOccupancy)occupancy(section);else occupancy(section,node.children);}
+                    if(section.lvl>0)occupancy(section,node.children);
                     world.markDirty(section,WorldEngine.DEFAULT_UPDATE_FLAGS,node.neighbors);world.saveSection(section,true,false);
                 }}finally{for(var node:pending.values())node.section.release();pending.clear();}
             }
         }
         private static final class Node {
-            final WorldSection section;int neighbors,children;boolean fullOccupancy;
+            final WorldSection section;int neighbors,children;
             Node(WorldSection section){this.section=section;}
         }
     }
