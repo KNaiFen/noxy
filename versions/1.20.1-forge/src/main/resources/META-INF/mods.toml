@@ -72,3 +72,11 @@ mandatory = true
 versionRange = "[0.3.31,)"
 ordering = "AFTER"
 side = "BOTH"
+
+# Earlier Render CPU Boost versions inject the features now provided natively by Noxy.
+[[dependencies."${mod_id}"]]
+modId = "create_render_boost"
+mandatory = false
+versionRange = "[0.4.2,)"
+ordering = "NONE"
+side = "CLIENT"
