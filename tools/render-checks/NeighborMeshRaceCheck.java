@@ -20,8 +20,9 @@ public class NeighborMeshRaceCheck {
     static Field field(Class<?> c,String name)throws Exception {var f=c.getDeclaredField(name);f.setAccessible(true);return f;}
     public static class NeighborWorld extends WorldEngine {
         WorldSection neighbor;
+        Runnable beforeRead;
         NeighborWorld(){super(null);}
-        @Override public WorldSection acquire(int level,int x,int y,int z){neighbor.acquire();return neighbor;}
+        @Override public WorldSection acquire(int level,int x,int y,int z){if(beforeRead!=null){var hook=beforeRead;beforeRead=null;hook.run();}neighbor.acquire();return neighbor;}
     }
     public static void main(String[] args)throws Exception {
         var coverage=new CoverageStore(Path.of("neighbor-mesh-coverage"));coverage.remote(-32,32,64);
@@ -56,6 +57,37 @@ public class NeighborMeshRaceCheck {
         nodes.processGeometryResult(fresh);nodes.processGeometryResult(old);nodes.processGeometryResult(cached);
         if(acceptedBytes.get()!=48)throw new AssertionError("Late boundary result replaced current geometry");
         nodes.removeTopLevelNode(pos);
+        // An interior voxel reads no neighbouring section; unrelated writes must not discard it.
+        Arrays.fill(section._unsafeGetRawDataArray(),Mapper.AIR);
+        section._unsafeGetRawDataArray()[WorldSection.getIndex(1,1,1)]=stone;
+        var interior=factory.generateMesh(section);var interiorCache=interior.clone();
+        if(field(BuiltSection.class,"neighborGenerations").get(interior)!=null)throw new AssertionError("Interior allocated neighbour snapshot");
+        coverage.meshBegin(2,0,0,1);coverage.meshEnd(2,0,0,1);
+        if(!interior.isCurrent()||!interiorCache.isCurrent())throw new AssertionError("Unread neighbour invalidated interior");
+        coverage.meshBegin(0,0,0,1);
+        if(interior.isCurrent())throw new AssertionError("Own write accepted");
+        coverage.meshEnd(0,0,0,1);interior.free();interiorCache.free();
+        // Each real boundary must retain only its corresponding dependency, including cached results.
+        for(int face=0;face<6;face++){
+            Arrays.fill(section._unsafeGetRawDataArray(),Mapper.AIR);
+            int axis=face>>1,edge=(face&1)==0?0:31;
+            section._unsafeGetRawDataArray()[WorldSection.getIndex(axis==0?edge:1,axis==1?edge:1,axis==2?edge:1)]=stone;
+            var boundary=factory.generateMesh(section);var copy=boundary.clone();
+            if(field(BuiltSection.class,"neighborMask").getInt(boundary)!=(1<<face))throw new AssertionError("Wrong boundary mask "+face);
+            int other=face^1,delta=(other&1)==0?-2:2;
+            int x=axis==0?delta:0,y=axis==1?delta:0,z=axis==2?delta:0;
+            coverage.meshBegin(x,z,y,y+1);coverage.meshEnd(x,z,y,y+1);
+            if(!boundary.isCurrent()||!copy.isCurrent())throw new AssertionError("Opposite unread boundary rejected");
+            delta=(face&1)==0?-2:2;x=axis==0?delta:0;y=axis==1?delta:0;z=axis==2?delta:0;
+            coverage.meshBegin(x,z,y,y+1);
+            if(boundary.isCurrent()||copy.isCurrent())throw new AssertionError("Read boundary race accepted");
+            coverage.meshEnd(x,z,y,y+1);boundary.free();copy.free();
+            final int writeX=x,writeY=y,writeZ=z;
+            world.beforeRead=()->{coverage.meshBegin(writeX,writeZ,writeY,writeY+1);coverage.meshEnd(writeX,writeZ,writeY,writeY+1);};
+            var overlapping=factory.generateMesh(section);
+            if(overlapping.isCurrent())throw new AssertionError("Dependency was captured after boundary read "+face);
+            overlapping.free();
+        }
         // Every axis, negative page borders and every LOD: a write in progress cannot certify a mesh.
         for(int level=0;level<=4;level++)for(int face=0;face<6;face++) {
             long center=CoverageStore.node(level,0,0,0);long[] generations=new long[6];

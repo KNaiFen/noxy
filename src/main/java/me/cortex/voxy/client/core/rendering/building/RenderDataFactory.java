@@ -1686,14 +1686,9 @@ public class RenderDataFactory {
         var world=section.getWorldEngine();var coverage=world==null?null:world.getCoverage();
         if(coverage!=null)coverage.prepareMesh(section.key);
         long generation=coverage==null?0:coverage.meshGeneration(section.key);
-        long[] neighbors = null;
-        if (coverage != null && CHECK_NEIGHBOR_FACE_OCCLUSION) {
-            neighbors = new long[6];
-            for (int face = 0; face < 6; face++) neighbors[face] = coverage.neighborMeshGeneration(section.key, face);
-        }
-        var mesh=generateMesh0(section);mesh.stamp(coverage,generation);mesh.stampNeighbors(neighbors);return mesh;
+        var mesh=generateMesh0(section,coverage);mesh.stamp(coverage,generation);return mesh;
     }
-    private BuiltSection generateMesh0(WorldSection section) {
+    private BuiltSection generateMesh0(WorldSection section, me.cortex.voxy.common.world.remote.CoverageStore coverage) {
         //TODO: FIXME: because of the exceptions that are thrown when aquiring modelId
         // this can result in the state of all block meshes and well _everything_ from being incorrect
         //THE EXCEPTION THAT THIS THROWS CAUSES MAJOR ISSUES
@@ -1744,6 +1739,13 @@ public class RenderDataFactory {
         }
         int neighborMsk = neighborMskAndFlags&0b11_11_11;
         int flags = neighborMskAndFlags>>>6;
+        long[] neighbors = null;
+        if (coverage != null && CHECK_NEIGHBOR_FACE_OCCLUSION && neighborMsk != 0) {
+            neighbors = new long[6];
+            // Capture each dependency before its boundary data is read. Unread faces cannot affect this mesh.
+            for (int face = 0; face < 6; face++) if ((neighborMsk & (1 << face)) != 0)
+                neighbors[face] = coverage.neighborMeshGeneration(section.key, face);
+        }
         if (CHECK_NEIGHBOR_FACE_OCCLUSION) {
             this.acquireNeighborData(section, neighborMsk);
         }
@@ -1766,7 +1768,9 @@ public class RenderDataFactory {
         // if the connecting type of the translucent block is the same AND the face is full, discard it
         // this stops e.g. multiple layers of glass (and ocean) from having 3000 layers of quads etc
         if (this.quadCount == 0) {
-            return BuiltSection.emptyWithChildren(section.key, me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(section,true));
+            var mesh = BuiltSection.emptyWithChildren(section.key, me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(section,true));
+            mesh.stampNeighbors(neighbors, neighborMsk);
+            return mesh;
         }
 
         if (this.quadCount >= 1<<16) {
@@ -1809,7 +1813,9 @@ public class RenderDataFactory {
             this.occupancy.write(occupancy.address, false);
         }
 
-        return new BuiltSection(section.key, me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(section,true), aabb, buff, offsets, occupancy);
+        var mesh = new BuiltSection(section.key, me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(section,true), aabb, buff, offsets, occupancy);
+        mesh.stampNeighbors(neighbors, neighborMsk);
+        return mesh;
     }
 
     public void free() {

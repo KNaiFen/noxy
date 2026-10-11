@@ -11,16 +11,19 @@ public final class BuiltSection {
     private me.cortex.voxy.common.world.remote.CoverageStore coverage;
     private long generation;
     private long[] neighborGenerations;
+    private int neighborMask;
     public void stamp(me.cortex.voxy.common.world.remote.CoverageStore coverage,long generation){this.coverage=coverage;this.generation=generation;}
     public me.cortex.voxy.common.world.remote.CoverageStore coverage(){return coverage;}
     public long generation(){return generation;}
     public long latestGeneration(){return coverage==null?generation:coverage.meshGeneration(position);}
-    public void stampNeighbors(long[] generations) { this.neighborGenerations = generations; }
+    public void stampNeighbors(long[] generations) { this.stampNeighbors(generations, 63); }
+    public void stampNeighbors(long[] generations, int mask) { this.neighborGenerations = generations; this.neighborMask = mask; }
     public boolean isCurrent() {
         if (coverage == null) return true;
         if (latestGeneration() != generation || (generation & 1) != 0) return false;
         if (neighborGenerations != null) {
             for (int face = 0; face < 6; face++) {
+                if ((neighborMask & (1 << face)) == 0) continue;
                 long expected = neighborGenerations[face];
                 if ((expected & 1) != 0 || coverage.neighborMeshGeneration(position, face) != expected) return false;
             }
@@ -67,6 +70,7 @@ public final class BuiltSection {
         copy.stamp(this.coverage,this.generation);
         // Captured generations are immutable, including when a mesh enters the geometry cache.
         copy.neighborGenerations = this.neighborGenerations;
+        copy.neighborMask = this.neighborMask;
         return copy;
     }
 
