@@ -16,3 +16,5 @@ Noxy 的九项模型修复与渲染优化见 [配置与迁移验证](../docs/nox
 `0.2.15-beta-noxy.6` 将远景网格依赖收紧到实际读取的邻面，并按粗层边界面跟踪版本；同一区段的运行中更新合并重建，父节点占用只扫描本批更新的子区域；参考 VSS／Neo Voxy 的分析和新旧对照见 [CPU 优化记录](../docs/noxy/vss-neo-cpu-optimization.md)。
 
 `0.2.15-beta-noxy.7` 跳过已确认同版本且 L0～L4 内容完全相同的原版快照，减少重复网格构建与保存；Forge 复用 Embeddium 后台构建的实心遮挡结果，移除上传时主线程的全区段扫描。验证及适用范围见 [重复工作消除记录](../docs/noxy/cpu-work-elimination-20261012.md)。
+
+`0.2.15-beta-noxy.8` 合并完整快照的分层写入，只通知实际接触的邻居；省去同值快照的重复转换、空区段和缺失材质的网格流程。配套 VD 将单人生成候选规划移出服务器 tick。实测与限制见 [CPU 管线优化记录](../docs/noxy/cpu-pipeline-optimization-20261012.md)。
