@@ -365,7 +365,11 @@ public final class CoverageStore {
     }
     /** A matched server data reply may replace an older-world column even when its revision is lower. */
     public synchronized void restrict(int x,int z,int min,int max,long version,boolean authoritative) {
+        // Same-version refinement can still write voxels after this boundary.
         beginWrite(x,z,min,max);
+        boolean changes=false;
+        for(int y=min;y<max;y++){Page p=page(x,y,z);long before=p.versions[index(x,y,z)];if(version!=before&&(authoritative||version>before)){changes=true;break;}}
+        if(!changes)return;
         meshBegin(x,z,min,max);
         try{
         for(int y=min;y<max;y++){Page p=page(x,y,z);int i=index(x,y,z);if(version==p.versions[i]||!authoritative&&version<p.versions[i])continue;int previous=p.minimum[i]&255;set(p,x,y,z,(previous&7)<5?previous|REFRESH_PENDING:previous,version);p.restricted=true;}

@@ -32,7 +32,7 @@ public class UnchangedSnapshotCheck {
             long version=round+1;RemoteLodWorld.insertRemoteFull(world,source,version);
             int saves=world.saves,dirty=world.dirty;long[] generations=new long[5];
             for(int l=0;l<5;l++)generations[l]=coverage.meshGeneration(WorldEngine.getWorldSectionId(l,x>>(l+1),y>>(l+1),z>>(l+1)));
-            for(int i=0;i<100;i++){RemoteLodWorld.insertRemoteFull(world,source,version);repetitions++;}
+            for(int i=0;i<100;i++){coverage.restrict(x,z,y,y+1,version);RemoteLodWorld.insertRemoteFull(world,source,version);repetitions++;}
             if(world.saves!=saves||world.dirty!=dirty)throw new AssertionError("Unchanged snapshot published work");
             for(int l=0;l<5;l++)if(generations[l]!=coverage.meshGeneration(WorldEngine.getWorldSectionId(l,x>>(l+1),y>>(l+1),z>>(l+1))))throw new AssertionError("Unchanged generation");
             // Every mip is checked, including its last cell and negative coordinate offsets.
@@ -62,6 +62,14 @@ public class UnchangedSnapshotCheck {
             if((source.z&mask)==0)expected|=16;if((source.z&mask)==mask)expected|=32;
             if(world.neighbors.getOrDefault(key,0)!=expected)throw new AssertionError("Unrelated coarse neighbor dirtied L"+l);
         }
+        source.setPosition(-25,-6,-25);Arrays.fill(source.section,Mapper.composeMappingId((byte)15,1,0));source.lvl0NonAirCount=4096;
+        long revision=coverage.revision();int saved=world.saves;RemoteLodWorld.insertFull(world,source,revision);
+        if(world.saves-saved!=5||!coverage.hasFull(source.x,source.y,source.z,0)||coverage.revision()!=revision)throw new AssertionError("Local snapshot coverage/save contract");
+        coverage.markFull(source.x,source.y,source.z,false);saved=world.saves;
+        Arrays.fill(source.section,Mapper.AIR);source.lvl0NonAirCount=0;RemoteLodWorld.insertFull(world,source,revision);
+        if(world.saves!=saved)throw new AssertionError("Local stale snapshot replaced exploration");
+        RemoteLodWorld.insertFull(world,source,coverage.revision());
+        if(world.saves-saved!=5)throw new AssertionError("Local AIR did not erase all parents");
         for(var s:world.sections.values()){if(s.lvl>0){int children=s.getNonEmptyChildren();RemoteLodWorld.occupancy(s);if(children!=s.getNonEmptyChildren())throw new AssertionError("Full receive occupancy");}if(s.getRefCount()!=1)throw new AssertionError("Reference leak");s.release();}coverage.closeUnconfirmed();
         System.out.println("UNCHANGED_SNAPSHOT_PASS repetitions="+repetitions+"; mip/light changes, pending/stale revisions, missing parents, negative coordinates and AIR");
     }

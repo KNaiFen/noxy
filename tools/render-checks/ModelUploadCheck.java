@@ -93,6 +93,6 @@ public class ModelUploadCheck {
         if(!queue.isEmpty())throw new AssertionError("Disabled path did not drain");
         models.free();colours.free();atlas.free();if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");
         GLFW.glfwDestroyWindow(w);GLFW.glfwTerminate();
-        System.out.println("MODEL_UPLOAD_PASS budget/FIFO, pre-upload hidden mappings, duplicate before/after upload, one wake, metadata and four mips, complete biome relocation batch, disabled drain");
+        System.out.println("MODEL_UPLOAD_PASS budget/FIFO, pre-upload hidden mappings, duplicate before/after upload, one wake, metadata and four mips, atomic biome relocation with budgeted tail, disabled drain");
     }
 }

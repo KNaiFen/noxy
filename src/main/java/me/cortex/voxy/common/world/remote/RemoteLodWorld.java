@@ -12,6 +12,17 @@ public final class RemoteLodWorld {
         var state=world.getCoverage();
         synchronized(state){
             if(state.changedSince(section.x,section.y,section.z,revision))return;
+            if(!me.cortex.voxy.commonImpl.VoxyCommon.IS_MINE_IN_ABYSS){
+                state.beginWrite(section.x,section.z,section.y,section.y+1);
+                state.meshBegin(section.x,section.z,section.y,section.y+1);
+                try{
+                    var batch=new Batch(world);
+                    writeLevels(world,section,0,batch);
+                    state.markFull(section.x,section.y,section.z,true);
+                    batch.finish();
+                }finally{state.meshEnd(world,section.x,section.z,section.y,section.y+1);}
+                return;
+            }
             BACKGROUND.set(true);
             try{WorldUpdater.insertUpdate(world,section);}finally{BACKGROUND.remove();}
         }
@@ -70,6 +81,10 @@ public final class RemoteLodWorld {
     public static void insertSparse(WorldEngine world,VoxelizedSection source,int minimum,long version,boolean air,Batch batch) {
         var state=world.getCoverage();
         if(!state.accepts(source.x,source.y,source.z,version,minimum))return;
+        writeLevels(world,source,minimum,batch);
+        state.received(source.x,source.y,source.z,version,minimum,air);
+    }
+    private static void writeLevels(WorldEngine world,VoxelizedSection source,int minimum,Batch batch){
         for(int level=minimum;level<=4;level++){
             var target=world.acquire(level,source.x>>(level+1),source.y>>(level+1),source.z>>(level+1));
             try{
@@ -88,7 +103,6 @@ public final class RemoteLodWorld {
                 batch.add(target,neighbors,child);
             }finally{target.release();}
         }
-        state.received(source.x,source.y,source.z,version,minimum,air);
     }
     public static final class Batch {
         private static final int MAX_PENDING=24;
