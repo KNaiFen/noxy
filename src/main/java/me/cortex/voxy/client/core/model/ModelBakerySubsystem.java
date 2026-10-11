@@ -46,7 +46,7 @@ public class ModelBakerySubsystem {
             Logger.error(this.processingThreadException.getStackTrace().toString(), this.processingThreadException);
             throw new RuntimeException(this.processingThreadException);
         }
-        this.factory.processUploads(totalBudget);
+        if (this.factory.processUploads(totalBudget)) LockSupport.unpark(this.processingThread);
     }
 
     public void shutdown() {

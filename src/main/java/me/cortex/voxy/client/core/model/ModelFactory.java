@@ -139,6 +139,7 @@ public class ModelFactory {
     private final ConcurrentLinkedDeque<BlockBake> bakeQueue = new ConcurrentLinkedDeque<>();
 
     private final ConcurrentLinkedDeque<ResultUploader> uploadResults = new ConcurrentLinkedDeque<>();
+    private final ConcurrentLinkedDeque<IntArrayList> uploadedBatches = new ConcurrentLinkedDeque<>();
 
     private Object2IntMap<BlockState> customBlockStateIdMapping;
 
@@ -234,6 +235,7 @@ public class ModelFactory {
     }
 
     private boolean processModelResult() {
+        this.publishUploadedModels();
         var bake = this.bakeQueue.poll();
         if (bake == null) return false;
         ColourDepthTextureData[] textureData = new ColourDepthTextureData[6];
@@ -308,7 +310,8 @@ public class ModelFactory {
         if (bakeResult!=null) {
             this.uploadResults.add(bakeResult);
         }
-        this.modelsChanged();
+        this.modelChanged(bake.blockId, true);
+        this.modelChanged(this.idMappings[bake.blockId], false);
         return !this.bakeQueue.isEmpty();
     }
 
@@ -338,16 +341,16 @@ public class ModelFactory {
         }
 
         while (this.processModelResult());
-        return (this.blockStatesInFlight.size()!=0)||(!this.bakeQueue.isEmpty())||!this.biomeQueue.isEmpty();
+        return (this.blockStatesInFlight.size()!=0)||(!this.bakeQueue.isEmpty())||!this.biomeQueue.isEmpty()||!this.uploadedBatches.isEmpty();
     }
 
-    public void processUploads(long budgetNanos) {
+    public boolean processUploads(long budgetNanos) {
         long deadline = System.nanoTime() + budgetNanos;
         boolean budgeted = NoxyRenderConfig.CONFIG.budgetModelUploads;
         boolean completeBiomeBatch = this.biomeUploads.get() != 0;
-        IntArrayList completed = budgeted ? new IntArrayList() : null;
         var upload = this.uploadResults.poll();
-        if (upload==null) return;
+        if (upload==null) return false;
+        IntArrayList completed = budgeted ? new IntArrayList() : null;
 
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
@@ -370,23 +373,28 @@ public class ModelFactory {
         } while (upload != null);
         UploadStream.INSTANCE.commit();
         if (budgeted) {
-            synchronized (this.pendingMappings) {
-                for (int model : completed) {
-                    this.uploadedModels[model] = true;
-                    var blocks = this.pendingMappings.remove(model);
-                    if (blocks != null) for (int block : blocks) this.renderMappings[block] = model;
-                }
+            // The GL commit precedes publication. Mapping and mesh wakeups belong to the model worker.
+            this.uploadedBatches.add(completed);
+        }
+        return budgeted;
+    }
+
+    private void publishUploadedModels() {
+        IntArrayList completed;
+        while ((completed = this.uploadedBatches.poll()) != null) {
+            for (int model : completed) {
+                this.uploadedModels[model] = true;
+                var blocks = this.pendingMappings.remove(model);
+                if (blocks != null) for (int block : blocks) this.renderMappings[block] = model;
+                if (blocks != null) for (int block : blocks) this.modelChanged(block, true);
             }
-            this.modelsChanged();
         }
     }
 
     private void trackModelMapping(int block) {
-        synchronized (this.pendingMappings) {
-            int model = this.idMappings[block];
-            if (this.uploadedModels[model]) this.renderMappings[block] = model;
-            else this.pendingMappings.computeIfAbsent(model, k -> new IntArrayList()).add(block);
-        }
+        int model = this.idMappings[block];
+        if (this.uploadedModels[model]) this.renderMappings[block] = model;
+        else this.pendingMappings.computeIfAbsent(model, k -> new IntArrayList()).add(block);
     }
 
     public void awaitModel(int id, boolean blockId, Runnable ready) {
@@ -399,22 +407,13 @@ public class ModelFactory {
         ready.run();
     }
 
-    private void modelsChanged() {
+    private void modelChanged(int id, boolean blockId) {
         List<Runnable> ready;
         synchronized (this.waiting) {
-            if (this.waiting.isEmpty()) return;
-            ready = new ArrayList<>();
-            var it = this.waiting.entrySet().iterator();
-            while (it.hasNext()) {
-                var entry = it.next();
-                int key = entry.getKey();
-                if (((key & 1) != 0 ? this.renderMappings : this.fluidStateLUT)[key >>> 1] != -1) {
-                    ready.addAll(entry.getValue());
-                    it.remove();
-                }
-            }
+            if ((blockId ? this.renderMappings : this.fluidStateLUT)[id] == -1) return;
+            ready = this.waiting.remove((id << 1) | (blockId ? 1 : 0));
         }
-        ready.forEach(Runnable::run);
+        if (ready != null) ready.forEach(Runnable::run);
     }
 
     private interface ResultUploader {
@@ -1065,6 +1064,7 @@ public class ModelFactory {
         size += this.uploadResults.size();
         size += this.biomeQueue.size();
         size += this.bakeQueue.size();
+        size += this.uploadedBatches.size();
         return size;
     }
 

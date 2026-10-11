@@ -59,9 +59,13 @@ public class MeshWaitCheck {
         if(!q.isEmpty()||(int)render.getMethod("getTaskCount").invoke(renderer)!=1||mesh.calls!=1||section.getRefCount()!=2)throw new AssertionError("Task did not park");
         render.getMethod("enqueueTask",long.class).invoke(renderer,section.key);
         if(!q.isEmpty()||(int)render.getMethod("getTaskCount").invoke(renderer)!=1)throw new AssertionError("Parked update not merged");
-        var poll=model.getDeclaredMethod("modelsChanged");poll.setAccessible(true);poll.invoke(factory);
+        var poll=model.getDeclaredMethod("modelChanged",int.class,boolean.class);poll.setAccessible(true);poll.invoke(factory,7,mesh.block);
         if(!q.isEmpty())throw new AssertionError("Missing model woke task");
-        ids[7]=2;mesh.ready=true;poll.invoke(factory);
+        AtomicInteger unrelated=new AtomicInteger();ids[8]=3;
+        ((Map<Integer,List<Runnable>>)waiting.get(factory)).put(17,new ArrayList<>(List.of(unrelated::incrementAndGet)));
+        ids[7]=2;mesh.ready=true;poll.invoke(factory,7,mesh.block);
+        if(unrelated.get()!=0)throw new AssertionError("Scanned unrelated ready model");
+        poll.invoke(factory,8,true);if(unrelated.get()!=1)throw new AssertionError("Targeted wake missing");
         if(q.size()!=1)throw new AssertionError("Ready model did not wake task");
         var service=(Service)field(render,"service").get(renderer);if(!service.steal())throw new AssertionError("Missing permit");
         process.invoke(renderer,mesh,seen);
@@ -70,8 +74,8 @@ public class MeshWaitCheck {
         mesh.block=false;mesh.ready=false;section.acquire();Object fluidTask=taskCtor.newInstance(section.key);
         field(taskType,"section").set(fluidTask,section);field(taskType,"hasDoneModelRequestInner").set(fluidTask,true);field(taskType,"hasDoneModelRequestOuter").set(fluidTask,true);
         q.add(fluidTask);taskMap.put(section.key,fluidTask);((AtomicInteger)field(render,"taskQueueCount").get(renderer)).set(1);((AtomicInteger)field(render,"holdingSectionCount").get(renderer)).set(1);
-        process.invoke(renderer,mesh,seen);poll.invoke(factory);if(!q.isEmpty())throw new AssertionError("Fluid woke from block mapping");
-        fluids[7]=2;mesh.ready=true;poll.invoke(factory);if(q.size()!=1||!service.steal())throw new AssertionError("Fluid not woken");
+        process.invoke(renderer,mesh,seen);poll.invoke(factory,7,mesh.block);if(!q.isEmpty())throw new AssertionError("Fluid woke from block mapping");
+        fluids[7]=2;mesh.ready=true;poll.invoke(factory,7,mesh.block);if(q.size()!=1||!service.steal())throw new AssertionError("Fluid not woken");
         process.invoke(renderer,mesh,seen);if(mesh.calls!=4||accepted.get()!=2||section.getRefCount()!=1)throw new AssertionError("Fluid accounting");
         // A second parked task must be reclaimed by the original shutdown path.
         ids[7]=-1;mesh.block=true;mesh.ready=false;section.acquire();
@@ -80,7 +84,7 @@ public class MeshWaitCheck {
         q.add(pending);taskMap.put(section.key,pending);((AtomicInteger)field(render,"taskQueueCount").get(renderer)).set(1);((AtomicInteger)field(render,"holdingSectionCount").get(renderer)).set(1);
         process.invoke(renderer,mesh,seen);render.getMethod("shutdown").invoke(renderer);
         if(!q.isEmpty()||!taskMap.isEmpty()||section.getRefCount()!=1)throw new AssertionError("Parked shutdown leak");
-        ids[7]=2;poll.invoke(factory);if(!q.isEmpty())throw new AssertionError("Wake after shutdown");section.release();
+        ids[7]=2;poll.invoke(factory,7,mesh.block);if(!q.isEmpty())throw new AssertionError("Wake after shutdown");section.release();
         // Four mesh workers park distinct real tasks; a model thread releases them together.
         ids[7]=-1;Object concurrent=render.getConstructor(WorldEngine.class,bakery,ServiceManager.class,boolean.class).newInstance(null,serviceModels,manager,false);
         var cq=(PriorityBlockingQueue<Object>)field(render,"taskQueue").get(concurrent);var cm=(it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Object>)field(render,"taskMap").get(concurrent);
@@ -94,7 +98,7 @@ public class MeshWaitCheck {
         for(int i=0;i<128;i++)jobs.add(workers.submit(()->{try{var f=(Mesh)U.allocateInstance(Mesh.class);f.block=true;process.invoke(concurrent,f,new IntOpenHashSet(new int[]{7}));}catch(Exception e){throw new RuntimeException(e);}}));for(var job:jobs)job.get();jobs.clear();
         if(!cq.isEmpty()||(int)render.getMethod("getTaskCount").invoke(concurrent)!=128)throw new AssertionError("Concurrent park");
         for(var s:sections)render.getMethod("enqueueTask",long.class).invoke(concurrent,s.key);
-        ids[7]=2;poll.invoke(factory);var cs=(Service)field(render,"service").get(concurrent);
+        ids[7]=2;poll.invoke(factory,7,mesh.block);var cs=(Service)field(render,"service").get(concurrent);
         if(cq.size()!=128||cs.numJobs()!=128)throw new AssertionError("Concurrent wake");
         for(int i=0;i<128;i++){if(!cs.steal())throw new AssertionError("Concurrent permit");jobs.add(workers.submit(()->{try{var f=(Mesh)U.allocateInstance(Mesh.class);f.block=true;f.ready=true;process.invoke(concurrent,f,new IntOpenHashSet());}catch(Exception e){throw new RuntimeException(e);}}));}for(var job:jobs)job.get();workers.shutdown();
         render.getMethod("shutdown").invoke(concurrent);if(outputs.get()!=128||!cm.isEmpty()||(int)render.getMethod("getTaskCount").invoke(concurrent)!=0)throw new AssertionError("Concurrent completion");

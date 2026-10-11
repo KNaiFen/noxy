@@ -31,6 +31,8 @@ public class ModelUploadCheck {
         field(type,"idMappings").set(factory,ids);field(type,"fluidStateLUT").set(factory,fluids);
         field(type,"renderMappings").set(factory,ids.clone());
         var queue=new ConcurrentLinkedDeque<>();field(type,"uploadResults").set(factory,queue);
+        field(type,"uploadedBatches").set(factory,new ConcurrentLinkedDeque<>());
+        var publish=type.getDeclaredMethod("publishUploadedModels");publish.setAccessible(true);
         field(type,"pendingMappings").set(factory,new Int2ObjectOpenHashMap<IntArrayList>());
         field(type,"uploadedModels").set(factory,new boolean[1<<16]);
         field(type,"waiting").set(factory,new HashMap<Integer,List<Runnable>>());
@@ -49,13 +51,18 @@ public class ModelUploadCheck {
             ids[model]=model;track.invoke(factory,model);queue.add(entry);
         }
         ids[9]=1;track.invoke(factory,9);
-        AtomicInteger woke=new AtomicInteger();factory.awaitModel(1,true,woke::incrementAndGet);
+        AtomicInteger woke=new AtomicInteger();AtomicReference<Thread> wakeThread=new AtomicReference<>();
+        factory.awaitModel(1,true,()->{woke.incrementAndGet();wakeThread.set(Thread.currentThread());});
         if(woke.get()!=0||factory._unsafeRawAccess()[1]!=-1)throw new AssertionError("Model visible before upload");
+        var worker=Executors.newSingleThreadExecutor(r->new Thread(r,"Model publication test"));
         for(int done=1;done<=4;done++){
             factory.processUploads(0);
             if(queue.size()!=4-done)throw new AssertionError("Budget did not split FIFO");
+            if(factory._unsafeRawAccess()[done]!=-1)throw new AssertionError("Render thread published mappings");
+            worker.submit(()->{try{publish.invoke(factory);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}}).get();
             for(int m=1;m<=4;m++)if(factory._unsafeRawAccess()[m]!=(m<=done?m:-1))throw new AssertionError("Premature model mapping");
         }
+        if(wakeThread.get()==Thread.currentThread()||!wakeThread.get().getName().equals("Model publication test"))throw new AssertionError("Render thread woke mesh workers");
         if(woke.get()!=1||factory._unsafeRawAccess()[9]!=1)throw new AssertionError("Duplicate/wakeup mismatch");
         ids[10]=1;track.invoke(factory,10);
         if(factory.getModelId(10)!=1)throw new AssertionError("Uploaded duplicate not published");
@@ -73,6 +80,7 @@ public class ModelUploadCheck {
         MemoryBuffer pairs=(MemoryBuffer)field(biomeType,"modelBiomeIndexPairs").get(biome);MemoryUtil.memPutLong(pairs.address,1);
         ((AtomicInteger)field(type,"biomeUploads").get(factory)).incrementAndGet();queue.add(biome);
         for(int m=5;m<=6;m++){Object e=ctor.newInstance();field(entryType,"modelId").set(e,m);queue.add(e);}factory.processUploads(0);
+        worker.submit(()->{try{publish.invoke(factory);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}}).get();worker.shutdown();
         if(!queue.isEmpty())throw new AssertionError("Biome batch was split after relocation");
         var colourRead=MemoryUtil.memAlloc(8);glGetNamedBufferSubData(colours.id,0,colourRead);
         if(colourRead.getInt(0)!=0xFF112233||colourRead.getInt(4)!=0xFF445566)throw new AssertionError("Relocated biome colours");MemoryUtil.memFree(colourRead);
