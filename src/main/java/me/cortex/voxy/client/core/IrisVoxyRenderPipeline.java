@@ -1,6 +1,9 @@
 package me.cortex.voxy.client.core;
 
 import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.core.rendering.shadow.LodShadowRenderer;
+import me.cortex.voxy.client.core.rendering.section.geometry.BasicSectionGeometryData;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.client.core.model.ModelBakerySubsystem;
 import me.cortex.voxy.client.core.rendering.Viewport;
 import me.cortex.voxy.client.core.rendering.hierachical.AsyncNodeManager;
@@ -25,6 +28,10 @@ import static org.lwjgl.opengl.GL45C.*;
 
 public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final IrisVoxyRenderPipelineData data;
+    private final LodShadowRenderer shadows;
+    private final HierarchicalOcclusionTraverser shadowTraversal;
+
+    public LodShadowRenderer getShadows() { return this.shadows; }
     private final FullscreenBlit depthBlit;
     public final DepthFramebuffer fbTranslucent = new DepthFramebuffer(this.fb.getFormat());
 
@@ -73,6 +80,9 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         }
 
         this.depthBlit = new FullscreenBlit(properties, "voxy:post/blit_texture_depth_cutout.frag");
+        this.shadowTraversal = traversal;
+        this.shadows = NoxyRenderConfig.CONFIG.terrainShadows && data.shadowOptions.lodShadowResolution != 0
+                ? new LodShadowRenderer(data.shadowOptions) : null;
     }
 
     @Override
@@ -82,6 +92,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     public void free() {
+        if (this.shadows != null) this.shadows.free();
         if (this.data.thePipeline != this) {
             throw new IllegalStateException();
         }
@@ -163,6 +174,10 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     protected void finish(Viewport<?> viewport, int sourceFrameBuffer, int srcWidth, int srcHeight) {
+        if (this.shadows != null) {
+            this.shadows.render(viewport, this.shadowTraversal,
+                    (BasicSectionGeometryData) this.sectionRenderer.getGeometryManager(), this.sectionRenderer.getModelStore());
+        }
         if (this.data.renderToVanillaDepth && srcWidth == viewport.width  && srcHeight == viewport.height) {//We can only depthblit out if destination size is the same
             glColorMask(false, false, false, false);
             AbstractRenderPipeline.transformBlitDepth(this.depthBlit,
@@ -217,6 +232,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     public void addDebug(List<String> debug) {
         debug.add("Using: " + this.getClass().getSimpleName());
         super.addDebug(debug);
+        if (this.shadows != null) this.shadows.addDebug(debug);
     }
 
     private static final int UNIFORM_BINDING_POINT = 7;//TODO make ths binding point... not randomly 5

@@ -1,5 +1,7 @@
 package me.cortex.voxy.client.iris;
 
+import me.cortex.voxy.common.config.NoxyRenderConfig;
+
 import net.irisshaders.iris.gl.sampler.GlSampler;
 import net.irisshaders.iris.gl.sampler.SamplerHolder;
 import net.irisshaders.iris.gl.texture.TextureType;
@@ -9,6 +11,16 @@ public class VoxySamplers {
     public static void addSamplers(IrisRenderingPipeline pipeline, SamplerHolder samplers) {
         var patchData = ((IGetVoxyPatchData)pipeline).voxy$getPatchData();
         if (patchData != null) {
+            if (NoxyRenderConfig.CONFIG.terrainShadows && patchData.getShadowOptions().lodShadowResolution != 0) {
+                for (int i = 0; i < 3; i++) {
+                    final int cascade = i;
+                    samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> {
+                        var data = ((IGetIrisVoxyPipelineData) pipeline).voxy$getPipelineData();
+                        return data == null || data.thePipeline == null ? 0 : data.thePipeline.getShadows().getTexture(cascade);
+                    }, new GlSampler(false, false, false, false),
+                            i == 0 ? "vx_lod_shadow_tex" : i == 1 ? "vx_lod_shadow_near_tex" : "vx_lod_shadow_supplement_tex");
+                }
+            }
             String[] opaqueNames = new String[]{"vxDepthTexOpaque"};
             String[] translucentNames = new String[]{"vxDepthTexTrans"};
             /*

@@ -8,6 +8,9 @@ import static org.lwjgl.opengl.GL46C.*;
 
 /** Allocates/releases the real shadow renderer on a hidden GL context, with timer queries on/off. */
 public class ShadowLifecycleCheck {
+    static java.lang.reflect.Field field(Class<?> type,String name)throws Exception {
+        var field=type.getDeclaredField(name);field.setAccessible(true);return field;
+    }
     public static void main(String[] args)throws Exception {
         if(!GLFW.glfwInit())throw new AssertionError("GLFW");GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR,4);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR,6);
@@ -22,11 +25,39 @@ public class ShadowLifecycleCheck {
             var renderer=new LodShadowRenderer(options);var field=LodShadowRenderer.class.getDeclaredField("timerQueries");field.setAccessible(true);var queries=(int[])field.get(renderer);
             if(queries.length!=(timing?2:0))throw new AssertionError("Timer allocation");
             var debug=new ArrayList<String>();renderer.addDebug(debug);if(debug.getFirst().contains("ms update")!=timing)throw new AssertionError("Timer diagnostic");
+            int[] previous={renderer.getTexture(0),renderer.getTexture(1),renderer.getTexture(2)};
+            for(int tex:previous) {
+                var depth=org.lwjgl.system.MemoryUtil.memAllocFloat(32*32);
+                glGetTextureImage(tex,0,GL_DEPTH_COMPONENT,GL_FLOAT,depth);
+                int size=glGetTextureLevelParameteri(tex,0,GL_TEXTURE_WIDTH);
+                for(int p=0;p<size*size;p++)if(depth.get(p)!=1f)throw new AssertionError("Uninitialized shadow depth");
+                org.lwjgl.system.MemoryUtil.memFree(depth);
+            }
+            Object[] cascades=(Object[])field(LodShadowRenderer.class,"cascades").get(renderer);
+            Object supplement=field(LodShadowRenderer.class,"supplemental").get(renderer);
+            for(int generation=1;generation<=65;generation++) {
+                for(Object cascade:cascades) {
+                    field(cascade.getClass(),"pending").setBoolean(cascade,true);
+                    ((org.joml.Vector3f)field(cascade.getClass(),"parameters").get(cascade)).set(generation,256,512);
+                }
+                field(supplement.getClass(),"pending").setBoolean(supplement,true);
+                field(LodShadowRenderer.class,"cameraValid").setBoolean(renderer,true);
+                field(LodShadowRenderer.class,"pendingHistoryReset").setBoolean(renderer,generation==1);
+                for(int i=0;i<3;i++)if(renderer.getTexture(i)!=previous[i])throw new AssertionError("Published before frame boundary");
+                renderer.publish();
+                if(renderer.getGeneration()!=(generation&63)||renderer.getParameters().x!=generation)throw new AssertionError("Generation/params");
+                if(renderer.isHistoryValid()!=(generation!=1))throw new AssertionError("History reset");
+                for(int i=0;i<3;i++) {
+                    int next=renderer.getTexture(i);if(next==previous[i])throw new AssertionError("Cascade did not swap");previous[i]=next;
+                }
+                renderer.publish();
+                for(int i=0;i<3;i++)if(renderer.getTexture(i)!=previous[i])throw new AssertionError("Skipped update swapped maps");
+            }
             for(int q:queries){glBeginQuery(GL_TIME_ELAPSED,q);glEndQuery(GL_TIME_ELAPSED);}
             renderer.free();for(int q:queries)if(glIsQuery(q))throw new AssertionError("Query leak");
             if(GlBuffer.getCount()!=buffers||GlBuffer.getTotalSize()!=bytes||GlTexture.getCount()!=textures)throw new AssertionError("Shadow resource leak");
         }
         if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");GLFW.glfwDestroyWindow(w);GLFW.glfwTerminate();
-        System.out.println("SHADOW_LIFECYCLE_PASS timer on/off allocation, diagnostic and release; renderer buffer/texture counters restored");
+        System.out.println("SHADOW_LIFECYCLE_PASS timer on/off, initialized depth, 65 synchronized publish cycles, generation wrap/history reset, skipped update, resource release");
     }
 }

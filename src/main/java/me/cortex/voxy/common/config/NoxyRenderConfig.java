@@ -29,13 +29,16 @@ public final class NoxyRenderConfig {
         var gson = new GsonBuilder().setPrettyPrinting().create();
         var path = VoxyCommon.getPlatformUtil().getConfigDir().resolve("noxy-render.json");
         try {
+            NoxyRenderConfig config;
             if (Files.exists(path)) {
                 try (var reader = Files.newBufferedReader(path)) {
-                    return Objects.requireNonNull(gson.fromJson(reader, NoxyRenderConfig.class),
+                    config = Objects.requireNonNull(gson.fromJson(reader, NoxyRenderConfig.class),
                             "noxy-render.json must contain a JSON object");
                 }
+            } else {
+                config = new NoxyRenderConfig();
             }
-            var config = new NoxyRenderConfig();
+            // Persist newly added defaults while preserving all existing option values.
             Files.createDirectories(path.getParent());
             Files.writeString(path, gson.toJson(config));
             return config;

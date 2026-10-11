@@ -53,6 +53,7 @@ public abstract class AbstractSectionRenderer <T extends Viewport<T>, J extends 
 
     protected final J geometryManager;
     protected final ModelStore modelStore;
+    public final ModelStore getModelStore() { return this.modelStore; }
     protected final RenderProperties properties;
     protected AbstractSectionRenderer(RenderProperties properties, ModelStore modelStore, J geometryManager) {
         this.properties = properties;

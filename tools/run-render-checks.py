@@ -27,7 +27,11 @@ run([JAVA / 'javac.exe', '-proc:none', '-cp', cp, '-d', OUT,
      ROOT / 'tools/render-checks/RunRegression.java',
      *[ROOT / 'tools/render-checks' / (name + '.java') for name in checks]], 'compile')
 for name in checks:
-    if name == 'ModelSwitchCheck':
+    if name == 'ShadowReceiverCheck':
+        photon = Path(os.environ['PHOTON_ROOT'])
+        run([JAVA / 'java.exe', '-cp', cp, 'RunRegression', name,
+             photon / 'shaders/include/lighting/shadows/lod.glsl'], name)
+    elif name == 'ModelSwitchCheck':
         for layers, depth in [('false','false'), ('true','false'), ('true','true')]:
             run([JAVA / 'java.exe', '-cp', cp, 'RunRegression', name,
                  BUILD / 'moddev/artifacts/client-extra-1.20.1-47.4.20.jar', layers, depth], name+'-'+layers+'-'+depth)

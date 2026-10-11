@@ -1,0 +1,35 @@
+import com.google.gson.Gson;
+import me.cortex.voxy.client.core.rendering.shadow.ShadowOptions;
+import me.cortex.voxy.client.iris.IrisShaderPatch;
+import me.cortex.voxy.client.iris.VoxyUniforms;
+import me.cortex.voxy.client.mixin.ClientVoxyMixinPlugin;
+import net.irisshaders.iris.gl.uniform.UniformHolder;
+import java.lang.reflect.Proxy;
+import java.util.HashSet;
+import java.util.Set;
+
+/** Verify pack JSON inheritance, receiver names and the no-Iris selection boundary. */
+public class ShadowContractCheck {
+    public static void main(String[] args) throws Exception {
+        Class<?> patch=Class.forName(IrisShaderPatch.class.getName()+"$PatchGson");
+        var gson=new Gson();
+        var options=(ShadowOptions)gson.fromJson("{\"lodShadowResolution\":1024,\"lodShadowNearResolution\":512,\"lodShadowDistance\":256}",patch);
+        if(options.validateShadows()!=null||options.nearResolution()!=512||options.lodShadowInterval!=4
+                ||options.lodShadowQuality!=1||options.lodShadowNearVoxel!=4||options.lodShadowFarVoxel!=16||options.lodShadowNearPadding!=64)
+            throw new AssertionError("Pack options/defaults lost");
+        options.lodShadowResolution=1000;if(options.validateShadows()==null)throw new AssertionError("Invalid pack accepted");
+        options.lodShadowResolution=0;if(options.validateShadows()!=null)throw new AssertionError("Disabled pack rejected");
+        var names=new HashSet<String>();
+        UniformHolder uniforms=(UniformHolder)Proxy.newProxyInstance(UniformHolder.class.getClassLoader(),new Class[]{UniformHolder.class},
+                (proxy,method,values)->{if(values!=null)for(Object value:values)if(value instanceof String name)names.add(name);return proxy;});
+        VoxyUniforms.addUniforms(uniforms);
+        if(!names.containsAll(Set.of("vx_lod_scene_from_clip","vx_lod_previous_clip_from_scene","vx_lod_previous_scene_from_clip",
+                "vx_lod_history_valid","vx_lod_shadow_generation","vx_lod_shadow_voxel_sizes","vx_lod_shadow_matrix",
+                "vx_lod_shadow_params","vx_lod_shadow_bands","vx_lod_shadow_near_matrix","vx_lod_shadow_near_params","vx_lod_shadow_near_bands")))
+            throw new AssertionError("Receiver contract changed "+names);
+        var plugin=new ClientVoxyMixinPlugin();plugin.onLoad("me.cortex.voxy.client.mixin");
+        if(plugin.shouldApplyMixin("net.irisshaders.iris.Iris","me.cortex.voxy.client.mixin.iris.MixinIris"))throw new AssertionError("Missing Iris accepted");
+        if(!plugin.shouldApplyMixin("Minecraft","me.cortex.voxy.client.mixin.minecraft.MixinMinecraft"))throw new AssertionError("Core mixin disabled");
+        System.out.println("SHADOW_CONTRACT_PASS pack names/defaults/validation, 12 receiver uniforms, no-Iris selection");
+    }
+}

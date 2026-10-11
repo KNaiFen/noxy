@@ -2,6 +2,12 @@ package me.cortex.voxy.client.iris;
 
 import me.cortex.voxy.client.config.VoxyConfig;
 import me.cortex.voxy.client.core.IGetVoxyRenderSystem;
+import me.cortex.voxy.client.core.rendering.shadow.LodShadowRenderer;
+import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.uniforms.CameraUniforms;
+import org.joml.Vector2f;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import net.irisshaders.iris.gl.uniform.UniformHolder;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
@@ -45,6 +51,45 @@ public class VoxyUniforms {
     }
 
     public static void addUniforms(UniformHolder uniforms) {
+        uniforms.uniform2f(PER_FRAME, "vx_lod_shadow_voxel_sizes", () -> {
+            var shadow = currentShadows();
+            return shadow == null ? new Vector2f(16, 4) : shadow.getVoxelSizes();
+        }).uniform1i(PER_FRAME, "vx_lod_shadow_generation", () -> {
+            var shadow = currentShadows();
+            return shadow == null ? 0 : shadow.getGeneration();
+        }).uniform1b(PER_FRAME, "vx_lod_history_valid", () -> {
+            var shadow = currentShadows();
+            return shadow != null && shadow.isHistoryValid();
+        }).uniformMatrix(PER_FRAME, "vx_lod_previous_clip_from_scene", () -> {
+            var shadow = currentShadows();
+            return shadow == null ? new Matrix4f() : shadow.getPreviousClipFromScene();
+        }).uniformMatrix(PER_FRAME, "vx_lod_previous_scene_from_clip", () -> {
+            var shadow = currentShadows();
+            return shadow == null ? new Matrix4f() : shadow.getPreviousClipFromScene().invert();
+        }).uniformMatrix(PER_FRAME, "vx_lod_scene_from_clip", () -> {
+            var system = ((IGetVoxyRenderSystem) Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
+            if (system == null) return new Matrix4f(); // Shader setup before world rendering.
+            var viewport = system.getViewport();
+            if (viewport == null) return new Matrix4f(); // Iris shadow pass has no Voxy viewport.
+            var camera = CameraUniforms.getUnshiftedCameraPosition();
+            return new Matrix4f().translation((float)(viewport.cameraX-camera.x),
+                    (float)(viewport.cameraY-camera.y), (float)(viewport.cameraZ-camera.z))
+                    .mul(new Matrix4f(viewport.MVP).invert());
+        });
+        for (int i = 0; i < 2; i++) {
+            final int cascade = i;
+            String prefix = i == 0 ? "vx_lod_shadow" : "vx_lod_shadow_near";
+            uniforms.uniformMatrix(PER_FRAME, prefix + "_matrix", () -> {
+                var shadow = currentShadows();
+                return shadow == null ? new Matrix4f() : shadow.getMatrix(cascade);
+            }).uniform3f(PER_FRAME, prefix + "_params", () -> {
+                var shadow = currentShadows();
+                return shadow == null ? new Vector3f() : shadow.getParameters(cascade);
+            }).uniform4f(PER_FRAME, prefix + "_bands", () -> {
+                var shadow = currentShadows();
+                return shadow == null ? new Vector4f() : shadow.getBands(cascade);
+            });
+        }
         uniforms
                 .uniform1i(PER_FRAME, "vxRenderDistance", ()->Math.round(VoxyConfig.CONFIG.sectionRenderDistance*32))//In chunks
                 .uniformMatrix(PER_FRAME, "vxViewProj", VoxyUniforms::getViewProjection)
@@ -72,6 +117,13 @@ public class VoxyUniforms {
 
 
 
+
+    private static LodShadowRenderer currentShadows() {
+        var pipeline = Iris.getPipelineManager().getPipelineNullable();
+        if (!(pipeline instanceof IGetIrisVoxyPipelineData provider)) return null;
+        var data = provider.voxy$getPipelineData();
+        return data == null || data.thePipeline == null ? null : data.thePipeline.getShadows();
+    }
 
     //? if 1.20.1 {
     private record Inverted(Supplier<Matrix4f> parent) implements Supplier<Matrix4f> {

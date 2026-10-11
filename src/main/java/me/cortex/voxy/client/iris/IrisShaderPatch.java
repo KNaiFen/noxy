@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import me.cortex.voxy.common.Logger;
+import me.cortex.voxy.client.core.rendering.shadow.ShadowOptions;
 import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shaderpack.include.AbsolutePackPath;
 import org.lwjgl.opengl.ARBDrawBuffersBlend;
@@ -160,7 +161,7 @@ public class IrisShaderPatch {
         }
     }
 
-    private static class PatchGson {
+    private static class PatchGson extends ShadowOptions {
         public int version;//TODO maybe replace with semver?
         public int[] opaqueDrawBuffers;
         public int[] translucentDrawBuffers;
@@ -180,6 +181,8 @@ public class IrisShaderPatch {
         public boolean skipShaderDepthHackFix;
         //public boolean deferTranslucentRendering;
         public String checkValid() {
+            String shadowError = this.validateShadows();
+            if (shadowError != null) return shadowError;
             if (this.blending != null) {
                 int i = 0;
                 for (BlendState state : this.blending.values()) {
@@ -228,6 +231,8 @@ public class IrisShaderPatch {
     public boolean useViewportDims() {
         return this.patchData.useViewportDims;
     }
+
+    public ShadowOptions getShadowOptions() { return this.patchData; }
 
     public boolean skipShaderDepthHackFix() { return this.patchData.skipShaderDepthHackFix; }
     public Int2ObjectMap<String> getSSBOs() {
