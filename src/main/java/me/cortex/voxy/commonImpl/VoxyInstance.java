@@ -176,6 +176,8 @@ public abstract class VoxyInstance {
         Logger.info("Creating new world engine: " + identifier.getLongHash() + "@" + System.identityHashCode(this));
         var world = new WorldEngine(this.createStorage(identifier), this);
         world.setSaveCallback(this.savingService::enqueueSave);
+        var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
+        if(remote!=null)remote.worldCreated(world,identifier);
         this.activeWorlds.put(identifier, world);
         return world;
     }
@@ -215,6 +217,8 @@ public abstract class VoxyInstance {
     }
 
     public void shutdown() {
+        var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
+        if(remote!=null)remote.beforeShutdown();
         Logger.info("Shutting down voxy instance");
         this.isRunning = false;
         try {

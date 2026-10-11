@@ -90,7 +90,7 @@ public class WorldUpdater {
     }
 
 
-    private static long insertSectionLvlIntoWorld(VoxelizedSection section, WorldSection worldSection) {
+    public static long insertSectionLvlIntoWorld(VoxelizedSection section, WorldSection worldSection) {
         final long[] vdat = section.section;
         final int lvl = worldSection.lvl;
 

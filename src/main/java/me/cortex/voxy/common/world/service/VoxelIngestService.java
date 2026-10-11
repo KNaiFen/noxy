@@ -89,6 +89,8 @@ public class VoxelIngestService {
     }
 
     public boolean enqueueIngest(WorldEngine engine, LevelChunk chunk) {
+        var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
+        if(remote!=null&&remote.handles(engine))return remote.ingestColumn(engine,chunk);
         if (!this.service.isLive()) {
             return false;
         }
@@ -197,6 +199,8 @@ public class VoxelIngestService {
     }
 
     private boolean rawIngest0(WorldEngine engine, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
+        var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
+        if(remote!=null&&remote.handles(engine)){remote.ingestSection(engine,section,x,y,z,bl,sl);return true;}
         this.ingestQueue.add(new IngestSection(x, y, z, engine, section, bl, sl));
         try {
             this.service.execute();

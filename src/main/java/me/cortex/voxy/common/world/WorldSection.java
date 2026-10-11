@@ -56,6 +56,7 @@ public final class WorldSection {
     volatile byte nonEmptyChildren;
 
     final ActiveSectionTracker tracker;
+    public WorldEngine getWorldEngine(){return this.tracker==null?null:this.tracker.engine;}
     volatile boolean inSaveQueue;
     volatile boolean isDirty;
 

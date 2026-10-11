@@ -1,0 +1,119 @@
+package me.cortex.voxy.common.world.remote;
+
+import me.cortex.voxy.common.voxelization.VoxelizedSection;
+import me.cortex.voxy.common.world.*;
+import me.cortex.voxy.common.world.other.Mapper;
+
+/** Native sparse writes and the corresponding occupancy, coverage and publication. */
+public final class RemoteLodWorld {
+    public static final int API_VERSION=1;
+    private static final ThreadLocal<Boolean> BACKGROUND=ThreadLocal.withInitial(()->false);
+    public static boolean background(){return BACKGROUND.get();}
+    public static void insertFull(WorldEngine world,VoxelizedSection section,long revision) {
+        var state=world.getCoverage();
+        synchronized(state){
+            if(state.changedSince(section.x,section.y,section.z,revision))return;
+            BACKGROUND.set(true);
+            try{WorldUpdater.insertUpdate(world,section);}finally{BACKGROUND.remove();}
+        }
+    }
+    public static void insertRemoteFull(WorldEngine world,VoxelizedSection section,long version) {
+        var state=world.getCoverage();
+        synchronized(state){
+            if(!state.accepts(section.x,section.y,section.z,version,0))return;
+            state.meshBegin(section.x,section.z,section.y,section.y+1);
+            try{insertFull(world,section,Long.MAX_VALUE);state.received(section.x,section.y,section.z,version,0,false);}
+            finally{state.meshEnd(world,section.x,section.z,section.y,section.y+1);}
+        }
+    }
+    public static void afterFull(WorldEngine world,VoxelizedSection source) {
+        var state=world.getCoverage();state.markFull(source.x,source.y,source.z,background());
+        if(state.remote()||state.isCoarse(CoverageStore.group(source.x,source.y,source.z))) {
+            // Unchanged L0 AIR must still erase an older coarse parent.
+            for(int level=1;level<=4;level++){
+                var upper=world.acquire(level,source.x>>(level+1),source.y>>(level+1),source.z>>(level+1));
+                int child=WorldSection.getChildIndex((source.x>>level)&1,(source.y>>level)&1,(source.z>>level)&1);
+                try{WorldUpdater.insertSectionLvlIntoWorld(source,upper);occupancy(upper,1<<child);world.markDirty(upper,WorldEngine.DEFAULT_UPDATE_FLAGS,63);}
+                finally{upper.release();}
+            }
+        }
+        for(int level=0;level<=4;level++){
+            var target=world.acquire(level,source.x>>(level+1),source.y>>(level+1),source.z>>(level+1));
+            try{state.awaitingSave(target.key);world.saveSection(target,true,false);}finally{target.release();}
+        }
+    }
+    /** Caller holds coverage while mapping a column and publishing its completed generation. */
+    public static void insertSparse(WorldEngine world,VoxelizedSection source,int minimum,long version,boolean air,Batch batch) {
+        var state=world.getCoverage();
+        if(!state.accepts(source.x,source.y,source.z,version,minimum))return;
+        for(int level=minimum;level<=4;level++){
+            var target=world.acquire(level,source.x>>(level+1),source.y>>(level+1),source.z>>(level+1));
+            try{
+                long status=WorldUpdater.insertSectionLvlIntoWorld(source,target);
+                if(level==0){target.addNonEmptyBlockCount(source.lvl0NonAirCount-(4096-(int)((status>>1)&8191)));target.updateLvl0State();}
+                int neighbors=0;
+                if((status&1)!=0){
+                    neighbors|=((source.y^(source.y-1))>>(level+1))==0?0:1;
+                    neighbors|=((source.y^(source.y+1))>>(level+1))==0?0:2;
+                    neighbors|=((source.x^(source.x-1))>>(level+1))==0?0:4;
+                    neighbors|=((source.x^(source.x+1))>>(level+1))==0?0:8;
+                    neighbors|=((source.z^(source.z-1))>>(level+1))==0?0:16;
+                    neighbors|=((source.z^(source.z+1))>>(level+1))==0?0:32;
+                }
+                int child=minimum>0?1<<WorldSection.getChildIndex((source.x>>level)&1,(source.y>>level)&1,(source.z>>level)&1):0;
+                batch.add(target,neighbors,child,minimum==0);
+            }finally{target.release();}
+        }
+        state.received(source.x,source.y,source.z,version,minimum,air);
+    }
+    public static final class Batch {
+        private static final int MAX_PENDING=24;
+        private final WorldEngine world;
+        private final java.util.Map<Long,Node> pending=new java.util.HashMap<>();
+        public Batch(WorldEngine world){this.world=world;}
+        private void add(WorldSection section,int neighbors,int children,boolean full){
+            world.getCoverage().awaitingSave(section.key);
+            var node=pending.get(section.key);
+            if(node==null){section.acquire();node=new Node(section);pending.put(section.key,node);}
+            node.neighbors|=neighbors;node.children|=children;node.fullOccupancy|=full;
+        }
+        public void flushIfFull(){if(pending.size()>=MAX_PENDING)finish();}
+        public void finish(){
+            synchronized(world.getCoverage()){
+                try{for(var node:pending.values()){
+                    var section=node.section;
+                    if(section.lvl>0){if(node.fullOccupancy)occupancy(section);else occupancy(section,node.children);}
+                    world.markDirty(section,WorldEngine.DEFAULT_UPDATE_FLAGS,node.neighbors);world.saveSection(section,true,false);
+                }}finally{for(var node:pending.values())node.section.release();pending.clear();}
+            }
+        }
+        private static final class Node {
+            final WorldSection section;int neighbors,children;boolean fullOccupancy;
+            Node(WorldSection section){this.section=section;}
+        }
+    }
+    public static void occupancy(WorldSection section){occupancy(section,255);}
+    public static void occupancy(WorldSection section,int changedChildren){
+        int mask=section.getNonEmptyChildren()&255;long[] data=section._unsafeGetRawDataArray();
+        for(int bit=0;bit<8;bit++)if((changedChildren&(1<<bit))!=0){
+            int base=((bit&1)<<4)|((bit&2)<<8)|((bit&4)<<12);boolean occupied=false;
+            for(int y=0;y<16&&!occupied;y++)for(int z=0;z<16&&!occupied;z++)for(int x=0;x<16;x++)if(!Mapper.isAir(data[base+(y<<10)+(z<<5)+x])){occupied=true;break;}
+            mask=occupied?mask|(1<<bit):mask&~(1<<bit);
+        }
+        section._unsafeSetNonEmptyChildren((byte)mask);
+    }
+    public static byte renderChildren(WorldSection section,boolean mesh){
+        var world=section.getWorldEngine();if(world==null||world.getCoverage()==null)return section.getNonEmptyChildren();
+        var state=world.getCoverage();
+        if(!mesh){int cached=state.cachedMeshChildren(section.key);if(cached>=0)return(byte)cached;}
+        if(section.lvl==0||state.canSplit(section.key))return section.getNonEmptyChildren();
+        if(!mesh||!state.blockedOnlyByStale(section.key))return 0;
+        int mask=section.getNonEmptyChildren()&255;
+        for(int bit=0;bit<8;bit++)if((mask&(1<<bit))!=0){
+            var child=world.acquireIfExists(section.lvl-1,section.x*2+(bit&1),section.y*2+((bit>>2)&1),section.z*2+((bit>>1)&1));
+            if(child==null)return 0;child.release();
+        }
+        return(byte)mask;
+    }
+    private RemoteLodWorld(){}
+}

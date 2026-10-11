@@ -12,6 +12,9 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class WorldEngine {
+    private me.cortex.voxy.common.world.remote.CoverageStore coverage;
+    public me.cortex.voxy.common.world.remote.CoverageStore getCoverage(){return this.coverage;}
+    public void setCoverage(me.cortex.voxy.common.world.remote.CoverageStore coverage){this.coverage=coverage;}
     public static final int MAX_LOD_LAYER = 4;
 
     public static final int UPDATE_TYPE_BLOCK_BIT = 1;

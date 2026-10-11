@@ -90,7 +90,10 @@ public class WorldIdentifier {
         if (level == null) {
             return null;
         }
-        return ((IWorldGetIdentifier)level).voxy$getIdentifier();
+        var id=((IWorldGetIdentifier)level).voxy$getIdentifier();
+        var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.worldId;
+        if(remote!=null&&id!=null&&level.isClientSide)return new WorldIdentifier(id.key,id.biomeSeed^remote.getMostSignificantBits()^Long.rotateLeft(remote.getLeastSignificantBits(),23),id.dimension);
+        return id;
     }
 
     //Common utility function to get or create a world engine
