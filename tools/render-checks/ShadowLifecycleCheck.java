@@ -1,0 +1,32 @@
+import me.cortex.voxy.client.core.rendering.shadow.*;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
+import java.util.*;
+import me.cortex.voxy.client.core.gl.*;
+import org.lwjgl.glfw.GLFW;
+import org.lwjgl.opengl.GL;
+import static org.lwjgl.opengl.GL46C.*;
+
+/** Allocates/releases the real shadow renderer on a hidden GL context, with timer queries on/off. */
+public class ShadowLifecycleCheck {
+    public static void main(String[] args)throws Exception {
+        if(!GLFW.glfwInit())throw new AssertionError("GLFW");GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
+        GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR,4);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR,6);
+        long w=GLFW.glfwCreateWindow(32,32,"Offline shadows",0,0);if(w==0)throw new AssertionError("GL context");GLFW.glfwMakeContextCurrent(w);GL.createCapabilities();
+        var options=new ShadowOptions();
+        options.lodShadowResolution=32;options.lodShadowNearResolution=16;options.lodShadowDistance=256;
+        // Initialize the shared VAO/upload stream before measuring renderer-owned resources.
+        int shared=GlVertexArray.STATIC_VAO;me.cortex.voxy.client.core.rendering.util.UploadStream.INSTANCE.commit();
+        for(boolean timing:new boolean[]{false,true}){
+            NoxyRenderConfig.CONFIG.shadowGpuTiming=timing;
+            int buffers=GlBuffer.getCount();long bytes=GlBuffer.getTotalSize();int textures=GlTexture.getCount();
+            var renderer=new LodShadowRenderer(options);var field=LodShadowRenderer.class.getDeclaredField("timerQueries");field.setAccessible(true);var queries=(int[])field.get(renderer);
+            if(queries.length!=(timing?2:0))throw new AssertionError("Timer allocation");
+            var debug=new ArrayList<String>();renderer.addDebug(debug);if(debug.getFirst().contains("ms update")!=timing)throw new AssertionError("Timer diagnostic");
+            for(int q:queries){glBeginQuery(GL_TIME_ELAPSED,q);glEndQuery(GL_TIME_ELAPSED);}
+            renderer.free();for(int q:queries)if(glIsQuery(q))throw new AssertionError("Query leak");
+            if(GlBuffer.getCount()!=buffers||GlBuffer.getTotalSize()!=bytes||GlTexture.getCount()!=textures)throw new AssertionError("Shadow resource leak");
+        }
+        if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");GLFW.glfwDestroyWindow(w);GLFW.glfwTerminate();
+        System.out.println("SHADOW_LIFECYCLE_PASS timer on/off allocation, diagnostic and release; renderer buffer/texture counters restored");
+    }
+}

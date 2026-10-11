@@ -1,5 +1,8 @@
 package me.cortex.voxy.client.core.rendering.hierachical;
 
+import me.cortex.voxy.client.core.rendering.shadow.LodShadowRenderer.ShadowViewport;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
+
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import me.cortex.voxy.client.RenderStatistics;
 import me.cortex.voxy.client.config.VoxyConfig;
@@ -128,6 +131,7 @@ public class HierarchicalOcclusionTraverser {
             .defineIf("STATISTICS_BUFFER_BINDING", RenderStatistics.enabled, STATISTICS_BUFFER_BINDING)
 
             .defineIf("TAA", taa != null)
+            .defineIf("LOD_SHADOW_TRAVERSAL", NoxyRenderConfig.CONFIG.terrainShadows)
 
             .addSource(ShaderType.COMPUTE, scr)
             .compile();
@@ -226,16 +230,23 @@ public class HierarchicalOcclusionTraverser {
         }
 
         //Put the render distance here so that it can generate a correct circle, TODO: make it not top level section sized
-        MemoryUtil.memPutFloat(ptr, (float) Math.pow(VoxyConfig.CONFIG.sectionRenderDistance*16*32,2));ptr += 4;
-
-
+        float distance = viewport instanceof ShadowViewport shadow ? shadow.shadowDistance
+                : VoxyConfig.CONFIG.sectionRenderDistance*16*32;
+        MemoryUtil.memPutFloat(ptr, distance * distance);ptr += 4;
+        if (NoxyRenderConfig.CONFIG.terrainShadows) {
+            MemoryUtil.memPutInt(ptr, viewport instanceof ShadowViewport shadow ? shadow.shadowLod : -1);
+            if (viewport instanceof ShadowViewport shadow) {
+                shadow.bands.getToAddress(ptr + 16);
+                MemoryUtil.memPutInt(ptr + 32, shadow.shadowMaxLod);
+            }
+        }
     }
 
     private void bindings(Viewport<?> viewport) {
         glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, this.queueMetaBuffer.id);
 
         //Bind the hiz buffer
-        glBindTextureUnit(0, viewport.hiZBuffer.getHizTextureId());
+        glBindTextureUnit(0, viewport instanceof ShadowViewport ? 0 : viewport.hiZBuffer.getHizTextureId());
         glBindSampler(0, this.hizSampler);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, RENDER_QUEUE_BINDING, viewport.getRenderList().id);
     }

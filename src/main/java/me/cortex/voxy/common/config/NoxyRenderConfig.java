@@ -22,6 +22,8 @@ public final class NoxyRenderConfig {
     @SerializedName("voxy.reuseSceneUniform") public boolean reuseSceneUniform = true;
     @SerializedName("voxy.streamlineHiZBarriers") public boolean streamlineHiZBarriers = true;
     @SerializedName("voxy.cacheBiomeIds") public boolean cacheBiomeIds = true;
+    @SerializedName("features.terrainShadows") public boolean terrainShadows = true;
+    @SerializedName("diagnostics.shadowGpuTiming") public boolean shadowGpuTiming = true;
 
     private static NoxyRenderConfig load() {
         var gson = new GsonBuilder().setPrettyPrinting().create();

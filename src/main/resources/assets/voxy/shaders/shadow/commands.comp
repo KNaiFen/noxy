@@ -1,0 +1,34 @@
+#version 460 core
+layout(local_size_x = 128) in;
+#import <voxy:lod/section.glsl>
+layout(binding = 0, std430) readonly buffer Sections { uint sectionCount; uint sections[]; };
+layout(binding = 1, std430) readonly buffer Metadata { SectionMeta metadata[]; };
+struct Command { uint count; uint instances; uint firstIndex; int baseVertex; uint baseInstance; };
+layout(binding = 2, std430) writeonly buffer Commands { Command commands[]; };
+layout(binding = 3, std430) buffer Count { uint count; };
+layout(binding = 4, std430) writeonly buffer OrdinaryCommands { Command ordinary_commands[]; };
+layout(binding = 6, std430) buffer OrdinaryCount { uint ordinary_count; };
+layout(location = 0) uniform vec4 ordinary_bounds;
+layout(location = 1) uniform ivec3 origin_section;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    // The traversal counter may exceed its capacity when the queue fills in parallel.
+    if (i >= min(sectionCount, uint(sections.length()))) return;
+    uint id = sections[i];
+    SectionMeta meta = metadata[id];
+    uint quads = (meta.b.x >> 16) + (meta.b.y & 65535u) + (meta.b.y >> 16)
+        + (meta.b.z & 65535u) + (meta.b.z >> 16) + (meta.b.w & 65535u) + (meta.b.w >> 16);
+    if (quads == 0) return;
+    uint slot = atomicAdd(count, 1);
+    Command command = Command(quads * 6, 1, 0, int((meta.a.w + (meta.b.x & 65535u)) * 4), id);
+    commands[slot] = command;
+    float scale = float(1u << extractDetail(meta));
+    vec3 low = vec3((extractPosition(meta) << int(extractDetail(meta))) - origin_section) * 32.0
+        + vec3(extractAABBOffset(meta)) * scale - ordinary_bounds.xyz;
+    vec3 high = low + vec3(extractAABBSize(meta)) * scale;
+    vec3 closest = max(low, vec3(0)) + min(high, vec3(0));
+    if (ordinary_bounds.w > 0 && dot(closest, closest) <= ordinary_bounds.w * ordinary_bounds.w) {
+        uint ordinary_slot = atomicAdd(ordinary_count, 1);
+        ordinary_commands[ordinary_slot] = command;
+    }
+}

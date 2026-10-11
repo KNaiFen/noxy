@@ -18,6 +18,11 @@ layout(binding = SCENE_UNIFORM_BINDING, std140) uniform SceneUniform {
     uint frameId;
     uint requestQueueSize;
     float renderDistance;
+    #ifdef LOD_SHADOW_TRAVERSAL
+    int shadowLod;
+    vec4 shadowBands;
+    int shadowMaxLod;
+    #endif
 };
 
 #import <voxy:lod/hierarchical/queue.glsl>
@@ -116,22 +121,48 @@ bool isWithinRenderDistance(in UnpackedNode node) {
 }
 
 
+#ifdef LOD_SHADOW_TRAVERSAL
+int shadowTargetLod(in UnpackedNode node) {
+    vec3 close = closestPointToCamera(node);
+    float distanceSquared = dot(close.xz, close.xz);
+    int level = int(distanceSquared >= shadowBands.x * shadowBands.x)
+              + int(distanceSquared >= shadowBands.y * shadowBands.y)
+              + int(distanceSquared >= shadowBands.z * shadowBands.z)
+              + int(distanceSquared >= shadowBands.w * shadowBands.w);
+    return min(level, shadowMaxLod);
+}
+#endif
+
 void traverse(in UnpackedNode node) {
     #ifdef HAS_STATISTICS
     atomicAdd(traversalCounts[node.lodLevel], 1);
     #endif
 
     //Compute screenspace
+    #ifdef LOD_SHADOW_TRAVERSAL
+    if (shadowLod >= 0) {
+        vec3 basePos = vec3(((node.pos<<node.lodLevel)-camSecPos)<<5)-camSubSecPos;
+        _frustumCulled = outsideFrustum(frustum, basePos, float(32<<node.lodLevel));
+    } else
+    #endif
     setupScreenspace(node);
     //debugDumpNode(node);
 
-    if (outsideFrustum() || isCulledByHiz()) {
+    if (outsideFrustum() || (
+        #ifdef LOD_SHADOW_TRAVERSAL
+        shadowLod < 0 &&
+        #endif
+        isCulledByHiz())) {
         //printf("culled");
     } else {
         //It is visible, TODO: maybe do a more detailed hiz test? (or make it so that )
 
         //Only decend if not a root node
-        if (node.lodLevel!=0 && shouldDecend()) {
+        if (node.lodLevel!=0 && (
+            #ifdef LOD_SHADOW_TRAVERSAL
+            shadowLod >= 0 ? node.lodLevel > shadowTargetLod(node) :
+            #endif
+            shouldDecend())) {
             if (hasChildren(node)) {
                 //printf("A");
                 enqueueChildren(node);
