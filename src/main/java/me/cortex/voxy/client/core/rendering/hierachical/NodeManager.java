@@ -1311,7 +1311,10 @@ public class NodeManager {
     // it needs to become a leaf node
 
     public void removeNodeGeometry(long pos) {
-        for(long parent=pos;WorldEngine.getLevel(parent)<=4;parent=makeParentPos(parent))if(remote$collapse.contains(parent))return;
+        for(long parent=pos;;parent=makeParentPos(parent)){
+            if(remote$collapse.contains(parent))return;
+            if(WorldEngine.getLevel(parent)==MAX_LOD_LAYER)break;
+        }
         int nodeId = this.activeSectionMap.get(pos);
         if (nodeId == -1) {
             //Logger.warn("Got geometry removal for pos " + WorldEngine.pprintPos(pos) + " but it was not in active map, ignoring!");
