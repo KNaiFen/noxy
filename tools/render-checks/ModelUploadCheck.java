@@ -36,7 +36,8 @@ public class ModelUploadCheck {
         field(type,"waiting").set(factory,new HashMap<Integer,List<Runnable>>());
         field(type,"biomeUploads").set(factory,new AtomicInteger());
         Class<?> storeType=loader.loadClass("me.cortex.voxy.client.core.model.ModelStore");Object store=U.allocateInstance(storeType);
-        GlBuffer models=new GlBuffer(64*32),colours=new GlBuffer(4096);
+        int modelSize=ModelStore.MODEL_SIZE;
+        GlBuffer models=new GlBuffer(modelSize*32),colours=new GlBuffer(4096);
         GlTexture atlas=new GlTexture().store(GL_RGBA8,4,48*32,32);
         field(storeType,"modelBuffer").set(store,models);field(storeType,"modelColourBuffer").set(store,colours);field(storeType,"textures").set(store,atlas);field(type,"storage").set(factory,store);
         Class<?> entryType=loader.loadClass(name+"$ModelBakeResultUpload");var ctor=entryType.getDeclaredConstructor();ctor.setAccessible(true);
@@ -59,8 +60,8 @@ public class ModelUploadCheck {
         if(woke.get()!=1||factory._unsafeRawAccess()[9]!=1)throw new AssertionError("Duplicate/wakeup mismatch");
         ids[10]=1;track.invoke(factory,10);
         if(factory.getModelId(10)!=1)throw new AssertionError("Uploaded duplicate not published");
-        var bytes=MemoryUtil.memAlloc(64*32);glGetNamedBufferSubData(models.id,0,bytes);
-        for(int m=1;m<=4;m++)for(int i=0;i<64;i++)if(bytes.get(m*64+i)!=(byte)m)throw new AssertionError("Metadata upload differs");MemoryUtil.memFree(bytes);
+        var bytes=MemoryUtil.memAlloc(modelSize*32);glGetNamedBufferSubData(models.id,0,bytes);
+        for(int m=1;m<=4;m++)for(int i=0;i<modelSize;i++)if(bytes.get(m*modelSize+i)!=(byte)m)throw new AssertionError("Metadata upload differs");MemoryUtil.memFree(bytes);
         for(int level=0;level<4;level++){
             var pixels=MemoryUtil.memAlloc((48*32>>level)*(32>>level)*4);glGetTextureImage(atlas.id,level,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
             int stride=(48*32>>level)*4;

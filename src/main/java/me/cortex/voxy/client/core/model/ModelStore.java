@@ -19,7 +19,8 @@ import static org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER;
 import static org.lwjgl.opengl.GL45.glBindTextureUnit;
 
 public class ModelStore {
-    public static final int MODEL_SIZE = 64;
+    // Original 64-byte metadata, followed by six 16x16 one-bit biome tint masks.
+    public static final int MODEL_SIZE = 256;
     final GlBuffer modelBuffer;
     final GlBuffer modelColourBuffer;
     final GlTexture textures;

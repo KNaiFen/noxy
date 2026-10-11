@@ -35,6 +35,8 @@ public class SoftwareRasterizer {
     private final Vector3f a1 = new Vector3f();
     private final Vector3f a2 = new Vector3f();
     private final Vector3f a3 = new Vector3f();
+    private int colour1, colour2, colour3;
+    private boolean whiteVertices;
 
     private static final long DEPTH_MASK = ((1L<<24)-1)<<(64-24);
     private static final long CLEAR_VALUE = DEPTH_MASK;//set the depth to max value and rest of bits to 0
@@ -112,6 +114,10 @@ public class SoftwareRasterizer {
         this.a1.set(this.qmuv1);
         this.a2.set(this.qmuv2);
         this.a3.set(this.qmuv3);
+        this.colour1 = MemoryUtil.memGetInt(addr + 24);
+        this.colour2 = MemoryUtil.memGetInt(addr + ReuseVertexConsumer.VERTEX_FORMAT_SIZE + 24);
+        this.colour3 = MemoryUtil.memGetInt(addr + ReuseVertexConsumer.VERTEX_FORMAT_SIZE * 2L + 24);
+        this.whiteVertices = (this.colour1 & this.colour2 & this.colour3) == 0xFFFFFF;
         this.rasterTriangle(false);
         this.scratchR1.set(this.scratch3);
         this.scratchR2.set(this.scratch4);
@@ -119,6 +125,10 @@ public class SoftwareRasterizer {
         this.a1.set(this.qmuv3);
         this.a2.set(this.qmuv4);
         this.a3.set(this.qmuv1);
+        this.colour3 = this.colour1;
+        this.colour1 = MemoryUtil.memGetInt(addr + ReuseVertexConsumer.VERTEX_FORMAT_SIZE * 2L + 24);
+        this.colour2 = MemoryUtil.memGetInt(addr + ReuseVertexConsumer.VERTEX_FORMAT_SIZE * 3L + 24);
+        this.whiteVertices = (this.colour1 & this.colour2 & this.colour3) == 0xFFFFFF;
         this.rasterTriangle(true);
     }
 
@@ -185,6 +195,15 @@ public class SoftwareRasterizer {
         float v = Math.fma(b1, this.a1.z, Math.fma(b2, this.a2.z, b3 * this.a3.z));
 
         int colour = this.sampleTexture(u,v);//The ABGR colour of this pixel
+        if (!this.whiteVertices) {
+            int rgb = 0;
+            for (int shift = 0; shift < 24; shift += 8) {
+                float tint = Math.fma(b1, (this.colour1 >>> shift) & 255,
+                        Math.fma(b2, (this.colour2 >>> shift) & 255, b3 * ((this.colour3 >>> shift) & 255)));
+                rgb |= Math.clamp(Math.round(((colour >>> shift) & 255) * tint / 255), 0, 255) << shift;
+            }
+            colour = (colour & 0xFF000000) | rgb;
+        }
 
 
         final int ALPHA_CUTOFF_THRESHOLD = 0;

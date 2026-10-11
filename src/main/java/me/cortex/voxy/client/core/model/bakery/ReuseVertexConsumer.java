@@ -10,7 +10,7 @@ import org.lwjgl.system.MemoryUtil;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 public final class ReuseVertexConsumer implements VertexConsumer {
-    public static final int VERTEX_FORMAT_SIZE = 24;
+    public static final int VERTEX_FORMAT_SIZE = 28;
     private MemoryBuffer buffer = new MemoryBuffer(8192);
     private long ptr;
     private int count;
@@ -53,6 +53,7 @@ public final class ReuseVertexConsumer implements VertexConsumer {
         this.ensureCanPut();
         this.ptr += VERTEX_FORMAT_SIZE; this.count++; //Goto next vertex
         this.meta(this.defaultMeta|this.globalOrMetadata);
+        MemoryUtil.memPutInt(this.ptr + 24, 0xFFFFFF);
         //? if 1.20.1 {
         MemoryUtil.memPutFloat(this.ptr, (float) x);
         MemoryUtil.memPutFloat(this.ptr + 4, (float) y);
@@ -73,6 +74,7 @@ public final class ReuseVertexConsumer implements VertexConsumer {
 
     @Override
     public ReuseVertexConsumer setColor(int red, int green, int blue, int alpha) {
+        // Liquid rendering keeps its existing white capture; BakedQuad RGB is read in quad().
         return this;
     }
 
@@ -145,6 +147,7 @@ public final class ReuseVertexConsumer implements VertexConsumer {
             int j = i * 8;
             this.addVertex(Float.intBitsToFloat(vertices[j]), Float.intBitsToFloat(vertices[j + 1]), Float.intBitsToFloat(vertices[j + 2]));
             this.setUv(Float.intBitsToFloat(vertices[j + 4]), Float.intBitsToFloat(vertices[j + 5]));
+            MemoryUtil.memPutInt(this.ptr + 24, vertices[j + 3] & 0xFFFFFF);
 
             this.meta(metadata|this.globalOrMetadata);
         }

@@ -122,6 +122,20 @@ public class ModelSwitchCheck {
             Arrays.fill(faces,new me.cortex.voxy.client.core.model.ColourDepthTextureData(new int[256],new int[256],16,16));
             if(entryCtor.newInstance(faces,-1,-1,false).equals(entryCtor.newInstance(faces,-1,-1,true)))throw new AssertionError("Model deduplication lost cullsSame");
             if(enabledDepth){
+            int[] whiteTexture=new int[1024*1024];Arrays.fill(whiteTexture,0xFFFFFFFF);sampler.invoke(raster,whiteTexture,1024,1024);
+            var rgbVC=new me.cortex.voxy.client.core.model.bakery.ReuseVertexConsumer();
+            for(float[] xy:new float[][]{{0,0},{1,0},{1,1},{0,1}})rgbVC.vertex(xy[0],xy[1],0).uv(.5f,.5f);
+            for(int i=0;i<4;i++)MemoryUtil.memPutInt(rgbVC.getAddress()+i*me.cortex.voxy.client.core.model.bakery.ReuseVertexConsumer.VERTEX_FORMAT_SIZE+24,0x996633);
+            var rgbRaster=(me.cortex.voxy.client.core.model.bakery.SoftwareRasterizer)raster;
+            rgbRaster.setFaceCull(false);rgbRaster.setBlending(false);rgbRaster.clear();
+            rgbRaster.raster(new org.joml.Matrix4f().translation(-1,-1,0).scale(2,2,1),rgbVC);
+            for(long pixel:rgbRaster.getRawFramebuffer())if((int)pixel!=0xFF996633)throw new AssertionError("RGB or vertex alpha semantics changed: "+Integer.toHexString((int)pixel));
+            rgbVC.free();
+            int[] quadVertices=new int[32];float[][] quadPositions={{0,0},{1,0},{1,1},{0,1}};
+            for(int i=0;i<4;i++){int at=i*8;quadVertices[at]=Float.floatToIntBits(quadPositions[i][0]);quadVertices[at+1]=Float.floatToIntBits(quadPositions[i][1]);quadVertices[at+3]=0x00996633;quadVertices[at+4]=quadVertices[at+5]=Float.floatToIntBits(.5f);}
+            var colouredQuad=new BakedQuad(quadVertices,-1,Direction.SOUTH,null,true);
+            var capture=new me.cortex.voxy.client.core.model.bakery.ReuseVertexConsumer();capture.quad(colouredQuad,0);
+            for(int i=0;i<4;i++)if(MemoryUtil.memGetInt(capture.getAddress()+i*me.cortex.voxy.client.core.model.bakery.ReuseVertexConsumer.VERTEX_FORMAT_SIZE+24)!=0x996633)throw new AssertionError("BakedQuad RGB not captured");capture.free();
             int[] constantTexture=new int[1024*1024];Arrays.fill(constantTexture,0x66191919);sampler.invoke(raster,constantTexture,1024,1024);
             var vc=new me.cortex.voxy.client.core.model.bakery.ReuseVertexConsumer(1);
             var rc=raster.getClass();rc.getMethod("setFaceCull",boolean.class).invoke(raster,false);rc.getMethod("setBlending",boolean.class).invoke(raster,true);rc.getMethod("clear").invoke(raster);
