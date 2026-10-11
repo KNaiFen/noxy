@@ -19,6 +19,9 @@
   "voxy.config.general.rendering": "渲染 Voxy 远景",
   "voxy.config.general.rendering.tooltip": "启用或关闭 Voxy 远景渲染。",
 
+  "voxy.config.general.naturalLeaves": "自然树叶",
+  "voxy.config.general.naturalLeaves.tooltip": "关闭：实心树冠，节省性能。开启：保留贴图孔隙，省去相同树叶模型之间的内侧面，可能增加绘制成本。保存后重建远景；远景阴影仍使用简化实心轮廓。",
+
   "voxy.config.general.subDivisionSize": "细节细分阈值（像素²）",
   "voxy.config.general.subDivisionSize.tooltip": "远景区域在屏幕上的包围盒面积超过此值时，会细分为更精细的 LOD。数值越小，画质越高。",
 

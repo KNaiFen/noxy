@@ -19,6 +19,9 @@
   "voxy.config.general.rendering": "Voxy Rendering",
   "voxy.config.general.rendering.tooltip": "Enables or disables voxy rendering",
 
+  "voxy.config.general.naturalLeaves": "Natural leaves",
+  "voxy.config.general.naturalLeaves.tooltip": "Off: solid canopies for performance. On: preserve texture holes and cull inner faces between identical leaf models; rendering may cost more. Applying rebuilds distant terrain. Distant shadows retain simplified solid silhouettes.",
+
   "voxy.config.general.subDivisionSize": "Pixels^2 of subdivision size",
   "voxy.config.general.subDivisionSize.tooltip": "Maximum size in pixels (squared) of screenspace AABB before subdiving to smaller LoDs (Smaller being higher quality)",
 

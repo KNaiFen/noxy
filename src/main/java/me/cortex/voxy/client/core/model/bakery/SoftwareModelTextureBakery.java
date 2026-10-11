@@ -56,10 +56,12 @@ import static org.lwjgl.opengl.GL30C.glBindFramebuffer;
 public class SoftwareModelTextureBakery {
     // Note: the first bit of metadata is if alpha discard is enabled
     private static final Matrix4f[] VIEWS = new Matrix4f[6];
+    public final boolean naturalLeaves = me.cortex.voxy.client.config.VoxyConfig.CONFIG.naturalLeaves;
 
     private final ReuseVertexConsumer opaqueVC = new ReuseVertexConsumer();
     private final ReuseVertexConsumer translucentVC = new ReuseVertexConsumer(1/*has discard*/);
     private final SoftwareRasterizer rasterizer = new SoftwareRasterizer(ModelFactory.MODEL_TEXTURE_SIZE);
+    private final java.util.Map<net.minecraft.client.renderer.texture.TextureAtlasSprite,Boolean> transparentSprites = new java.util.IdentityHashMap<>();
 
 
     public SoftwareModelTextureBakery() {
@@ -97,6 +99,7 @@ public class SoftwareModelTextureBakery {
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 
         this.rasterizer.setSamplerTexture(pixels, width, height);
+        this.transparentSprites.clear();
     }
 
     private void bakeBlockModel(BlockState state, RenderType layer) {
@@ -107,17 +110,19 @@ public class SoftwareModelTextureBakery {
                 .getModelManager()
                 .getBlockModelShaper()
                 .getBlockModel(state);
+        boolean forceSolid = isLeaves(state) && !this.naturalLeaves;
 
         //? if forge {
         if (NoxyRenderConfig.CONFIG.forgeModelLayers) {
             for (var modelLayer : model.getRenderTypes(state, new SingleThreadedRandomSource(42L), ModelData.EMPTY)) {
                 // Query actual layer quads while preserving Voxy's solid-leaf policy.
-                var bakeLayer = state.getBlock() instanceof LeavesBlock ? RenderType.solid() : modelLayer;
+                var bakeLayer = forceSolid ? RenderType.solid() : modelLayer;
                 for (Direction direction : new Direction[] { Direction.DOWN, Direction.UP, Direction.NORTH,
                         Direction.SOUTH, Direction.WEST, Direction.EAST, null }) {
                     for (var quad : model.getQuads(state, direction, new SingleThreadedRandomSource(42L), ModelData.EMPTY, modelLayer)) {
                         (bakeLayer == RenderType.translucent() ? this.translucentVC : this.opaqueVC)
-                                .quad(quad, state.is(BlockTags.LEAVES), bakeLayer);
+                                .quad(quad, forceSolid, bakeLayer, bakeLayer==RenderType.solid() && !forceSolid
+                                        && this.transparentSprites.computeIfAbsent(quad.getSprite(),this.rasterizer::hasTransparentPixel));
                     }
                 }
             }
@@ -130,9 +135,14 @@ public class SoftwareModelTextureBakery {
             var quads = model.getQuads(state, direction, new SingleThreadedRandomSource(42L));
             for (var quad : quads) {
                 (layer == RenderType.translucent() ? this.translucentVC : this.opaqueVC)
-                        .quad(quad, state.is(BlockTags.LEAVES), layer);
+                        .quad(quad, forceSolid, layer, layer==RenderType.solid() && !forceSolid
+                                && this.transparentSprites.computeIfAbsent(quad.getSprite(),this.rasterizer::hasTransparentPixel));
             }
         }
+    }
+
+    public static boolean isLeaves(BlockState state) {
+        return state.is(BlockTags.LEAVES) || state.getBlock() instanceof LeavesBlock;
     }
 
     private void bakeFluidState(BlockState state, int face, RenderType layer) {
@@ -228,6 +238,7 @@ public class SoftwareModelTextureBakery {
     public void free() {
         this.opaqueVC.free();
         this.translucentVC.free();
+        this.transparentSprites.clear();
     }
 
     private static final long SINGLE_FACE_OUTPUT_SIZE = (ModelFactory.MODEL_TEXTURE_SIZE
@@ -249,8 +260,8 @@ public class SoftwareModelTextureBakery {
         if (state.getBlock() instanceof LiquidBlock) {
             blockRenderLayer = ItemBlockRenderTypes.getRenderLayer(state.getFluidState());
         } else {
-            if (state.getBlock() instanceof LeavesBlock) {
-                blockRenderLayer = RenderType.solid();
+            if (isLeaves(state)) {
+                blockRenderLayer = this.naturalLeaves ? RenderType.cutoutMipped() : RenderType.solid();
             } else {
                 blockRenderLayer = ItemBlockRenderTypes.getChunkRenderType(state);
             }

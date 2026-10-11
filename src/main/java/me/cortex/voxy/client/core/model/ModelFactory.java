@@ -72,9 +72,9 @@ public class ModelFactory {
 
     //TODO: replace the fluid BlockState with a client model id integer of the fluidState, requires looking up
     // the fluid state in the mipper
-    private record ModelEntry(ColourDepthTextureData down, ColourDepthTextureData up, ColourDepthTextureData north, ColourDepthTextureData south, ColourDepthTextureData west, ColourDepthTextureData east, int fluidBlockStateId, int tintingColour) {
-        public ModelEntry(ColourDepthTextureData[] textures, int fluidBlockStateId, int tintingColour) {
-            this(textures[0], textures[1], textures[2], textures[3], textures[4], textures[5], fluidBlockStateId, tintingColour);
+    private record ModelEntry(ColourDepthTextureData down, ColourDepthTextureData up, ColourDepthTextureData north, ColourDepthTextureData south, ColourDepthTextureData west, ColourDepthTextureData east, int fluidBlockStateId, int tintingColour, boolean cullsSame) {
+        public ModelEntry(ColourDepthTextureData[] textures, int fluidBlockStateId, int tintingColour, boolean cullsSame) {
+            this(textures[0], textures[1], textures[2], textures[3], textures[4], textures[5], fluidBlockStateId, tintingColour, cullsSame);
         }
     }
 
@@ -295,7 +295,7 @@ public class ModelFactory {
         if (layer==null && (flags&8)!=0) {
             layer = RenderType.cutout();
         }
-        if (bake.state.is(BlockTags.LEAVES)) {
+        if (SoftwareModelTextureBakery.isLeaves(bake.state) && !this.bakery2.naturalLeaves) {
             layer = RenderType.solid();
         }
         if (layer == null) {
@@ -505,9 +505,20 @@ public class ModelFactory {
             isBiomeColourDependent = isBiomeDependentColour(colourProvider, blockState);
         }
 
+        boolean cullsSame = this.bakery2.naturalLeaves && SoftwareModelTextureBakery.isLeaves(blockState);
+        if (!cullsSame) {
+            cullsSame = true;
+            for (var direction : Direction.values()) {
+                if (!blockState.skipRendering(blockState, direction)) {
+                    cullsSame = false;
+                    break;
+                }
+            }
+        }
+
         ModelEntry entry;
         {//Deduplicate same entries
-            entry = new ModelEntry(textureData, clientFluidStateId, isBiomeColourDependent||colourProvider==null?-1:captureColourConstant(colourProvider, blockState, DEFAULT_BIOME)|0xFF000000);
+            entry = new ModelEntry(textureData, clientFluidStateId, isBiomeColourDependent||colourProvider==null?-1:captureColourConstant(colourProvider, blockState, DEFAULT_BIOME)|0xFF000000, cullsSame);
             int possibleDuplicate = this.modelTexture2id.getInt(entry);
             if (possibleDuplicate != -1) {//Duplicate found
                 this.idMappings[blockId] = possibleDuplicate;
@@ -565,33 +576,6 @@ public class ModelFactory {
         // is the same, (if yes then needs double sided quads)
         // another way to test it is if e.g. up and down havent got anything rendered but the sides do (e.g. all plants etc)
         boolean needsDoubleSidedQuads = (depths[0] < -0.1 && depths[1] < -0.1) || (depths[2] < -0.1 && depths[3] < -0.1) || (depths[4] < -0.1 && depths[5] < -0.1);
-
-
-        boolean cullsSame = false;
-
-        {
-            //TODO: Could also move this into the RenderDataFactory and do it on the actual blockstates instead of a guestimation
-            boolean allTrue = true;
-            boolean allFalse = true;
-            //Guestimation test for if the block culls itself
-            for (var dir : Direction.values()) {
-                if (blockState.skipRendering(blockState, dir)) {
-                    allFalse = false;
-                } else {
-                    allTrue = false;
-                }
-            }
-
-            if (allFalse == allTrue) {//If only some sides where self culled then abort
-                cullsSame = false;
-                //if (LOGGED_SELF_CULLING_WARNING.add(blockState))
-                //    Logger.info("Warning! blockstate: " + blockState + " only culled against its self some of the time");
-            }
-
-            if (allTrue) {
-                cullsSame = true;
-            }
-        }
 
 
         //Each face gets 1 byte, with the top 2 bytes being for whatever

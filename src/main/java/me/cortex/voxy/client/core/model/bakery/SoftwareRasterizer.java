@@ -75,6 +75,14 @@ public class SoftwareRasterizer {
         return this.samplerTexture[this.samplerWidth*pv+pu];
     }
 
+    boolean hasTransparentPixel(net.minecraft.client.renderer.texture.TextureAtlasSprite sprite) {
+        int x0=Math.round(sprite.getU0()*this.samplerWidth),x1=Math.round(sprite.getU1()*this.samplerWidth);
+        int y0=Math.round(sprite.getV0()*this.samplerHeight),y1=Math.round(sprite.getV1()*this.samplerHeight);
+        for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)
+            if((this.samplerTexture[y*this.samplerWidth+x]>>>24)==0)return true;
+        return false;
+    }
+
     public void clear() {
         Arrays.fill(this.framebuffer, CLEAR_VALUE);
     }

@@ -55,11 +55,11 @@ public class ModelSwitchCheck {
         Method render=cls.getMethod("renderToOutput",net.minecraft.world.level.block.state.BlockState.class,long.class);
         long buffer=MemoryUtil.nmemAlloc(16*16*8*6);
         try(ZipFile vanilla=new ZipFile(args[0])) {
-            for(String id:List.of("offline:forge_glass","minecraft:black_stained_glass","minecraft:glass","minecraft:oak_leaves","minecraft:stone")) {
+            for(String id:List.of("offline:forge_glass","offline:solid_holes","minecraft:black_stained_glass","minecraft:glass","minecraft:oak_leaves","minecraft:stone")) {
                 String[] key=id.split(":");ZipFile zip=vanilla;
                 String sourceName=key[0].equals("offline")?"black_stained_glass":key[1];
                 String text=new String(zip.getInputStream(zip.getEntry("assets/minecraft/models/block/"+sourceName+".json")).readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-                if(key[0].equals("offline")) {
+                if(key[1].equals("forge_glass")) {
                     var json=JsonParser.parseString(text).getAsJsonObject();
                     json.addProperty("render_type","minecraft:translucent");text=json.toString();
                 }
@@ -78,6 +78,7 @@ public class ModelSwitchCheck {
                     int argb=image.getRGB(x,y);pixels[y*image.getWidth()+x]=(argb&0xff00ff00)|((argb&255)<<16)|((argb>>>16)&255);
                 }
                 if(key[1].contains("glass"))Arrays.fill(pixels,0x66191919);
+                if(key[1].equals("solid_holes")){Arrays.fill(pixels,0xFF336699);for(int y=0;y<image.getHeight();y++)for(int x=0;x<image.getWidth()/2;x++)pixels[y*image.getWidth()+x]=0;}
                 int[] atlas=new int[1024*1024];
                 for(int y=0;y<image.getHeight();y++)System.arraycopy(pixels,y*image.getWidth(),atlas,y*1024,image.getWidth());
                 sampler.invoke(raster,atlas,1024,1024);
@@ -102,8 +103,24 @@ public class ModelSwitchCheck {
                 if(key[1].equals("stone") && !alphas.equals(new TreeSet<>(List.of(255))))throw new AssertionError("Stone changed");
                 if(key[1].equals("oak_leaves") && (flags&4)!=0)throw new AssertionError("Solid leaf policy changed");
                 if(key[1].equals("forge_glass") && ((flags&4)!=0)!=layers)throw new AssertionError("Forge layer switch ignored");
+                if(key[1].equals("solid_holes") && (!alphas.equals(new TreeSet<>(List.of(0,255)))||(flags&8)==0))throw new AssertionError("Solid texture holes were filled");
+                if(key[1].equals("oak_leaves")){
+                    me.cortex.voxy.client.config.VoxyConfig.CONFIG.naturalLeaves=true;
+                    var natural=new me.cortex.voxy.client.core.model.bakery.SoftwareModelTextureBakery();
+                    try{
+                        sampler.invoke(rf.get(natural),atlas,1024,1024);
+                        int leafFlags=natural.renderToOutput(state,buffer);
+                        if((leafFlags&8)==0||(leafFlags&4)!=0)throw new AssertionError("Natural leaves must use cutout");
+                        if(bakery.naturalLeaves)throw new AssertionError("Active bakery changed with mutable config");
+                    }finally{natural.free();me.cortex.voxy.client.config.VoxyConfig.CONFIG.naturalLeaves=false;}
+                }
                 System.out.println(id+" flags="+flags+" alphas="+alphas);
             }
+            var entryType=Class.forName("me.cortex.voxy.client.core.model.ModelFactory$ModelEntry");
+            var entryCtor=entryType.getDeclaredConstructor(me.cortex.voxy.client.core.model.ColourDepthTextureData[].class,int.class,int.class,boolean.class);entryCtor.setAccessible(true);
+            var faces=new me.cortex.voxy.client.core.model.ColourDepthTextureData[6];
+            Arrays.fill(faces,new me.cortex.voxy.client.core.model.ColourDepthTextureData(new int[256],new int[256],16,16));
+            if(entryCtor.newInstance(faces,-1,-1,false).equals(entryCtor.newInstance(faces,-1,-1,true)))throw new AssertionError("Model deduplication lost cullsSame");
             if(enabledDepth){
             int[] constantTexture=new int[1024*1024];Arrays.fill(constantTexture,0x66191919);sampler.invoke(raster,constantTexture,1024,1024);
             var vc=new me.cortex.voxy.client.core.model.bakery.ReuseVertexConsumer(1);

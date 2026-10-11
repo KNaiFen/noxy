@@ -125,8 +125,12 @@ public final class ReuseVertexConsumer implements VertexConsumer {
     }
 
     public ReuseVertexConsumer quad(BakedQuad quad, boolean forceSolid, RenderType layer) {
+        return this.quad(quad,forceSolid,layer,false);
+    }
+
+    public ReuseVertexConsumer quad(BakedQuad quad, boolean forceSolid, RenderType layer, boolean transparentTexture) {
         int meta = 0;
-        meta |= forceSolid?0:(layer!=RenderType.solid()?1:0);//has discard
+        meta |= !forceSolid && (layer!=RenderType.solid() || transparentTexture)?1:0;//has discard
         meta |= quad.isTinted()?4:0;//has tinting
         return this.quad(quad, meta);
     }

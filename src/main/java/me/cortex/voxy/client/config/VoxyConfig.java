@@ -41,6 +41,7 @@ public class VoxyConfig
     public boolean adaptCloudDistance = true;
     public int cloudDistance = 0;
     public boolean dontUseSodiumBuilderThreads = false;
+    public boolean naturalLeaves = false;
 
     public String ssaoMode;
 
