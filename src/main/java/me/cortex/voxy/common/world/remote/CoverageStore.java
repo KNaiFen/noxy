@@ -157,6 +157,12 @@ public final class CoverageStore {
     public long revision(){return revision;}
     private static int meshIndex(long node){int l=(int)(node>>>60),w=16>>l,offset=(32768-(32768>>(3*l)))/7;return offset+((ny(node)&(w-1))*w+(nz(node)&(w-1)))*w+(nx(node)&(w-1));}
     public long meshGeneration(long node){int l=(int)(node>>>60);Page p=pages.get(pageKey(nx(node)<<(l+1),ny(node)<<(l+1),nz(node)<<(l+1)));return p==null?0:p.meshes.get(meshIndex(node));}
+    /** Mesh boundary reads depend on all six neighbours; storage acknowledgements remain per node. */
+    public long neighborMeshGeneration(long position, int face) {
+        int axis = face >> 1, offset = (face & 1) == 0 ? -1 : 1;
+        return meshGeneration(node((int)(position >>> 60), nx(position) + (axis == 0 ? offset : 0),
+                ny(position) + (axis == 1 ? offset : 0), nz(position) + (axis == 2 ? offset : 0)));
+    }
     /** Mesh workers must restore persisted split restrictions before publishing their first mesh. */
     public void prepareMesh(long node){
         int l=(int)(node>>>60);if(l==0)return;

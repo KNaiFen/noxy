@@ -10,11 +10,23 @@ public final class BuiltSection {
     public static final boolean VERIFY_BUILT_SECTION_OFFSETS = VoxyCommon.isVerificationFlagOn("verifyBuiltSectionOffsets");
     private me.cortex.voxy.common.world.remote.CoverageStore coverage;
     private long generation;
+    private long[] neighborGenerations;
     public void stamp(me.cortex.voxy.common.world.remote.CoverageStore coverage,long generation){this.coverage=coverage;this.generation=generation;}
     public me.cortex.voxy.common.world.remote.CoverageStore coverage(){return coverage;}
     public long generation(){return generation;}
     public long latestGeneration(){return coverage==null?generation:coverage.meshGeneration(position);}
-    public boolean isCurrent(){return coverage==null||latestGeneration()==generation&&(generation&1)==0;}
+    public void stampNeighbors(long[] generations) { this.neighborGenerations = generations; }
+    public boolean isCurrent() {
+        if (coverage == null) return true;
+        if (latestGeneration() != generation || (generation & 1) != 0) return false;
+        if (neighborGenerations != null) {
+            for (int face = 0; face < 6; face++) {
+                long expected = neighborGenerations[face];
+                if ((expected & 1) != 0 || coverage.neighborMeshGeneration(position, face) != expected) return false;
+            }
+        }
+        return true;
+    }
     public final long position;
     public final byte childExistence;
     public final int aabb;
@@ -52,7 +64,10 @@ public final class BuiltSection {
 
     public BuiltSection clone() {
         var copy=new BuiltSection(this.position, this.childExistence, this.aabb, this.geometryBuffer!=null?this.geometryBuffer.copy():null, this.offsets!=null?Arrays.copyOf(this.offsets, this.offsets.length):null, this.occupancy!=null?this.occupancy.copy():null);
-        copy.stamp(this.coverage,this.generation);return copy;
+        copy.stamp(this.coverage,this.generation);
+        // Captured generations are immutable, including when a mesh enters the geometry cache.
+        copy.neighborGenerations = this.neighborGenerations;
+        return copy;
     }
 
     public void free() {

@@ -1686,7 +1686,12 @@ public class RenderDataFactory {
         var world=section.getWorldEngine();var coverage=world==null?null:world.getCoverage();
         if(coverage!=null)coverage.prepareMesh(section.key);
         long generation=coverage==null?0:coverage.meshGeneration(section.key);
-        var mesh=generateMesh0(section);mesh.stamp(coverage,generation);return mesh;
+        long[] neighbors = null;
+        if (coverage != null && CHECK_NEIGHBOR_FACE_OCCLUSION) {
+            neighbors = new long[6];
+            for (int face = 0; face < 6; face++) neighbors[face] = coverage.neighborMeshGeneration(section.key, face);
+        }
+        var mesh=generateMesh0(section);mesh.stamp(coverage,generation);mesh.stampNeighbors(neighbors);return mesh;
     }
     private BuiltSection generateMesh0(WorldSection section) {
         //TODO: FIXME: because of the exceptions that are thrown when aquiring modelId
