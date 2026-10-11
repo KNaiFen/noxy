@@ -20,6 +20,23 @@ public final class RemoteLodWorld {
         var state=world.getCoverage();
         synchronized(state){
             if(!state.accepts(section.x,section.y,section.z,version,0))return;
+            // A vanilla reload can repeat an already confirmed snapshot. Check all mip
+            // levels: an identical L0 alone must not hide a stale coarse parent.
+            if(state.hasFull(section.x,section.y,section.z,version)){
+                boolean identical=true;
+                for(int level=0;level<=4&&identical;level++){
+                    var target=world.acquireIfExists(level,section.x>>(level+1),section.y>>(level+1),section.z>>(level+1));
+                    if(target==null){identical=false;break;}
+                    try{
+                        long[] data=target._unsafeGetRawDataArray();int mask=(1<<(level+1))-1,size=16>>level;
+                        int base=((section.x&mask)<<(4-level))|((section.z&mask)<<(9-level))|((section.y&mask)<<(14-level));
+                        int source=VoxelizedSection.getBaseIndexForLevel(level);
+                        for(int y=0;y<size&&identical;y++)for(int z=0;z<size&&identical;z++)for(int x=0;x<size;x++)
+                            if(data[base+(y<<10)+(z<<5)+x]!=section.section[source++]){identical=false;break;}
+                    }finally{target.release();}
+                }
+                if(identical)return;
+            }
             state.meshBegin(section.x,section.z,section.y,section.y+1);
             try{insertFull(world,section,Long.MAX_VALUE);state.received(section.x,section.y,section.z,version,0,false);}
             finally{state.meshEnd(world,section.x,section.z,section.y,section.y+1);}

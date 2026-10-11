@@ -15,7 +15,7 @@ paths += [str(p) for p in (cache / 'org.lwjgl').glob('*/*/*/*-natives-windows.ja
 cp = os.pathsep.join([str(OUT), *dict.fromkeys(paths)])
 checks = sys.argv[1:] or ['ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
                          'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck',
-                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'ChunkBoundsReloadCheck', 'SamplerLifecycleCheck']
+                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'ChunkBoundsReloadCheck', 'SamplerLifecycleCheck']
 
 def run(args, name):
     with (OUT / (name + '.log')).open('w', encoding='utf-8') as log:

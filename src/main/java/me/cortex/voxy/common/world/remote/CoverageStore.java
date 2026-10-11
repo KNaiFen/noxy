@@ -348,6 +348,7 @@ public final class CoverageStore {
         return mask!=null&&mask.generation==p.meshes.get(meshIndex(node))?mask.children&255:-1;
     }
     public synchronized boolean hasFull(int x,int y,int z){return (page(x,y,z).minimum[index(x,y,z)]&(7|REFRESH_PENDING))==0;}
+    public synchronized boolean hasFull(int x,int y,int z,long version){Page p=page(x,y,z);int i=index(x,y,z);return p.versions[i]==version&&(p.minimum[i]&(7|REFRESH_PENDING))==0;}
     public boolean hasColumn(int x,int z,int min,int max) {
         for(int y=min;y<max;y++){Page p=pages.get(pageKey(x,y,z));if(p==null||(p.minimum[index(x,y,z)]&(7|REFRESH_PENDING))!=0)return false;}return true;
     }
