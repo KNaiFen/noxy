@@ -8,6 +8,13 @@ import java.util.Arrays;
 //TODO: also have an AABB size stored
 public final class BuiltSection {
     public static final boolean VERIFY_BUILT_SECTION_OFFSETS = VoxyCommon.isVerificationFlagOn("verifyBuiltSectionOffsets");
+    private me.cortex.voxy.common.world.remote.CoverageStore coverage;
+    private long generation;
+    public void stamp(me.cortex.voxy.common.world.remote.CoverageStore coverage,long generation){this.coverage=coverage;this.generation=generation;}
+    public me.cortex.voxy.common.world.remote.CoverageStore coverage(){return coverage;}
+    public long generation(){return generation;}
+    public long latestGeneration(){return coverage==null?generation:coverage.meshGeneration(position);}
+    public boolean isCurrent(){return coverage==null||latestGeneration()==generation&&(generation&1)==0;}
     public final long position;
     public final byte childExistence;
     public final int aabb;
@@ -44,7 +51,8 @@ public final class BuiltSection {
     }
 
     public BuiltSection clone() {
-        return new BuiltSection(this.position, this.childExistence, this.aabb, this.geometryBuffer!=null?this.geometryBuffer.copy():null, this.offsets!=null?Arrays.copyOf(this.offsets, this.offsets.length):null, this.occupancy!=null?this.occupancy.copy():null);
+        var copy=new BuiltSection(this.position, this.childExistence, this.aabb, this.geometryBuffer!=null?this.geometryBuffer.copy():null, this.offsets!=null?Arrays.copyOf(this.offsets, this.offsets.length):null, this.occupancy!=null?this.occupancy.copy():null);
+        copy.stamp(this.coverage,this.generation);return copy;
     }
 
     public void free() {

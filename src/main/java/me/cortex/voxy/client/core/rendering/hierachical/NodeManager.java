@@ -4,11 +4,13 @@ import it.unimi.dsi.fastutil.ints.IntConsumer;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import me.cortex.voxy.client.core.gl.GlBuffer;
 import me.cortex.voxy.client.core.rendering.ISectionWatcher;
 import me.cortex.voxy.client.core.rendering.building.BuiltSection;
+import me.cortex.voxy.common.world.remote.RemoteLodDiagnostics;
 import me.cortex.voxy.client.core.rendering.section.geometry.IGeometryManager;
 import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.client.core.util.ExpandingObjectAllocationList;
@@ -30,6 +32,68 @@ import static me.cortex.voxy.common.world.WorldEngine.UPDATE_TYPE_BLOCK_BIT;
 
 
 public class NodeManager {
+    private final LongOpenHashSet remote$collapse=new LongOpenHashSet();
+    private final Long2LongOpenHashMap remote$rebuilding=new Long2LongOpenHashMap();
+    private boolean remote$ready;
+    private long remote$reportAt;
+    private boolean remote$rejectOldMesh(BuiltSection mesh){
+        var stamp=mesh;
+        if(stamp.isCurrent()){
+            if(RemoteLodDiagnostics.mesh())RemoteLodDiagnostics.log("CLIENT mesh_current node={} level={} generation={} current_generation={} children={} empty={}",mesh.position,me.cortex.voxy.common.world.WorldEngine.getLevel(mesh.position),stamp.generation(),stamp.latestGeneration(),mesh.childExistence&255,mesh.isEmpty());
+            return false;
+        }
+        RemoteLodDiagnostics.count(RemoteLodDiagnostics.Metric.CLIENT_MESH_REJECT);
+        if(RemoteLodDiagnostics.mesh())RemoteLodDiagnostics.log("CLIENT mesh_reject node={} level={} generation={} current_generation={} children={} active={} watched={} empty={}",mesh.position,me.cortex.voxy.common.world.WorldEngine.getLevel(mesh.position),stamp.generation(),stamp.latestGeneration(),mesh.childExistence&255,activeSectionMap.containsKey(mesh.position),watcher.get(mesh.position),mesh.isEmpty());
+        mesh.free();
+        if(activeSectionMap.containsKey(mesh.position)&&(watcher.get(mesh.position)&me.cortex.voxy.common.world.WorldEngine.UPDATE_TYPE_BLOCK_BIT)!=0){
+            if(!remote$rebuilding.containsKey(mesh.position))remote$rebuilding.put(mesh.position,System.nanoTime());
+            RemoteLodDiagnostics.count(RemoteLodDiagnostics.Metric.CLIENT_MESH_REBUILD);
+            watcher.unwatch(mesh.position,me.cortex.voxy.common.world.WorldEngine.UPDATE_TYPE_BLOCK_BIT);
+            watcher.watch(mesh.position,me.cortex.voxy.common.world.WorldEngine.UPDATE_TYPE_BLOCK_BIT);
+            if(RemoteLodDiagnostics.mesh())RemoteLodDiagnostics.log("CLIENT mesh_rebuild node={} generation={} current_generation={}",mesh.position,stamp.generation(),stamp.latestGeneration());
+        }
+        return true;
+    }
+    private void remote$meshReady(BuiltSection mesh){
+        // A cancelled stale result must never publish its child mask.
+        var stamp=mesh;
+        if(!stamp.isCurrent())return;
+        long pos=mesh.position;
+        int id=activeSectionMap.get(pos);
+        if(id==-1||(watcher.get(pos)&me.cortex.voxy.common.world.WorldEngine.UPDATE_TYPE_BLOCK_BIT)==0)return;
+        RemoteLodDiagnostics.count(RemoteLodDiagnostics.Metric.CLIENT_MESH_ACCEPT);
+        if(stamp.coverage()!=null)stamp.coverage().acceptedMeshChildren(pos,stamp.generation(),mesh.childExistence);
+        long rebuilding=remote$rebuilding.remove(pos);
+        if(rebuilding!=0){RemoteLodDiagnostics.count(RemoteLodDiagnostics.Metric.CLIENT_MESH_RECOVERED);if(RemoteLodDiagnostics.mesh())RemoteLodDiagnostics.log("CLIENT mesh_recovered node={} wait_ms={}",pos,RemoteLodDiagnostics.millis(System.nanoTime()-rebuilding));}
+        boolean collapse=remote$collapse.remove(pos);
+        // Other children can still be pending. Repair this child's mask before the group completes.
+        if((id&0x80000000)!=0){processChildChange(pos,mesh.childExistence);return;}
+        if(nodeData.getNodeGeometry(id&0xffffff)==NodeManager.NULL_GEOMETRY_ID)return;
+        int before=nodeData.getNodeChildExistence(id&0xffffff)&255;
+        if(!collapse&&before==(mesh.childExistence&255))return;
+        if(RemoteLodDiagnostics.mesh())RemoteLodDiagnostics.log("CLIENT mesh_mask node={} before={} children={} collapse={}",pos,before,mesh.childExistence&255,collapse);
+        remote$ready=true;try{processChildChange(pos,mesh.childExistence);}finally{remote$ready=false;}
+    }
+    private void remote$reportWait(long pos){
+        long now=System.nanoTime();
+        if(!RemoteLodDiagnostics.enabled()||now-remote$reportAt<java.util.concurrent.TimeUnit.SECONDS.toNanos(RemoteLodDiagnostics.interval()))return;
+        remote$reportAt=now;
+        remote$rebuilding.keySet().removeIf((long p)->!activeSectionMap.containsKey(p)||(watcher.get(p)&me.cortex.voxy.common.world.WorldEngine.UPDATE_TYPE_BLOCK_BIT)==0);
+        if(remote$rebuilding.isEmpty())return;
+        long oldest=0,node=0;for(var entry:remote$rebuilding.long2LongEntrySet()){long wait=now-entry.getLongValue();if(wait>oldest){oldest=wait;node=entry.getLongKey();}}
+        RemoteLodDiagnostics.log("CLIENT mesh_wait pending={} node={} wait_ms={}",remote$rebuilding.size(),node,RemoteLodDiagnostics.millis(oldest));
+    }
+    private void remote$updateParentLeafFlag(long pos){
+        if(topLevelNodes.contains(pos))return;
+        long parent=me.cortex.voxy.common.world.WorldEngine.getWorldSectionId(me.cortex.voxy.common.world.WorldEngine.getLevel(pos)+1,me.cortex.voxy.common.world.WorldEngine.getX(pos)>>1,me.cortex.voxy.common.world.WorldEngine.getY(pos)>>1,me.cortex.voxy.common.world.WorldEngine.getZ(pos)>>1);
+        int id=activeSectionMap.get(parent)&0xffffff;
+        int ptr=nodeData.getChildPtr(id),count=nodeData.getChildPtrCount(id);
+        // Only direct siblings change eligibility; at most eight entries, on the node owner thread.
+        boolean allLeaf=true;
+        for(int i=0;i<count;i++)if((activeSectionMap.get(nodeData.nodePosition(ptr+i))&0xc0000000)!=0){allLeaf=false;break;}
+        if(nodeData.getAllChildrenAreLeaf(id)!=allLeaf){nodeData.setAllChildrenAreLeaf(id,allLeaf);invalidateNode(id);}
+    }
+
     private static final boolean VERIFY_NODE_MANAGER_OPERATIONS = true;//VoxyCommon.isVerificationFlagOn("nodeManager");
     //Assumptions:
     // all nodes have children (i.e. all nodes have at least one child existence bit set at all times)
@@ -157,6 +221,9 @@ public class NodeManager {
     }
 
     public void removeTopLevelNode(long pos) {
+        removeTopLevelNode0(pos);remote$collapse.removeIf(p->!activeSectionMap.containsKey(p));remote$rebuilding.keySet().removeIf((long p)->!activeSectionMap.containsKey(p));
+    }
+    private void removeTopLevelNode0(long pos) {
         if (!this.topLevelNodes.remove(pos)) {
             throw new IllegalStateException("Position not in top level map: " + WorldEngine.pprintPos(pos));
         }
@@ -184,6 +251,10 @@ public class NodeManager {
     //==================================================================================================================
 
     public void processGeometryResult(BuiltSection sectionResult) {
+        if(remote$rejectOldMesh(sectionResult))return;
+        processGeometryResult0(sectionResult);remote$meshReady(sectionResult);
+    }
+    private void processGeometryResult0(BuiltSection sectionResult) {
         long pos = sectionResult.position;
         int nodeId = this.activeSectionMap.get(pos);
         if (nodeId == -1) {
@@ -296,6 +367,12 @@ public class NodeManager {
     //==================================================================================================================
 
     public void processChildChange(long pos, byte childExistence) {
+        if(!remote$ready){
+            if(childExistence!=0)remote$collapse.remove(pos);
+            else {int id=activeSectionMap.get(pos);if(id!=-1&&(id&NODE_TYPE_MSK)==NODE_TYPE_INNER){
+                if(remote$collapse.add(pos)){if(RemoteLodDiagnostics.mesh())RemoteLodDiagnostics.log("CLIENT collapse_wait_parent node={}",pos);processRequest(pos);}return;
+            }}
+        }
         int nodeId = this.activeSectionMap.get(pos);
         if (nodeId == -1) {
             Logger.warn("Got child change for pos " + WorldEngine.pprintPos(pos) + " but it was not in active map, ignoring!");
@@ -388,7 +465,11 @@ public class NodeManager {
         }
     }
 
-    private void updateChildSectionsInner(long pos, int nodeId, byte childExistence) {
+    private void updateChildSectionsInner(long pos,int nodeId,byte childExistence) {
+        updateChildSectionsInner0(pos,nodeId,childExistence);
+        if(childExistence==0)remote$updateParentLeafFlag(pos);
+    }
+    private void updateChildSectionsInner0(long pos, int nodeId, byte childExistence) {
         //Very complex and painful operation
 
         if (childExistence == 0) {
@@ -936,6 +1017,7 @@ public class NodeManager {
                 }
                 //Since this node isnt a leaf node anymore
                 this.nodeData.setAllChildrenAreLeaf(ppnId&NODE_ID_MSK, false);
+                this.invalidateNode(ppnId&NODE_ID_MSK);
             }
         } else if (parentNodeType==NODE_TYPE_INNER) {
             //For this, only need to add the nodes to the existing child set thing (shuffle around whatever) dont ever have to remove nodes
@@ -1068,6 +1150,7 @@ public class NodeManager {
 
     //==================================================================================================================
     public void processRequest(long pos) {
+        remote$reportWait(pos);
         int nodeId = this.activeSectionMap.get(pos);
         if (nodeId == -1) {
             //TODO: make into timing thing
@@ -1228,6 +1311,7 @@ public class NodeManager {
     // it needs to become a leaf node
 
     public void removeNodeGeometry(long pos) {
+        for(long parent=pos;WorldEngine.getLevel(parent)<=4;parent=makeParentPos(parent))if(remote$collapse.contains(parent))return;
         int nodeId = this.activeSectionMap.get(pos);
         if (nodeId == -1) {
             //Logger.warn("Got geometry removal for pos " + WorldEngine.pprintPos(pos) + " but it was not in active map, ignoring!");
@@ -1268,6 +1352,10 @@ public class NodeManager {
     }
 
     private void processLeafGeometryRemoval(long cPos) {
+        processLeafGeometryRemoval0(cPos);
+        long parent=makeParentPos(cPos);if((activeSectionMap.get(parent)&NODE_TYPE_MSK)==NODE_TYPE_LEAF)remote$updateParentLeafFlag(parent);
+    }
+    private void processLeafGeometryRemoval0(long cPos) {
         long pPos = makeParentPos(cPos);
         int pId = this.activeSectionMap.get(pPos);
         if (pId == -1) throw new IllegalStateException("Parent node must exist");

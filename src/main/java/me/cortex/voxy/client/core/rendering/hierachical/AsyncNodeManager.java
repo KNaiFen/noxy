@@ -253,7 +253,7 @@ public class AsyncNodeManager {
             if (job == null)
                 break;
             workDone++;
-            this.manager.processChildChange(job.key, job.getNonEmptyChildren());
+            this.manager.processChildChange(job.key, me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(job,false));
             job.release();
         } while (true);
 

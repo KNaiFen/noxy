@@ -154,7 +154,10 @@ public class RenderGenerationService {
 
         if (section == null) {
             if (this.resultConsumer != null) {
-                this.resultConsumer.accept(BuiltSection.empty(task.position));
+                var empty=BuiltSection.empty(task.position);
+                var coverage=this.world.getCoverage();
+                if(coverage!=null&&coverage.remote()){coverage.prepareMesh(task.position);empty.stamp(coverage,coverage.meshGeneration(task.position));}
+                this.resultConsumer.accept(empty);
             }
             return;
         }

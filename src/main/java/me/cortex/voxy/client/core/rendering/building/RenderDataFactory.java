@@ -1683,6 +1683,12 @@ public class RenderDataFactory {
 
     //section is already acquired and gets released by the parent
     public BuiltSection generateMesh(WorldSection section) {
+        var world=section.getWorldEngine();var coverage=world==null?null:world.getCoverage();
+        if(coverage!=null)coverage.prepareMesh(section.key);
+        long generation=coverage==null?0:coverage.meshGeneration(section.key);
+        var mesh=generateMesh0(section);mesh.stamp(coverage,generation);return mesh;
+    }
+    private BuiltSection generateMesh0(WorldSection section) {
         //TODO: FIXME: because of the exceptions that are thrown when aquiring modelId
         // this can result in the state of all block meshes and well _everything_ from being incorrect
         //THE EXCEPTION THAT THIS THROWS CAUSES MAJOR ISSUES
@@ -1755,7 +1761,7 @@ public class RenderDataFactory {
         // if the connecting type of the translucent block is the same AND the face is full, discard it
         // this stops e.g. multiple layers of glass (and ocean) from having 3000 layers of quads etc
         if (this.quadCount == 0) {
-            return BuiltSection.emptyWithChildren(section.key, section.getNonEmptyChildren());
+            return BuiltSection.emptyWithChildren(section.key, me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(section,true));
         }
 
         if (this.quadCount >= 1<<16) {
@@ -1798,7 +1804,7 @@ public class RenderDataFactory {
             this.occupancy.write(occupancy.address, false);
         }
 
-        return new BuiltSection(section.key, section.getNonEmptyChildren(), aabb, buff, offsets, occupancy);
+        return new BuiltSection(section.key, me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(section,true), aabb, buff, offsets, occupancy);
     }
 
     public void free() {

@@ -10,7 +10,18 @@ public class WorldUpdater {
     //Executes an update to the world and automatically updates all the parent mip layers up to level 4 (e.g. where 1 chunk section is 1 block big)
 
     //NOTE: THIS RUNS ON THE THREAD IT WAS EXECUTED ON, when this method exits, the calling method may assume that VoxelizedSection is no longer needed
-    public static void insertUpdate(WorldEngine into, VoxelizedSection section) {//TODO: add a bitset of levels to update and if it should force update
+    public static void insertUpdate(WorldEngine into,VoxelizedSection section) {
+        var state=into.getCoverage();
+        if(state==null){insertUpdate0(into,section);return;}
+        synchronized(state){
+            if(me.cortex.voxy.common.world.remote.RemoteLodHooks.handles(into)&&!me.cortex.voxy.common.world.remote.RemoteLodWorld.background())return;
+            state.beginWrite(section.x,section.z,section.y,section.y+1);
+            state.meshBegin(section.x,section.z,section.y,section.y+1);
+            try{insertUpdate0(into,section);me.cortex.voxy.common.world.remote.RemoteLodWorld.afterFull(into,section);}
+            finally{state.meshEnd(into,section.x,section.z,section.y,section.y+1);}
+        }
+    }
+    private static void insertUpdate0(WorldEngine into, VoxelizedSection section) {//TODO: add a bitset of levels to update and if it should force update
 
         //Do some very cheeky stuff for MiB
         if (VoxyCommon.IS_MINE_IN_ABYSS) {

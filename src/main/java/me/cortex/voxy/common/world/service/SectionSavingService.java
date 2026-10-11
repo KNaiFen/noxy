@@ -30,12 +30,32 @@ public class SectionSavingService {
             //Unmark it dirty here (if it wasnt or w/e) so that it doesnt pointlessly resave (in theory this should be safe to do)
             section.setNotDirty();
             if (section.exchangeIsInSaveQueue(false)) {
-                task.engine.storage.saveSection(section);
+                if(task.engine.getCoverage()==null)task.engine.storage.saveSection(section);
+                else saveCovered(task.engine,section);
             }
         } catch (Exception e) {
             Logger.error("Voxy saver had an exception while executing please check logs and report error", e);
         }
         section.release();
+    }
+
+    private void saveCovered(WorldEngine world,WorldSection section) {
+        var coverage=world.getCoverage();
+        synchronized(section){
+            var snapshot=WorldSection._createRawUntrackedUnsafeSection(section.lvl,section.x,section.y,section.z);snapshot.acquire();
+            try{
+                long generation;
+                synchronized(coverage){
+                    generation=coverage.meshGeneration(section.key);section.copyDataTo(snapshot._unsafeGetRawDataArray());
+                    snapshot._unsafeSetNonEmptyChildren(section.getNonEmptyChildren());snapshot.addNonEmptyBlockCount(section.getNonEmptyBlockCount());
+                }
+                long started=me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.start();
+                try{world.storage.saveSection(snapshot);}finally{me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.end(me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.Metric.CLIENT_STORAGE_SAVE,started);}
+                boolean current;
+                synchronized(coverage){current=coverage.saved(section.key,generation);coverage.checkpointIfDue(world.storage::flush);}
+                if(!current){section.markDirty();world.saveSection(section,true,false);}
+            }finally{snapshot.release();}
+        }
     }
 
     /*

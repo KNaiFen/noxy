@@ -124,7 +124,7 @@ public class WorldEngine {
         if (section.tracker != this.sectionTracker) {
             throw new IllegalStateException("Section is not from here");
         }
-        if (this.dirtyCallback != null) {
+        if (this.dirtyCallback != null && (this.coverage==null||!this.coverage.deferUpdate(section,changeState,neighborMsk))) {
             this.dirtyCallback.accept(section, changeState, neighborMsk);
         }
         if ((changeState&UPDATE_TYPE_DONT_SAVE)==0) {
@@ -154,6 +154,7 @@ public class WorldEngine {
         try {this.storage.flush();} catch (Exception e) {Logger.error(e);}
         //Shutdown in this order to preserve as much data as possible
         try {this.storage.close();} catch (Exception e) {Logger.error(e);}
+        if(this.coverage!=null)this.coverage.saveAfterWorldClosed();
     }
 
     private static final long TIMEOUT_MILLIS = 10_000;//10 second timeout (is to long? or to short??)
