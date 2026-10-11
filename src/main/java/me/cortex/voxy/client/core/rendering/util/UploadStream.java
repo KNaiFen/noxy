@@ -117,19 +117,17 @@ public class UploadStream {
             glFlushMappedNamedBufferRange(this.uploadBuffer.id, this.caddr, this.offset);
         }
 
-        if (this.uploadList.isEmpty()) {
-            return;
+        if (!this.uploadList.isEmpty()) {
+            glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+            //Execute all the copies
+            for (var entry : this.uploadList) {
+                glCopyNamedBufferSubData(this.uploadBuffer.id, entry.target.id, entry.uploadOffset, entry.targetOffset, entry.size);
+            }
+            this.uploadList.clear();
+            glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
         }
-
-        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
-        //Execute all the copies
-        for (var entry : this.uploadList) {
-            glCopyNamedBufferSubData(this.uploadBuffer.id, entry.target.id, entry.uploadOffset, entry.targetOffset, entry.size);
-        }
-        this.uploadList.clear();
-
-        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);//|GL_SHADER_STORAGE_BARRIER_BIT|GL_UNIFORM_BARRIER_BIT //expected + other barriers which may cause issues if not
-
+        // Raw SSBO uploads also finish their allocation at commit. Keeping it
+        // open re-flushes old bytes and can expand an allocation after its fence.
         this.caddr = -1;
         this.offset = 0;
     }
