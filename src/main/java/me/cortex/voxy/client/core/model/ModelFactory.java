@@ -671,13 +671,6 @@ public class ModelFactory {
                 int tintState = TextureUtils.computeFaceTint(textureData[face], checkMode);
                 if (tintState == 2) {//Partial tint
                     faceModelData |= 1<<24;
-                    for (int word = 0; word < 8; word++) {
-                        int mask = 0;
-                        for (int bit = 0; bit < 32; bit++) {
-                            if ((textureData[face].depth()[word * 32 + bit] & 128) != 0) mask |= 1 << bit;
-                        }
-                        MemoryUtil.memPutInt(uploadResult.model.address + 64 + face * 32L + word * 4L, mask);
-                    }
                 } else if (tintState == 3) {//Full tint
                     faceModelData |= 2<<24;
                 }

@@ -32,11 +32,13 @@ layout(location = 7) in flat uint quadDebug;
 
 #ifndef PATCHED_SHADER
 layout(location = 0) out vec4 outColour;
-#endif
+#else
 
 //Bind the model buffer and import the model system as we need it
 #define MODEL_BUFFER_BINDING 3
 #import <voxy:lod/block_model.glsl>
+
+#endif
 
 #import <voxy:lod/gl46/bindings.glsl>
 #import <voxy:lod/lighting.glsl>
@@ -70,14 +72,6 @@ uint getModelId() {
     return interData.x>>16;
 }
 
-bool usesBiomeTint(vec2 texturePos) {
-    uint mode = tintingState();
-    if (mode != 1u) return mode == 2u;
-    ivec2 pixel = ivec2(floor(texturePos * vec2(textureSize(blockModelAtlas, 0)))) & ivec2(15);
-    uint index = uint(pixel.x + pixel.y * 16);
-    return (modelData[getModelId()].tintMask[getFace() * 8u + index / 32u] & (1u << (index & 31u))) != 0u;
-}
-
 vec2 getBaseUV() {
     uint face = getFace();
     uint modelId = interData.x>>16;
@@ -105,7 +99,14 @@ void voxy_emitFragment(VoxyFragmentParameters parameters);
 vec4 computeColour(vec2 texturePos, vec4 colour) {
     //Conditional tinting, TODO: FIXME: this is better but still not great, try encode data into the top bit of alpha so its per pixel
 
-    bool doTint = usesBiomeTint(texturePos);
+    uint tintingFunction = tintingState();
+    bool doTint = tintingFunction==2;//Always tint if function == 2
+    if (tintingFunction == 1) {//partial tint
+        vec4 tintTest = textureLod(blockModelAtlas, texturePos, 0);
+        if (abs(tintTest.r-tintTest.g) < 0.02f && abs(tintTest.g-tintTest.b) < 0.02f) {
+            doTint = true;
+        }
+    }
     if (doTint) {
         colour *= uint2vec4RGBA(interData.z).yzwx;
     }
@@ -204,7 +205,14 @@ void main() {
     #else
     uint modelId = getModelId();
     BlockModel model = modelData[modelId];
-    bool doTint = usesBiomeTint(texPos);
+    uint tintingFunction = tintingState();
+    bool doTint = tintingFunction==2;//Always tint if function == 2
+    if (tintingFunction==1) {//Partial tint
+        vec4 tintTest = texture(blockModelAtlas, texPos, -2);
+        if (abs(tintTest.r-tintTest.g) < 0.02f && abs(tintTest.g-tintTest.b) < 0.02f) {
+            doTint = true;
+        }
+    }
     vec4 tint = vec4(1);
     if (doTint) {
         tint = uint2vec4RGBA(interData.z).yzwx;
