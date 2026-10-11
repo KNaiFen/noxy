@@ -54,6 +54,12 @@
     // "sodium.MixinDefaultChunkRenderer",
     // "sodium.MixinRenderRegionManager",
     "sodium.MixinRenderSectionManager",
+//? if forge {
+    "sodium.MixinSectionBounds$Graph",
+    "sodium.MixinSectionBounds$Task",
+    "sodium.MixinSectionBounds$Info",
+    "sodium.MixinSectionBounds$Section",
+//? }
     "sodium.MixinSodiumWorldRenderer"
   ],
   "injectors": {
