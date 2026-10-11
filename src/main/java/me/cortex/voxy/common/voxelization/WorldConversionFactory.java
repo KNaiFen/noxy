@@ -69,9 +69,19 @@ public class WorldConversionFactory {
                 return section;
             }
         }
-        convert(section, mapper, blocks, biomes, (x, y, z) -> (byte)
-                ((skyLight == null ? 0 : skyLight.get(x, y, z))
-                | ((blockLight == null ? 0 : blockLight.get(x, y, z)) << 4)));
+        // These layers belong to the snapshot. Decode two packed light values per
+        // byte without repeating coordinate conversion and virtual lookups per voxel.
+        convert(section, mapper, blocks, biomes, (x, y, z) -> (byte) 0);
+        byte[] sky = skyLight == null || skyLight.isDefinitelyHomogenous() ? null : skyLight.getData();
+        byte[] block = blockLight == null || blockLight.isDefinitelyHomogenous() ? null : blockLight.getData();
+        int skyValue = skyLight == null ? 0 : skyLight.get(0, 0, 0) * 17;
+        int blockValue = blockLight == null ? 0 : blockLight.get(0, 0, 0) * 17;
+        for (int i = 0; i < 2048; i++) {
+            int s = sky == null ? skyValue : sky[i] & 255;
+            int b = block == null ? blockValue : block[i] & 255;
+            section.section[i * 2] |= (long) ((s & 15) | ((b & 15) << 4)) << 56;
+            section.section[i * 2 + 1] |= (long) ((s >>> 4) | (b & 240)) << 56;
+        }
         WorldVoxilizedSectionMipper.mipSection(section, mapper);
         return section;
     }
