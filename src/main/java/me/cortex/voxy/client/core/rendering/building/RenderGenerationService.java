@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import me.cortex.voxy.client.core.model.IdNotYetComputedException;
 import me.cortex.voxy.client.core.model.ModelBakerySubsystem;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.common.thread.Service;
 import me.cortex.voxy.common.thread.ServiceManager;
 import me.cortex.voxy.common.util.Pair;
@@ -12,6 +13,8 @@ import me.cortex.voxy.common.world.WorldSection;
 import me.cortex.voxy.common.world.other.Mapper;
 
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.StampedLock;
@@ -61,6 +64,8 @@ public class RenderGenerationService {
     private final boolean emitMeshlets;
 
     private final Service service;
+    private final Set<BuildTask> parkedTasks = new HashSet<>();
+    private boolean stopping;
 
 
     /*
@@ -254,11 +259,14 @@ public class RenderGenerationService {
                 }
 
                 task.updatePriority();
-                this.taskQueue.add(task);
                 this.taskQueueCount.incrementAndGet();
-
-                if (this.service.isLive()) {//Only execute if were not dead
-                    this.service.execute();//Since we put in queue, release permit
+                if (NoxyRenderConfig.CONFIG.waitForModels) {
+                    this.parkUntilModel(task, e.id, e.isIdBlockId);
+                } else {
+                    this.taskQueue.add(task);
+                    if (this.service.isLive()) {//Only execute if were not dead
+                        this.service.execute();//Since we put in queue, release permit
+                    }
                 }
             }
         }
@@ -276,6 +284,25 @@ public class RenderGenerationService {
             } else {
                 mesh.free();
             }
+        }
+    }
+
+    private void parkUntilModel(BuildTask task, int id, boolean blockId) {
+        synchronized (this.parkedTasks) {
+            if (this.stopping) {
+                this.taskQueue.add(task);
+                if (this.service.isLive()) this.service.execute();
+                return;
+            }
+            this.parkedTasks.add(task);
+            // Capture the ID only, never retain the exception's temporary neighbour array.
+            this.modelBakery.factory.awaitModel(id, blockId, () -> {
+                synchronized (this.parkedTasks) {
+                    if (!this.parkedTasks.remove(task)) return;
+                    this.taskQueue.add(task);
+                    this.service.execute();
+                }
+            });
         }
     }
 
@@ -308,6 +335,14 @@ public class RenderGenerationService {
     */
 
     public void shutdown() {
+        synchronized (this.parkedTasks) {
+            this.stopping = true;
+            for (var task : this.parkedTasks) {
+                this.taskQueue.add(task);
+                this.service.execute();
+            }
+            this.parkedTasks.clear();
+        }
         //Steal and free as much work as possible
         while (this.service.numJobs() != 0) {
             int i = this.service.drain();

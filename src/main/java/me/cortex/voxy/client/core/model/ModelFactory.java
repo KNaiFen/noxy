@@ -1,6 +1,8 @@
 package me.cortex.voxy.client.core.model;
 
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -10,6 +12,7 @@ import me.cortex.voxy.client.core.gl.GlTexture;
 import me.cortex.voxy.client.core.model.bakery.SoftwareModelTextureBakery;
 import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.common.Logger;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.common.util.MemoryBuffer;
 import me.cortex.voxy.common.util.Pair;
 import me.cortex.voxy.common.world.other.Mapper;
@@ -44,6 +47,7 @@ import net.minecraftforge.registries.ForgeRegistries;
 import java.lang.invoke.VarHandle;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 import static me.cortex.voxy.client.core.model.ModelStore.MODEL_SIZE;
@@ -112,6 +116,11 @@ public class ModelFactory {
 
     //Provides a map from id -> model id as multiple ids might have the same internal model id
     private final int[] idMappings;
+    private final int[] renderMappings;
+    private final boolean[] uploadedModels = new boolean[1 << 16];
+    private final Int2ObjectOpenHashMap<IntArrayList> pendingMappings = new Int2ObjectOpenHashMap<>();
+    private final AtomicInteger biomeUploads = new AtomicInteger();
+    private final Map<Integer, List<Runnable>> waiting = new HashMap<>();
     private final Object2IntOpenHashMap<ModelEntry> modelTexture2id = new Object2IntOpenHashMap<>();
 
     //Contains the set of all block ids that are currently inflight/being baked
@@ -145,6 +154,7 @@ public class ModelFactory {
         this.fluidStateLUT = new int[1<<16];
         this.idMappings = new int[1<<20];//Max of 1 million blockstates mapping to 65k model states
         Arrays.fill(this.idMappings, -1);
+        this.renderMappings = NoxyRenderConfig.CONFIG.budgetModelUploads ? this.idMappings.clone() : this.idMappings;
         Arrays.fill(this.fluidStateLUT, -1);
 
         this.modelTexture2id.defaultReturnValue(-1);
@@ -294,9 +304,11 @@ public class ModelFactory {
 
 
         var bakeResult = this.processTextureBakeResult(bake.blockId, bake.state, textureData, isShaded, hasDarkenedTextures, layer);
+        if (NoxyRenderConfig.CONFIG.budgetModelUploads) this.trackModelMapping(bake.blockId);
         if (bakeResult!=null) {
             this.uploadResults.add(bakeResult);
         }
+        this.modelsChanged();
         return !this.bakeQueue.isEmpty();
     }
 
@@ -315,6 +327,7 @@ public class ModelFactory {
             }
             var res = this.addBiome0(biomeEntry.id, mcbiomeEntry.orElse(DEFAULT_BIOME));
             if (res != null) {
+                this.biomeUploads.incrementAndGet();
                 this.uploadResults.add(res);
             }
             biomeEntry = this.biomeQueue.poll();
@@ -324,7 +337,11 @@ public class ModelFactory {
         return (this.blockStatesInFlight.size()!=0)||(!this.bakeQueue.isEmpty())||!this.biomeQueue.isEmpty();
     }
 
-    public void processUploads() {
+    public void processUploads(long budgetNanos) {
+        long deadline = System.nanoTime() + budgetNanos;
+        boolean budgeted = NoxyRenderConfig.CONFIG.budgetModelUploads;
+        boolean completeBiomeBatch = this.biomeUploads.get() != 0;
+        IntArrayList completed = budgeted ? new IntArrayList() : null;
         var upload = this.uploadResults.poll();
         if (upload==null) return;
 
@@ -333,11 +350,67 @@ public class ModelFactory {
         glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         do {
+            // Model upload resets modelId; capture it before submitting.
+            int modelId = upload instanceof ModelBakeResultUpload model ? model.modelId : -1;
             upload.upload(this.storage);
             upload.free();
+            if (modelId == -1) {
+                completeBiomeBatch = true;
+                this.biomeUploads.decrementAndGet();
+            }
+            else if (budgeted) completed.add(modelId);
+            // Biome relocation changes colour offsets of visible models. Drain that FIFO batch atomically.
+            completeBiomeBatch |= this.biomeUploads.get() != 0;
+            if (budgeted && !completeBiomeBatch && System.nanoTime() >= deadline) break;
             upload = this.uploadResults.poll();
         } while (upload != null);
         UploadStream.INSTANCE.commit();
+        if (budgeted) {
+            synchronized (this.pendingMappings) {
+                for (int model : completed) {
+                    this.uploadedModels[model] = true;
+                    var blocks = this.pendingMappings.remove(model);
+                    if (blocks != null) for (int block : blocks) this.renderMappings[block] = model;
+                }
+            }
+            this.modelsChanged();
+        }
+    }
+
+    private void trackModelMapping(int block) {
+        synchronized (this.pendingMappings) {
+            int model = this.idMappings[block];
+            if (this.uploadedModels[model]) this.renderMappings[block] = model;
+            else this.pendingMappings.computeIfAbsent(model, k -> new IntArrayList()).add(block);
+        }
+    }
+
+    public void awaitModel(int id, boolean blockId, Runnable ready) {
+        synchronized (this.waiting) {
+            if ((blockId ? this.renderMappings : this.fluidStateLUT)[id] == -1) {
+                this.waiting.computeIfAbsent((id << 1) | (blockId ? 1 : 0), k -> new ArrayList<>()).add(ready);
+                return;
+            }
+        }
+        ready.run();
+    }
+
+    private void modelsChanged() {
+        List<Runnable> ready;
+        synchronized (this.waiting) {
+            if (this.waiting.isEmpty()) return;
+            ready = new ArrayList<>();
+            var it = this.waiting.entrySet().iterator();
+            while (it.hasNext()) {
+                var entry = it.next();
+                int key = entry.getKey();
+                if (((key & 1) != 0 ? this.renderMappings : this.fluidStateLUT)[key >>> 1] != -1) {
+                    ready.addAll(entry.getValue());
+                    it.remove();
+                }
+            }
+        }
+        ready.forEach(Runnable::run);
     }
 
     private interface ResultUploader {
@@ -955,11 +1028,11 @@ public class ModelFactory {
     }
 
     public int[] _unsafeRawAccess() {
-        return this.idMappings;
+        return this.renderMappings;
     }
 
     public int getModelId(int blockId) {
-        int map = this.idMappings[blockId];
+        int map = this.renderMappings[blockId];
         if (map == -1) {
             throw new IdNotYetComputedException(blockId, true);
         }
