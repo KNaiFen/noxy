@@ -15,10 +15,11 @@ with zipfile.ZipFile(extras) as z:(OUT/'mixinextras.jar').write_bytes(z.read('ME
 paths.insert(0,str(OUT/'mixinextras.jar'))
 cp=os.pathsep.join([str(OUT),*paths])
 mixins=['iris.MixinProgramSet','iris.MixinIrisRenderingPipeline','iris.MixinIris','iris.MixinStandardMacros',
-        'sodium.AccessorSodiumWorldRenderer','sodium.AccessorRenderSectionManager','sodium.MixinRenderSectionManager']
+        'sodium.AccessorSodiumWorldRenderer','sodium.AccessorRenderSectionManager','sodium.MixinRenderSectionManager','iris.MixinIrisSamplers']
 targets=['net.irisshaders.iris.shaderpack.programs.ProgramSet','net.irisshaders.iris.pipeline.IrisRenderingPipeline',
          'net.irisshaders.iris.Iris','net.irisshaders.iris.gl.shader.StandardMacros',
-         'me.jellysquid.mods.sodium.client.render.SodiumWorldRenderer','me.jellysquid.mods.sodium.client.render.chunk.RenderSectionManager']
+         'me.jellysquid.mods.sodium.client.render.SodiumWorldRenderer','me.jellysquid.mods.sodium.client.render.chunk.RenderSectionManager',
+         'net.irisshaders.iris.samplers.IrisSamplers']
 (OUT/'offline.mixins.json').write_text(json.dumps({'required':True,'minVersion':'0.8.5','package':'me.cortex.voxy.client.mixin',
     'compatibilityLevel':'JAVA_17','refmap':'voxy.refmap.json','client':mixins,'injectors':{'defaultRequire':1}}))
 (OUT/'targets.txt').write_text('\n'.join(targets))

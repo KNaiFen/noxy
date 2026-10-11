@@ -32,6 +32,19 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
     @Unique IrisShaderPatch patchData;
     @Unique
     IrisVoxyRenderPipelineData pipeline;
+    @Unique private me.cortex.voxy.client.iris.VoxySamplers voxy$samplers;
+
+    @Override
+    public me.cortex.voxy.client.iris.VoxySamplers voxy$getSamplers() {
+        // Samplers are requested while Iris is still constructing its programs.
+        if (this.voxy$samplers == null) this.voxy$samplers = new me.cortex.voxy.client.iris.VoxySamplers();
+        return this.voxy$samplers;
+    }
+
+    @Inject(method = "destroy", at = @At("TAIL"))
+    private void voxy$freeSamplers(CallbackInfo ci) {
+        if (this.voxy$samplers != null) this.voxy$samplers.free();
+    }
 
     @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/pipeline/transform/ShaderPrinter;resetPrintState()V"))
     private void voxy$injectPatchDataStore(ProgramSet programSet) {
