@@ -33,6 +33,7 @@ public abstract class MixinStandardMacros {
             if (NoxyRenderConfig.CONFIG.terrainShadows) {
                 define((List<StringPair>) list, "VOXY_SHADOWS", "1");
                 define((List<StringPair>) list, "VOXY_SHADOWS_PARTITIONED");
+                define((List<StringPair>) list, "VOXY_SHADOWS_COMPARE");
                 define((List<StringPair>) list, "VOXY_SHADOWS_TEMPORAL");
                 define((List<StringPair>) list, "VOXY_SHADOWS_SETTINGS");
                 define((List<StringPair>) list, "VOXY_LOD_SHADOWS_CASCADED");

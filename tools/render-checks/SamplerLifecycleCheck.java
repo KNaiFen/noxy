@@ -44,13 +44,18 @@ public class SamplerLifecycleCheck {
                 throw new AssertionError(method);
             });
             pipeline.samplers.addSamplers(pipeline,holder);
-            if(!captured.isEmpty()||field(VoxySamplers.class,"shadowSampler").get(pipeline.samplers)!=null||field(VoxySamplers.class,"depthSampler").get(pipeline.samplers)!=null)throw new AssertionError("Unused uniforms allocated samplers");
+            if(!captured.isEmpty()||field(VoxySamplers.class,"shadowSampler").get(pipeline.samplers)!=null||field(VoxySamplers.class,"shadowCompareSampler").get(pipeline.samplers)!=null||field(VoxySamplers.class,"depthSampler").get(pipeline.samplers)!=null)throw new AssertionError("Unused uniforms allocated samplers");
             uniforms[0]=true;for(int program=0;program<20;program++)pipeline.samplers.addSamplers(pipeline,holder);
-            var unique=new HashSet<>(captured.values());if(captured.size()!=5||unique.size()!=2)throw new AssertionError("Expected two shared sampler states");
+            var unique=new HashSet<>(captured.values());if(captured.size()!=8||unique.size()!=3)throw new AssertionError("Expected three shared sampler states");
+            for(var entry:captured.entrySet()) {
+                boolean compare=entry.getKey().endsWith("_compare");int id=entry.getValue().getId();
+                if(glGetSamplerParameteri(id,GL_TEXTURE_COMPARE_MODE)!=(compare?GL_COMPARE_REF_TO_TEXTURE:GL_NONE))throw new AssertionError("Comparison mode");
+                if(compare&&(glGetSamplerParameteri(id,GL_TEXTURE_COMPARE_FUNC)!=GL_LEQUAL||glGetSamplerParameteri(id,GL_TEXTURE_MIN_FILTER)!=GL_LINEAR||glGetSamplerParameteri(id,GL_TEXTURE_WRAP_S)!=GL_CLAMP_TO_EDGE))throw new AssertionError("PCF state");
+            }
             int[] ids=unique.stream().mapToInt(GlSampler::getId).toArray();for(int id:ids)if(!glIsSampler(id))throw new AssertionError("Missing sampler");
             pipeline.samplers.free();for(int id:ids)if(glIsSampler(id))throw new AssertionError("Sampler leaked on destroy");
         }
         if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
-        System.out.println("SAMPLER_LIFECYCLE_PASS unused=0, 20 programs share 2 states, accepted/rejected samplers released, rebuilt owner independent");
+        System.out.println("SAMPLER_LIFECYCLE_PASS unused=0, 20 programs share 3 states, PCF modes, accepted/rejected samplers released, rebuilt owner independent");
     }
 }

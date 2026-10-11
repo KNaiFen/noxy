@@ -15,7 +15,7 @@ paths += [str(p) for p in (cache / 'org.lwjgl').glob('*/*/*/*-natives-windows.ja
 cp = os.pathsep.join([str(OUT), *dict.fromkeys(paths)])
 checks = sys.argv[1:] or ['ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
                          'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck',
-                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'MeshPassCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'SamplerLifecycleCheck']
+                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'MeshPassCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'SamplerLifecycleCheck', 'UploadStreamCheck']
 
 def run(args, name):
     with (OUT / (name + '.log')).open('w', encoding='utf-8') as log:
@@ -29,7 +29,7 @@ run([JAVA / 'javac.exe', '-proc:none', '-cp', cp, '-d', OUT,
      ROOT / 'tools/render-checks/RunRegression.java',
      *[ROOT / 'tools/render-checks' / (name + '.java') for name in checks]], 'compile')
 for name in checks:
-    if name == 'ShadowReceiverCheck':
+    if name in ('ShadowReceiverCheck', 'ShadowCompareCheck'):
         photon = Path(os.environ['PHOTON_ROOT'])
         run([JAVA / 'java.exe', '-cp', cp, 'RunRegression', name,
              photon / 'shaders/include/lighting/shadows/lod.glsl'], name)
