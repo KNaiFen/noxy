@@ -103,6 +103,19 @@ public class MeshWaitCheck {
         for(int i=0;i<128;i++){if(!cs.steal())throw new AssertionError("Concurrent permit");jobs.add(workers.submit(()->{try{var f=(Mesh)U.allocateInstance(Mesh.class);f.block=true;f.ready=true;process.invoke(concurrent,f,new IntOpenHashSet());}catch(Exception e){throw new RuntimeException(e);}}));}for(var job:jobs)job.get();workers.shutdown();
         render.getMethod("shutdown").invoke(concurrent);if(outputs.get()!=128||!cm.isEmpty()||(int)render.getMethod("getTaskCount").invoke(concurrent)!=0)throw new AssertionError("Concurrent completion");
         for(var s:sections){if(s.getRefCount()!=1)throw new AssertionError("Concurrent section leak");s.release();}
+        // The default immediate-retry mode shares the same single running task.
+        me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.waitForModels=false;
+        ids[7]=-1;Object immediate=render.getConstructor(WorldEngine.class,bakery,ServiceManager.class,boolean.class).newInstance(null,serviceModels,manager,false);
+        var iq=(PriorityBlockingQueue<Object>)field(render,"taskQueue").get(immediate);var im=(it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Object>)field(render,"taskMap").get(immediate);
+        var is=(Service)field(render,"service").get(immediate);
+        var section2=sectionCtor.newInstance(0,0,0,0,null);section2.acquire();section2.acquire();Object t=taskCtor.newInstance(section2.key);
+        field(taskType,"section").set(t,section2);field(taskType,"hasDoneModelRequestInner").set(t,true);field(taskType,"hasDoneModelRequestOuter").set(t,true);
+        iq.add(t);im.put(section2.key,t);((AtomicInteger)field(render,"taskQueueCount").get(immediate)).set(1);((AtomicInteger)field(render,"holdingSectionCount").get(immediate)).set(1);
+        mesh.ready=false;process.invoke(immediate,mesh,seen);
+        for(int i=0;i<100;i++)render.getMethod("enqueueTask",long.class).invoke(immediate,section2.key);
+        if(iq.size()!=1||is.numJobs()!=1)throw new AssertionError("Immediate retry duplicated");
+        mesh.ready=true;if(!is.steal())throw new AssertionError("Immediate retry permit");process.invoke(immediate,mesh,seen);
+        render.getMethod("shutdown").invoke(immediate);if(!im.isEmpty()||section2.getRefCount()!=1)throw new AssertionError("Immediate retry leak");section2.release();
         System.out.println("MESH_WAIT_PASS real processJob: park, merged update, not-ready, block/fluid wake, exact accounting/refcount, shutdown, late wake");
         System.out.println("MESH_WAIT_CONCURRENT_PASS 4 workers, 128 parked/merged/woken/completed tasks, exact permits/results/references");
     }
