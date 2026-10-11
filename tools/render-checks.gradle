@@ -1,0 +1,11 @@
+gradle.projectsEvaluated {
+    def target = gradle.rootProject.findProject(':1.20.1-forge')
+    if (target == null) return
+    target.tasks.register('renderCheckClasspath') {
+        dependsOn target.tasks.named('classes')
+        doLast {
+            target.layout.buildDirectory.file('render-check-classpath.txt').get().asFile.text =
+                target.sourceSets.main.runtimeClasspath.asPath
+        }
+    }
+}

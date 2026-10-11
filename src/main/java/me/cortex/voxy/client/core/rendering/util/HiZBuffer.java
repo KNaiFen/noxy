@@ -1,5 +1,7 @@
 package me.cortex.voxy.client.core.rendering.util;
 
+import me.cortex.voxy.common.config.NoxyRenderConfig;
+
 import me.cortex.voxy.client.core.RenderProperties;
 import me.cortex.voxy.client.core.gl.GlFramebuffer;
 import me.cortex.voxy.client.core.gl.GlTexture;
@@ -100,7 +102,10 @@ public class HiZBuffer {
             glViewport(0, 0, cw, ch); cw = Math.max(cw/2, 1); ch = Math.max(ch/2, 1);
             glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
             glTextureBarrier();
-            glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT|GL_TEXTURE_FETCH_BARRIER_BIT);
+            // Raster framebuffer writes need the texture feedback barrier above, not a shader-store barrier.
+            if (!NoxyRenderConfig.CONFIG.streamlineHiZBarriers) {
+                glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT|GL_TEXTURE_FETCH_BARRIER_BIT);
+            }
             glTextureParameteri(this.texture.id, GL_TEXTURE_BASE_LEVEL, i);
             glTextureParameteri(this.texture.id, GL_TEXTURE_MAX_LEVEL, i);
             if (i==0) {

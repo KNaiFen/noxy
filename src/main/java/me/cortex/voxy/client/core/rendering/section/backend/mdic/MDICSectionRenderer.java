@@ -19,10 +19,13 @@ import me.cortex.voxy.client.core.rendering.util.SharedIndexBuffer;
 import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.client.core.util.GPUTiming;
 import me.cortex.voxy.common.Logger;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.common.world.WorldEngine;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Direction;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector3i;
 import org.lwjgl.system.MemoryUtil;
 
 import java.util.List;
@@ -89,6 +92,11 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
             .compile();
 
     private final GlBuffer uniform = new GlBuffer(1024).zero();//TODO move to viewport?
+    private MDICViewport uniformViewport;
+    private int uniformFrame;
+    private final Matrix4f uniformMvp = new Matrix4f();
+    private final Vector3i uniformSection = new Vector3i();
+    private final Vector3f uniformTranslation = new Vector3f();
 
     //TODO: needs to be in the viewport, since it contains the compute indirect call/values
     private final GlBuffer distanceCountBuffer = new GlBuffer(1024*4+TRANSLUCENT_DRAW_COUNT*4).zero();//TODO move to viewport?
@@ -154,7 +162,12 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
     }
 
     private void uploadUniformBuffer(MDICViewport viewport) {
-        long ptr = UploadStream.INSTANCE.upload(this.uniform, 0, 1024);
+        boolean reuse = NoxyRenderConfig.CONFIG.reuseSceneUniform;
+        if (reuse && viewport == this.uniformViewport && viewport.frameId == this.uniformFrame
+                && viewport.MVP.equals(this.uniformMvp) && viewport.section.equals(this.uniformSection)
+                && viewport.innerTranslation.equals(this.uniformTranslation)) return;
+        // std140: mat4 + ivec3/frameId + vec3/padding.
+        long ptr = UploadStream.INSTANCE.upload(this.uniform, 0, reuse ? 96 : 1024);
         
         var mat = new Matrix4f(viewport.MVP);
         mat.translate(-viewport.innerTranslation.x, -viewport.innerTranslation.y, -viewport.innerTranslation.z);
@@ -170,6 +183,13 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         viewport.innerTranslation.getToAddress(ptr); ptr += 4*3;
 
         UploadStream.INSTANCE.commit();
+        if (reuse) {
+            this.uniformViewport = viewport;
+            this.uniformFrame = viewport.frameId;
+            this.uniformMvp.set(viewport.MVP);
+            this.uniformSection.set(viewport.section);
+            this.uniformTranslation.set(viewport.innerTranslation);
+        }
     }
 
 
@@ -348,6 +368,9 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         GPUTiming.INSTANCE.marker("TS");
         {//Do translucency sorting
             this.prefixSumShader.bind();
+            if (NoxyRenderConfig.CONFIG.compactTranslucent) {
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, viewport.drawCountCallBuffer.id);
+            }
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, this.distanceCountBuffer.id);
             glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);//Am unsure if is needed
             glDispatchCompute(1,1,1);
@@ -363,7 +386,8 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
 
             glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, viewport.drawCountCallBuffer.id);//This isnt great but its a nice trick to bound it, even if its inefficent ;-;
             glMemoryBarrier(GL_COMMAND_BARRIER_BIT|GL_SHADER_STORAGE_BARRIER_BIT|GL_UNIFORM_BARRIER_BIT);
-            glDispatchComputeIndirect(0);
+            // Prefix sum writes a separate translucent command at byte 64.
+            glDispatchComputeIndirect(NoxyRenderConfig.CONFIG.compactTranslucent ? 64 : 0);
             glMemoryBarrier(GL_COMMAND_BARRIER_BIT|GL_SHADER_STORAGE_BARRIER_BIT);
         }
 

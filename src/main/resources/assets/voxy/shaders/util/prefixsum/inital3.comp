@@ -14,6 +14,13 @@ layout(binding = IO_BUFFER, std430) buffer InputBuffer {
 
 shared uint warpPrefixSum[8];//Warps are 32, tricks require full warp
 
+#ifdef NOXY_COMPACT_TRANSLUCENT
+layout(binding = 1, std430) buffer TranslucentDispatch {
+    uint drawCounts[16];
+    uvec3 translucentDispatch;
+};
+#endif
+
 void main() {
     if (gl_SubgroupSize == 32) {
         #ifdef IS_INTEL
@@ -121,4 +128,9 @@ void main() {
         count += warpPrefixSum[subgroupId];
         ioCount[gid] = count;
     }
+    #ifdef NOXY_COMPACT_TRANSLUCENT
+    if (gl_LocalInvocationIndex == 0u) {
+        translucentDispatch = uvec3((drawCounts[4] + 127u) / 128u, 1u, 1u);
+    }
+    #endif
 }

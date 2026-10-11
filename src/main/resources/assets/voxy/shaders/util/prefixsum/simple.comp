@@ -10,6 +10,13 @@ layout(binding = IO_BUFFER, std430) buffer InputBuffer {
 
 shared uint prefixSum[256];
 
+#ifdef NOXY_COMPACT_TRANSLUCENT
+layout(binding = 1, std430) buffer TranslucentDispatch {
+    uint drawCounts[16];
+    uvec3 translucentDispatch;
+};
+#endif
+
 #define STEP(i)  if ((I&(1u<<i))!=0) prefixSum[I] += prefixSum[(I&~((1u<<(i+1))-1))+((1u<<i)-1)];
 uint prefixSumExclusive(uint value) {
     uint I = gl_LocalInvocationID.x;
@@ -49,4 +56,9 @@ void main() {
     barrier();
     count += prefixSumExclusive(sum);
     ioCount[gid] = count;
+    #ifdef NOXY_COMPACT_TRANSLUCENT
+    if (gl_LocalInvocationIndex == 0u) {
+        translucentDispatch = uvec3((drawCounts[4] + 127u) / 128u, 1u, 1u);
+    }
+    #endif
 }

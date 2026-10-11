@@ -36,7 +36,11 @@ void pushNodesInit(uint nodeCount) {
 
     uint index = atomicAdd(nodeQueueMetadata[queueIdx+1].w, nodeCount);
     //Increment first metadata value if it changes threash hold
+    #ifdef NOXY_COMPACT_TRAVERSAL
+    uint inc = ((index+nodeCount+LOCAL_SIZE-1)>>LOCAL_SIZE_BITS)-((index+LOCAL_SIZE-1)>>LOCAL_SIZE_BITS);
+    #else
     uint inc = ((index+LOCAL_SIZE)>>LOCAL_SIZE_BITS)-(index>>LOCAL_SIZE_BITS);
+    #endif
     atomicAdd(nodeQueueMetadata[queueIdx+1].x, inc);//TODO: see if making this conditional on inc != 0 is faster
     nodePushIndex = index;
 }

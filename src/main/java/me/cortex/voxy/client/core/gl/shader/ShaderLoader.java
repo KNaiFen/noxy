@@ -1,5 +1,6 @@
 package me.cortex.voxy.client.core.gl.shader;
 
+import me.cortex.voxy.common.config.NoxyRenderConfig;
 
 import net.minecraft.resources.ResourceLocation;
 
@@ -18,6 +19,9 @@ import java.util.regex.Pattern;
 public class ShaderLoader {
     public static String parse(String id) {
         var src =  "#version 460 core\n";
+        // Keep imported queue code consistent for both the main renderer and addon consumers.
+        if (NoxyRenderConfig.CONFIG.compactTraversal) src += "#define NOXY_COMPACT_TRAVERSAL\n";
+        if (NoxyRenderConfig.CONFIG.compactTranslucent) src += "#define NOXY_COMPACT_TRANSLUCENT\n";
         src += String.join("\n", ShaderLoadingParser.parseRoot(ResourceLocation.parse(id)));
         return src;
     }
