@@ -31,14 +31,22 @@ public final class RemoteLodWorld {
                         long[] data=target._unsafeGetRawDataArray();int mask=(1<<(level+1))-1,size=16>>level;
                         int base=((section.x&mask)<<(4-level))|((section.z&mask)<<(9-level))|((section.y&mask)<<(14-level));
                         int source=VoxelizedSection.getBaseIndexForLevel(level);
-                        for(int y=0;y<size&&identical;y++)for(int z=0;z<size&&identical;z++)for(int x=0;x<size;x++)
-                            if(data[base+(y<<10)+(z<<5)+x]!=section.section[source++]){identical=false;break;}
+                        for(int y=0;y<size&&identical;y++)for(int z=0;z<size&&identical;z++){
+                            int row=base+(y<<10)+(z<<5);
+                            identical=java.util.Arrays.equals(data,row,row+size,section.section,source,source+size);
+                            source+=size;
+                        }
                     }finally{target.release();}
                 }
                 if(identical)return;
             }
             state.meshBegin(section.x,section.z,section.y,section.y+1);
-            try{insertFull(world,section,Long.MAX_VALUE);state.received(section.x,section.y,section.z,version,0,false);}
+            try{
+                state.beginWrite(section.x,section.z,section.y,section.y+1);
+                var batch=new Batch(world);
+                insertSparse(world,section,0,version,false,batch);
+                batch.finish();
+            }
             finally{state.meshEnd(world,section.x,section.z,section.y,section.y+1);}
         }
     }
