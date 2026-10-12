@@ -34,7 +34,7 @@ public class SectionSavingService {
                 else saveCovered(task.engine,section);
             }
         } catch (Exception e) {
-            Logger.error("Voxy saver had an exception while executing please check logs and report error", e);
+            Logger.error("Section save failed:",WorldEngine.pprintPos(section.key),"queue_jobs=",this.getTaskCount(), e);
         }
         section.release();
     }

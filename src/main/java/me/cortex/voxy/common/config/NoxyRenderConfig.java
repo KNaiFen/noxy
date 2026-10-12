@@ -41,6 +41,7 @@ public final class NoxyRenderConfig {
             // Persist newly added defaults while preserving all existing option values.
             Files.createDirectories(path.getParent());
             Files.writeString(path, gson.toJson(config));
+            me.cortex.voxy.common.DiagnosticLog.event("noxy","CONFIG render_features values={}",gson.fromJson(gson.toJson(config),java.util.Map.class));
             return config;
         } catch (IOException e) {
             throw new UncheckedIOException("Could not load " + path, e);

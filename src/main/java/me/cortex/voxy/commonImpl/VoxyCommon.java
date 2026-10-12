@@ -37,6 +37,7 @@ public class VoxyCommon {
         MOD_VERSION = modVersion;
         IS_DEDICATED_SERVER = dedicated;
         IS_IN_MINECRAFT = inMinecraft;
+        me.cortex.voxy.common.DiagnosticLog.event("noxy","RUNTIME version noxy={} dedicated={} minecraft={}",version,IS_DEDICATED_SERVER,IS_IN_MINECRAFT);
     }
 
     //This is hardcoded like this because people do not understand what they are doing

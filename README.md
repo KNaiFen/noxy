@@ -5,9 +5,11 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.11`，安装包名为 `noxy-0.1.11+1.20.1-legacyforge.jar`，模组显示名为 Noxy；它延续 `0.2.15-beta-noxy.11` 的功能与接口。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.12`，安装包名为 `noxy-0.1.12+1.20.1-legacyforge.jar`，模组显示名为 Noxy；它延续 `0.2.15-beta-noxy.11` 的功能与接口，并加入结构化诊断日志。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
 
 主配置为 `config/noxy-config.json`；没有新文件时自动读取旧 `voxy-config.json` 并保存到新文件，旧文件保留。两者同时存在时使用新文件。渲染配置为 `config/noxy-render.json`，其中原 `voxy.*` 设置键会按原值保存为 `noxy.*`，旧键仍可读取。
+
+诊断输出在 `logs/voxy-diagnostics/`：优先阅读 `summary.json` 的计数、异常样本和最新状态，再按事件查 `latest.jsonl`；历史文件每 8 MiB 轮转并 gzip 压缩，最多保留 4 个。WARN/ERROR 仍保留在游戏日志，JSONL 中保留完整异常栈。配套 VD `0.2.36` 的常规性能诊断需在双端 `voxy_distant.toml` 设 `debug.enabled=true`，逐列 `verbose` 默认关闭。格式、性能对照与使用边界见 [日志系统验证](../docs/noxy/logging-system-20261012.md)。
 
 Noxy 的九项模型修复与渲染优化见 [配置与迁移验证](../docs/noxy/render-cpu-boost-migration-validation.md)，默认值沿用 Render CPU Boost；修改 `config/noxy-render.json` 后重启。与 Render CPU Boost 配合时请升级到 `0.4.2+1.20.1`，避免旧版重复注入。
 

@@ -1,13 +1,13 @@
 package me.cortex.voxy.common.world.remote;
 
-import com.mojang.logging.LogUtils;
-import java.util.Locale;
+import me.cortex.voxy.common.DiagnosticLog;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 /** Opt-in counters for the native receive pipeline, configured by its caller. */
 public final class RemoteLodDiagnostics {
-    private static final org.slf4j.Logger LOG=LogUtils.getLogger();
     private static volatile boolean enabled,verbose,mesh;
     private static volatile int interval=5;
     public enum Metric {
@@ -30,14 +30,16 @@ public final class RemoteLodDiagnostics {
         long elapsed=System.nanoTime()-start;metric.count.increment();metric.nanos.add(elapsed);metric.maximum.accumulateAndGet(elapsed,Math::max);return elapsed;
     }
     public static double millis(long nanos){return nanos/1e6;}
-    public static void log(String message,Object... values){LOG.info("[VD_DEBUG] "+message+" epoch_ms="+System.currentTimeMillis(),values);}
+    public static void log(String message,Object... values){DiagnosticLog.event("noxy",message,values);}
     public static synchronized void timings(){
+        var metrics=new LinkedHashMap<String,Object>();
         for(var metric:Metric.values()){
-            long count=metric.count.sum();if(count==0)continue;
+            long count=metric.count.sum();if(count==metric.reportedCount)continue;
             long nanos=metric.nanos.sum(),delta=count-metric.reportedCount,elapsed=nanos-metric.reportedNanos;
-            log(String.format(Locale.ROOT,"%s count=%d total_ms=%.3f max_ms=%.3f interval_count=%d interval_total_ms=%.3f interval_avg_ms=%.3f",metric,count,millis(nanos),millis(metric.maximum.get()),delta,millis(elapsed),delta==0?0:millis(elapsed)/delta));
+            metrics.put(metric.name(),Map.of("count",count,"total_ms",millis(nanos),"max_ms",millis(metric.maximum.get()),"interval_count",delta,"interval_total_ms",millis(elapsed),"interval_avg_ms",millis(elapsed)/delta));
             metric.reportedCount=count;metric.reportedNanos=nanos;
         }
+        if(!metrics.isEmpty())log("CLIENT native_timings metrics={}",metrics);
     }
     private RemoteLodDiagnostics(){}
 }

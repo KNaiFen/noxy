@@ -98,6 +98,7 @@ public class VoxyConfig
 
         try {
             Files.writeString(getConfigPath(), GSON.toJson(this));
+            me.cortex.voxy.common.DiagnosticLog.event("noxy","CONFIG renderer values={}",GSON.fromJson(GSON.toJson(this),java.util.Map.class));
         } catch (IOException e) {
             Logger.error("Failed to write config file", e);
         }

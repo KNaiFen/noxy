@@ -81,6 +81,7 @@ public abstract class VoxyInstance {
     public VoxelIngestService getIngestService() {
         return this.ingestService;
     }
+    public int getSavingTaskCount(){return this.savingService.getTaskCount();}
     public ImportManager getImportManager() {
         return this.importManager;
     }

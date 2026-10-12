@@ -188,6 +188,7 @@ public class VoxyRenderSystem {
             }
 
             Logger.info("Voxy render system created with " + this.geometryData.getMaxCapacity() + " geometry capacity, using pipeline '" + this.pipeline.getClass().getSimpleName() + "' with renderer '" + sectionRenderer.getClass().getSimpleName() + "'");
+            me.cortex.voxy.common.DiagnosticLog.event("noxy","RENDER created pipeline={} renderer={} geometry_capacity_bytes={} gpu_vendor={} gpu_renderer={} gl_version={}",this.pipeline.getClass().getSimpleName(),sectionRenderer.getClass().getSimpleName(),this.geometryData.getMaxCapacity(),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_VENDOR),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_VERSION));
         } catch (RuntimeException e) {
             world.releaseRef();//If something goes wrong, we must release the world first
             throw e;

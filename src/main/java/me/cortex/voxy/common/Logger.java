@@ -14,13 +14,13 @@ public class Logger {
     public static boolean SHUTUP = false;
     public static boolean SHUTUP_INFO = false;
     private static final org.slf4j.Logger LOGGER = LoggerFactory.getLogger("Voxy");
+    private static final StackWalker WALKER=StackWalker.getInstance();
 
 
     private static String callClsName() {
         String className = "";
         if (INSERT_CLASS) {
-            var stackEntry = new Throwable().getStackTrace()[2];
-            className = stackEntry.getClassName();
+            className = WALKER.walk(frames->frames.skip(2).findFirst().orElseThrow().getClassName());
             var builder = new StringBuilder();
             var parts = className.split("\\.");
             for (int i = 0; i < parts.length; i++) {
@@ -40,6 +40,7 @@ public class Logger {
     }
 
     public static void error(Object... args) {
+        DiagnosticLog.initialize();
         if (SHUTUP) {
             return;
         }
@@ -68,6 +69,7 @@ public class Logger {
     }
 
     public static void warn(Object... args) {
+        DiagnosticLog.initialize();
         if (SHUTUP) {
             return;
         }
@@ -81,6 +83,7 @@ public class Logger {
     }
 
     public static String info(Object... args) {
+        DiagnosticLog.initialize();
         if (SHUTUP||SHUTUP_INFO) {
             return "";
         }
@@ -99,9 +102,10 @@ public class Logger {
         if (obj == null) {
             return "NULL";
         }
-        if (obj.getClass().isArray()) {
+        if (obj instanceof Object[]) {
             return Arrays.deepToString((Object[]) obj);
         }
+        if(obj.getClass().isArray()){int n=java.lang.reflect.Array.getLength(obj);var values=new Object[n];for(int i=0;i<n;i++)values[i]=java.lang.reflect.Array.get(obj,i);return Arrays.deepToString(values);}
         return obj.toString();
     }
 }
