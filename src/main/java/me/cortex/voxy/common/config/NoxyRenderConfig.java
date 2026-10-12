@@ -13,15 +13,15 @@ import java.util.Objects;
 public final class NoxyRenderConfig {
     public static final NoxyRenderConfig CONFIG = load();
 
-    @SerializedName("voxy.forgeModelLayers") public boolean forgeModelLayers = true;
-    @SerializedName("voxy.modelDepthComparison") public boolean modelDepthComparison = true;
-    @SerializedName("voxy.compactTraversal") public boolean compactTraversal = true;
-    @SerializedName("voxy.compactTranslucent") public boolean compactTranslucent = false;
-    @SerializedName("voxy.waitForModels") public boolean waitForModels = false;
-    @SerializedName("voxy.budgetModelUploads") public boolean budgetModelUploads = false;
-    @SerializedName("voxy.reuseSceneUniform") public boolean reuseSceneUniform = true;
-    @SerializedName("voxy.streamlineHiZBarriers") public boolean streamlineHiZBarriers = true;
-    @SerializedName("voxy.cacheBiomeIds") public boolean cacheBiomeIds = true;
+    @SerializedName(value = "noxy.forgeModelLayers", alternate = "voxy.forgeModelLayers") public boolean forgeModelLayers = true;
+    @SerializedName(value = "noxy.modelDepthComparison", alternate = "voxy.modelDepthComparison") public boolean modelDepthComparison = true;
+    @SerializedName(value = "noxy.compactTraversal", alternate = "voxy.compactTraversal") public boolean compactTraversal = true;
+    @SerializedName(value = "noxy.compactTranslucent", alternate = "voxy.compactTranslucent") public boolean compactTranslucent = false;
+    @SerializedName(value = "noxy.waitForModels", alternate = "voxy.waitForModels") public boolean waitForModels = false;
+    @SerializedName(value = "noxy.budgetModelUploads", alternate = "voxy.budgetModelUploads") public boolean budgetModelUploads = false;
+    @SerializedName(value = "noxy.reuseSceneUniform", alternate = "voxy.reuseSceneUniform") public boolean reuseSceneUniform = true;
+    @SerializedName(value = "noxy.streamlineHiZBarriers", alternate = "voxy.streamlineHiZBarriers") public boolean streamlineHiZBarriers = true;
+    @SerializedName(value = "noxy.cacheBiomeIds", alternate = "voxy.cacheBiomeIds") public boolean cacheBiomeIds = true;
     @SerializedName("features.terrainShadows") public boolean terrainShadows = true;
     @SerializedName("diagnostics.shadowGpuTiming") public boolean shadowGpuTiming = true;
 

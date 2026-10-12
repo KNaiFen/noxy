@@ -7,6 +7,8 @@ Noxy is an LoD rendering mod for minecraft
 
 当前版本为 `0.1.11`，安装包名为 `noxy-0.1.11+1.20.1-legacyforge.jar`，模组显示名为 Noxy；它延续 `0.2.15-beta-noxy.11` 的功能与接口。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
 
+主配置为 `config/noxy-config.json`；没有新文件时自动读取旧 `voxy-config.json` 并保存到新文件，旧文件保留。两者同时存在时使用新文件。渲染配置为 `config/noxy-render.json`，其中原 `voxy.*` 设置键会按原值保存为 `noxy.*`，旧键仍可读取。
+
 Noxy 的九项模型修复与渲染优化见 [配置与迁移验证](../docs/noxy/render-cpu-boost-migration-validation.md)，默认值沿用 Render CPU Boost；修改 `config/noxy-render.json` 后重启。与 Render CPU Boost 配合时请升级到 `0.4.2+1.20.1`，避免旧版重复注入。
 
 自 `0.2.15-beta-noxy.3` 起原生包含 Voxy Shadows 的远近地形阴影、Photon 接口和重载管理；请移除独立 `voxy-shadows` JAR。使用阴影需要 Oculus/Iris 与配套光影包，普通渲染无需它们。配置及验收边界见 [阴影迁移](../docs/noxy/shadows-migration-validation.md)。

@@ -1,23 +1,23 @@
 {
-  "voxy.config.title": "Voxy",
+  "voxy.config.title": "Noxy",
 
   "voxy.config.general": "常规",
   "voxy.config.rendering": "渲染",
 
-  "voxy.config.general.enabled": "启用 Voxy",
-  "voxy.config.general.enabled.tooltip": "完全启用或关闭 Voxy。",
+  "voxy.config.general.enabled": "启用 Noxy",
+  "voxy.config.general.enabled.tooltip": "完全启用或关闭 Noxy。",
 
   "voxy.config.general.serviceThreads": "后台工作线程数",
-  "voxy.config.general.serviceThreads.tooltip": "Voxy 后台任务可使用的专用线程数量。",
+  "voxy.config.general.serviceThreads.tooltip": "Noxy 后台任务可使用的专用线程数量。",
 
   "voxy.config.general.useSodiumBuilder": "共用区块构建线程",
-  "voxy.config.general.useSodiumBuilder.tooltip": "让 Voxy 共用 Sodium / Embeddium 的区块构建线程。在较高渲染距离下快速移动时，有助于减少卡顿。",
+  "voxy.config.general.useSodiumBuilder.tooltip": "让 Noxy 共用 Sodium / Embeddium 的区块构建线程。在较高渲染距离下快速移动时，有助于减少卡顿。",
 
   "voxy.config.general.ingest": "摄入区块（生成远景）",
   "voxy.config.general.ingest.tooltip": "将新加载的区块转换为 LOD 远景数据。关闭后不再摄入新区块，已有远景仍可渲染。",
 
-  "voxy.config.general.rendering": "渲染 Voxy 远景",
-  "voxy.config.general.rendering.tooltip": "启用或关闭 Voxy 远景渲染。",
+  "voxy.config.general.rendering": "渲染 Noxy 远景",
+  "voxy.config.general.rendering.tooltip": "启用或关闭 Noxy 远景渲染。",
 
   "voxy.config.general.naturalLeaves": "自然树叶",
   "voxy.config.general.naturalLeaves.tooltip": "关闭：实心树冠，节省性能。开启：保留贴图孔隙，省去相同树叶模型之间的内侧面，可能增加绘制成本。保存后重建远景；远景阴影仍使用简化实心轮廓。",
@@ -26,10 +26,10 @@
   "voxy.config.general.subDivisionSize.tooltip": "远景区域在屏幕上的包围盒面积超过此值时，会细分为更精细的 LOD。数值越小，画质越高。",
 
   "voxy.config.general.renderDistance": "远景渲染距离",
-  "voxy.config.general.renderDistance.tooltip": "Voxy 远景的渲染距离，单位为区块。",
+  "voxy.config.general.renderDistance.tooltip": "Noxy 远景的渲染距离，单位为区块。",
 
   "voxy.config.general.environmental_fog": "启用环境雾",
-  "voxy.config.general.environmental_fog.tooltip": "启用或关闭 Voxy 远景中的环境雾效。",
+  "voxy.config.general.environmental_fog.tooltip": "启用或关闭 Noxy 远景中的环境雾效。",
 
   "voxy.config.general.ssao_mode": "环境光遮蔽（SSAO）",
   "voxy.config.general.ssao_mode.tooltip": "屏幕空间环境光遮蔽的质量模式。“自动”会尽量选择合适的效果并降低性能开销。",
@@ -52,10 +52,10 @@
   "voxy.config.general.skyFogDistance": "天空雾距离",
   "voxy.config.general.skyFogDistance.tooltip": "数值越大，天空雾的过渡越锐利。单位为区块。",
 
-  "voxy.command.error.disabled": "请先在设置中启用 Voxy，再使用此功能。",
+  "voxy.command.error.disabled": "请先在设置中启用 Noxy，再使用此功能。",
   "voxy.command.error.singleplayer": "此命令只能在单人世界中使用。",
   "voxy.command.error.region": "找不到当前维度的 region 地形目录。",
-  "voxy.import.title": "Voxy 世界导入",
-  "voxy.import.progress": "Voxy 导入：%s/%s 区块",
-  "voxy.import.completed": "Voxy 世界导入完成，用时 %s 秒，平均每秒 %s 区块。"
+  "voxy.import.title": "Noxy 世界导入",
+  "voxy.import.progress": "Noxy 导入：%s/%s 区块",
+  "voxy.import.completed": "Noxy 世界导入完成，用时 %s 秒，平均每秒 %s 区块。"
 }

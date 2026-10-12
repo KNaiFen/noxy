@@ -1,23 +1,23 @@
 {
-  "voxy.config.title": "Voxy",
+  "voxy.config.title": "Noxy",
 
   "voxy.config.general": "General",
   "voxy.config.rendering": "Rendering",
 
-  "voxy.config.general.enabled": "Enable Voxy",
-  "voxy.config.general.enabled.tooltip": "Fully enables or disables voxy",
+  "voxy.config.general.enabled": "Enable Noxy",
+  "voxy.config.general.enabled.tooltip": "Fully enables or disables Noxy",
 
   "voxy.config.general.serviceThreads": "Service threads",
   "voxy.config.general.serviceThreads.tooltip": "Number of threads the ServiceThreadPool can use",
 
   "voxy.config.general.useSodiumBuilder": "Use sodium threads",
-  "voxy.config.general.useSodiumBuilder.tooltip": "Uses sodium builder threads as part of voxys thread pool, can reduce stuttering and lag when moving quickly at high render distance",
+  "voxy.config.general.useSodiumBuilder.tooltip": "Uses sodium builder threads as part of Noxy's thread pool, can reduce stuttering and lag when moving quickly at high render distance",
 
   "voxy.config.general.ingest": "Chunk Ingest",
-  "voxy.config.general.ingest.tooltip": "Enables or disables voxies ability to convert new chunks into LoDs",
+  "voxy.config.general.ingest.tooltip": "Enables or disables Noxy's ability to convert new chunks into LoDs",
 
-  "voxy.config.general.rendering": "Voxy Rendering",
-  "voxy.config.general.rendering.tooltip": "Enables or disables voxy rendering",
+  "voxy.config.general.rendering": "Noxy Rendering",
+  "voxy.config.general.rendering.tooltip": "Enables or disables Noxy rendering",
 
   "voxy.config.general.naturalLeaves": "Natural leaves",
   "voxy.config.general.naturalLeaves.tooltip": "Off: solid canopies for performance. On: preserve texture holes and cull inner faces between identical leaf models; rendering may cost more. Applying rebuilds distant terrain. Distant shadows retain simplified solid silhouettes.",
@@ -26,10 +26,10 @@
   "voxy.config.general.subDivisionSize.tooltip": "Maximum size in pixels (squared) of screenspace AABB before subdiving to smaller LoDs (Smaller being higher quality)",
 
   "voxy.config.general.renderDistance": "Render distance",
-  "voxy.config.general.renderDistance.tooltip": "Render distance of voxy in chunks",
+  "voxy.config.general.renderDistance.tooltip": "Render distance of Noxy in chunks",
 
   "voxy.config.general.environmental_fog": "Enable environmental fog",
-  "voxy.config.general.environmental_fog.tooltip": "Enables or disables voxy rendering environmental fog",
+  "voxy.config.general.environmental_fog.tooltip": "Enables or disables Noxy rendering environmental fog",
 
   "voxy.config.general.ssao_mode": "SSAO Mode",
   "voxy.config.general.ssao_mode.tooltip": "The mode used for screenspace ambient occlusion (Auto attempts to pick the best option while reducing performance impact)",
@@ -52,10 +52,10 @@
   "voxy.config.general.skyFogDistance": "Sky fog distance",
   "voxy.config.general.skyFogDistance.tooltip": "Higher distance, sharper sky fog (in chunks)",
 
-  "voxy.command.error.disabled": "Voxy must be enabled in settings to use this",
+  "voxy.command.error.disabled": "Noxy must be enabled in settings to use this",
   "voxy.command.error.singleplayer": "You must be in single player to use this command",
   "voxy.command.error.region": "Cannot find region folder for current dimension",
-  "voxy.import.title": "Voxy world importer",
-  "voxy.import.progress": "Voxy import: %s/%s chunks",
-  "voxy.import.completed": "Voxy world import finished in %s seconds, averaging %s chunks per second"
+  "voxy.import.title": "Noxy world importer",
+  "voxy.import.progress": "Noxy import: %s/%s chunks",
+  "voxy.import.completed": "Noxy world import finished in %s seconds, averaging %s chunks per second"
 }

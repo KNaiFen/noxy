@@ -61,6 +61,10 @@ public class VoxyConfig
     private static VoxyConfig loadOrCreate() {
         if (VoxyCommon.isAvailable()) {
             var path = getConfigPath();
+            var legacyPath = path.resolveSibling("voxy-config.json");
+            if (!Files.exists(path) && Files.exists(legacyPath)) {
+                path = legacyPath;
+            }
             if (Files.exists(path)) {
                 try (FileReader reader = new FileReader(path.toFile())) {
                     var conf = GSON.fromJson(reader, VoxyConfig.class);
@@ -68,7 +72,7 @@ public class VoxyConfig
                         conf.save();
                         return conf;
                     } else {
-                        Logger.error("Failed to load voxy config, resetting");
+                        Logger.error("Failed to load Noxy config, resetting");
                     }
                 } catch (IOException e) {
                     Logger.error("Could not parse config", e);
@@ -88,7 +92,7 @@ public class VoxyConfig
 
     public void save() {
         if (!VoxyCommon.isAvailable()) {
-            Logger.info("Not saving config since voxy is unavalible");
+            Logger.info("Not saving config since Noxy is unavailable");
             return;
         }
 
@@ -100,7 +104,7 @@ public class VoxyConfig
     }
 
     private static Path getConfigPath() {
-        return VoxyCommon.getPlatformUtil().getConfigDir().resolve("voxy-config.json");
+        return VoxyCommon.getPlatformUtil().getConfigDir().resolve("noxy-config.json");
     }
 
     //? if 1.20.1 {
