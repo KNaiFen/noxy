@@ -69,6 +69,8 @@ dependencies {
     annotationProcessor("org.spongepowered:mixin:0.8.7:processor")
     compileOnly("io.github.llamalad7:mixinextras-common:0.5.4")
     compileOnly("io.github.llamalad7:mixinextras-forge:0.5.4")
+    // Optional SR API: only compile against it; never include the external Mod in Noxy.
+    compileOnly(files(providers.gradleProperty("srJar").orElse(rootProject.file("../.upstream/superresolution-api/superresolution-actual.jar").absolutePath)))
     val embeddiumVer = prop("deps.embeddium")
     modCompileOnly("maven.modrinth:embeddium:$embeddiumVer")
     modRuntimeOnly("maven.modrinth:embeddium:$embeddiumVer")

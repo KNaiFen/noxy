@@ -1,6 +1,7 @@
 package me.cortex.voxy.client.mixin.iris;
 
 import me.cortex.voxy.client.core.IGetVoxyRenderSystem;
+import me.cortex.voxy.client.compat.sr.FullDepth;
 import me.cortex.voxy.client.core.util.IrisUtil;
 import me.cortex.voxy.client.iris.IGetIrisVoxyPipelineData;
 import me.cortex.voxy.client.iris.IGetVoxyPatchData;
@@ -44,6 +45,11 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
     @Inject(method = "destroy", at = @At("TAIL"))
     private void voxy$freeSamplers(CallbackInfo ci) {
         if (this.voxy$samplers != null) this.voxy$samplers.free();
+    }
+
+    @Inject(method = "destroy", at = @At("HEAD"))
+    private void voxy$clearSrDepth(CallbackInfo ci) {
+        FullDepth.clear();
     }
 
     @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/pipeline/transform/ShaderPrinter;resetPrintState()V"))

@@ -7,6 +7,7 @@ import me.cortex.voxy.client.config.VoxyConfig;
 import me.cortex.voxy.client.core.util.IrisUtil;
 import me.cortex.voxy.client.iris.IrisShaderPatch;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
+import me.cortex.voxy.client.compat.sr.FullDepth;
 import net.irisshaders.iris.gl.shader.StandardMacros;
 import net.irisshaders.iris.helpers.StringPair;
 import org.spongepowered.asm.mixin.Mixin;
@@ -32,6 +33,10 @@ public abstract class MixinStandardMacros {
             define((List<StringPair>) list, "NOXY", "1");
             define((List<StringPair>) list, "NOXY_WORLD_POSITION");
             define((List<StringPair>) list, "VOXY_SHADOWS_WORLD_POSITION");
+            if (FullDepth.available()) {
+                define((List<StringPair>) list, "NOXY_SR_FULL_DEPTH", "1");
+                define((List<StringPair>) list, "VOXYSR_FULL_DEPTH", "1");
+            }
             if (NoxyRenderConfig.CONFIG.terrainShadows) {
                 define((List<StringPair>) list, "NOXY_TERRAIN_SHADOWS");
                 define((List<StringPair>) list, "NOXY_SHADOWS_PARTITIONED");

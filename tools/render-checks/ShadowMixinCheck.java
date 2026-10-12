@@ -22,7 +22,7 @@ public class ShadowMixinCheck {
         public <T> T getProperty(IPropertyKey key, T fallback) { return (T) values.getOrDefault(key, fallback); }
         public String getPropertyString(IPropertyKey key, String fallback) { return String.valueOf(values.getOrDefault(key, fallback)); }
     }
-    static final class Service extends MixinServiceAbstract implements IClassProvider, IClassBytecodeProvider, IClassTracker, ITransformerProvider {
+    static class Service extends MixinServiceAbstract implements IClassProvider, IClassBytecodeProvider, IClassTracker, ITransformerProvider {
         final ClassLoader resources = ShadowMixinCheck.class.getClassLoader();
         public String getName() { return "Noxy native shadows offline integration"; }
         public boolean isValid() { return true; }

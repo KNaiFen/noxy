@@ -1,6 +1,7 @@
 package me.cortex.voxy.client.mixin;
 
 import me.cortex.voxy.commonImpl.VoxyCommon;
+import me.cortex.voxy.client.compat.sr.FullDepth;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -22,10 +23,17 @@ public class ClientVoxyMixinPlugin implements IMixinConfigPlugin {
         if (VoxyCommon.getPlatformUtil().isModLoaded("voxy_shadows")) {
             throw new IllegalStateException("Noxy includes LOD shadows. Remove the standalone Voxy Shadows mod to avoid duplicate rendering hooks.");
         }
+        if (VoxyCommon.getPlatformUtil().isModLoaded("voxy_sr")) {
+            throw new IllegalStateException("Noxy includes Voxy SR depth and shader reload support. Remove the standalone Voxy SR mod to avoid duplicate depth and rendering hooks.");
+        }
+        //? if forge {
+        if (irisInstalled) FullDepth.initialize();
+        //? }
     }
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.startsWith("me.cortex.voxy.client.mixin.sr.")) return FullDepth.available();
         return !mixinClassName.startsWith("me.cortex.voxy.client.mixin.iris.") || irisInstalled;
     }
 

@@ -5,7 +5,7 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.12`，安装包名为 `noxy-0.1.12+1.20.1-legacyforge.jar`，模组显示名为 Noxy；它延续 `0.2.15-beta-noxy.11` 的功能与接口，并加入结构化诊断日志。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.13`，安装包名为 `noxy-0.1.13+1.20.1-legacyforge.jar`，模组显示名为 Noxy；它延续 `0.1.12` 的结构化诊断，并原生接入 Voxy SR 全距离深度。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
 
 主配置为 `config/noxy-config.json`；没有新文件时自动读取旧 `voxy-config.json` 并保存到新文件，旧文件保留。两者同时存在时使用新文件。渲染配置为 `config/noxy-render.json`，其中原 `voxy.*` 设置键会按原值保存为 `noxy.*`，旧键仍可读取。
 
@@ -14,6 +14,8 @@ Noxy is an LoD rendering mod for minecraft
 Noxy 的九项模型修复与渲染优化见 [配置与迁移验证](../docs/noxy/render-cpu-boost-migration-validation.md)，默认值沿用 Render CPU Boost；修改 `config/noxy-render.json` 后重启。与 Render CPU Boost 配合时请升级到 `0.4.2+1.20.1`，避免旧版重复注入。
 
 自 `0.2.15-beta-noxy.3` 起原生包含 Voxy Shadows 的远近地形阴影、Photon 接口和重载管理；请移除独立 `voxy-shadows` JAR。使用阴影需要 Oculus/Iris 与配套光影包，普通渲染无需它们。配置及验收边界见 [阴影迁移](../docs/noxy/shadows-migration-validation.md)。
+
+`0.1.13` 原生包含 Voxy SR 的全距离 inverse clip-W 深度和既有光影重载修复，请移除独立 `voxy-sr` JAR。Forge 1.20.1 的 `config/noxy-render.json` 新增 `features.fullDistanceDepth`，默认 false；缺少该键时读取旧 Voxy SR 的总开关与深度选择，旧文件保留。配套 Photon 发布能力为 `NOXY_SR_FULL_DEPTH`，同时保留 `VOXYSR_FULL_DEPTH` / `vxSrDepthNear`；只有 Photon + DLSS 明确采用时才改变超分与插帧深度。SR/Wisteria 仍为可选外部模组，详见 [迁移、配置及验证](../docs/noxy/sr-migration-validation.md)。
 
 `0.2.15-beta-noxy.4` 修复迁移组合审查发现的空查询及邻接网格竞态、渲染器重建后的近景遮挡恢复、光影采样器泄漏；实现与验证见 [修复记录](../docs/noxy/integration-fix-plan.md)。
 
