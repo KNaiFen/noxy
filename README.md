@@ -1,9 +1,11 @@
 PLEASE do not join cortex's server and complain/ask for support about this backport, no support will be given there, join https://discord.gg/6rH7nzmfg8 instead
 
 
-Voxy is an LoD rendering mod for minecraft
+Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
+
+当前版本为 `0.1.11`，安装包名为 `noxy-0.1.11+1.20.1-legacyforge.jar`，模组显示名为 Noxy；它延续 `0.2.15-beta-noxy.11` 的功能与接口。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
 
 Noxy 的九项模型修复与渲染优化见 [配置与迁移验证](../docs/noxy/render-cpu-boost-migration-validation.md)，默认值沿用 Render CPU Boost；修改 `config/noxy-render.json` 后重启。与 Render CPU Boost 配合时请升级到 `0.4.2+1.20.1`，避免旧版重复注入。
 

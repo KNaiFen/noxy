@@ -156,7 +156,7 @@ tasks.withType<Copy>().matching { it.name == "processResources" }.configureEach 
         "mod_id" to modId,
         "mod_license" to "All Rights Reserved",
         "mod_authors" to "MCRcortex",
-        "mod_description" to "Voxy is an LoD rendering mod for minecraft",
+        "mod_description" to "Noxy is an LoD rendering mod for minecraft",
         "loader_version_range" to "[47,)",
         "forge_version_range" to "[47,)",
         "minecraft_version_range" to "[$minecraftVersion,)",
@@ -171,7 +171,7 @@ tasks.withType<Copy>().matching { it.name == "processResources" }.configureEach 
 version = "$modVersion+$minecraftVersion-$loaderName"
 
 extensions.configure<BasePluginExtension> {
-    archivesName.set(modId)
+    archivesName.set(prop("archives_base_name"))
 }
 
 extensions.configure<SourceSetContainer> {

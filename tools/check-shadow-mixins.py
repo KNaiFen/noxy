@@ -41,7 +41,7 @@ for line in (BUILD/'moddev/artifacts/intermediateToNamed.srg').read_text().split
 forge=BUILD/'moddev/artifacts/forge-1.20.1-47.4.20.jar'
 run([JAVA/'java.exe','-cp',cp,'RemapDependency',OUT/'named-to-srg.srg',forge,OUT/'forge-srg.jar'],'remap-forge')
 version=next(line.split('=',1)[1].strip() for line in (ROOT/'gradle.properties').read_text().splitlines() if line.startswith('mod_version'))
-release=BUILD/f'libs/voxy-{version}+1.20.1-legacyforge.jar'
+release=BUILD/f'libs/noxy-{version}+1.20.1-legacyforge.jar'
 srg=[str(OUT),str(release),str(OUT/'forge-srg.jar')]
 for raw in paths:
     p=Path(raw)
