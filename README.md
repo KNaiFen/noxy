@@ -5,7 +5,7 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.13`，安装包名为 `noxy-0.1.13+1.20.1-legacyforge.jar`，模组显示名为 Noxy；它延续 `0.1.12` 的结构化诊断，并原生接入 Voxy SR 全距离深度。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.14`，安装包名为 `noxy-0.1.14+1.20.1-legacyforge.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
 
 主配置为 `config/noxy-config.json`；没有新文件时自动读取旧 `voxy-config.json` 并保存到新文件，旧文件保留。两者同时存在时使用新文件。渲染配置为 `config/noxy-render.json`，其中原 `voxy.*` 设置键会按原值保存为 `noxy.*`，旧键仍可读取。
 

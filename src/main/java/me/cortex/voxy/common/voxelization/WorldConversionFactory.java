@@ -64,7 +64,8 @@ public class WorldConversionFactory {
                         | ((blockLight == null ? 0 : blockLight.get(0, 0, 0)) << 4);
                 long value = state.isAir() ? Mapper.airWithLight((byte) light)
                         : Mapper.composeMappingId((byte) light, mapper.getIdForBlockState(state), mapper.getIdForBiome(biome));
-                java.util.Arrays.fill(section.section, value);
+                java.util.Arrays.fill(section.section, 0, 4096, value);
+                java.util.Arrays.fill(section.section, 4096, section.section.length, Mipper.withFullFaceMask(value));
                 section.lvl0NonAirCount = state.isAir() ? 0 : 4096;
                 return section;
             }

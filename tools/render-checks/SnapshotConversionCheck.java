@@ -23,11 +23,47 @@ public class SnapshotConversionCheck {
     static long reference(long[] v,Mapper mapper){
         int best=-1,opacity=-1;
         for(int i=0;i<8;i++)if(!Mapper.isAir(v[i])&&mapper.getBlockStateOpacity(v[i])>=opacity){best=i;opacity=mapper.getBlockStateOpacity(v[i]);}
-        if(best>=0)return v[best];
+        int faces=0;
+        for(int face=0;face<6;face++){
+            int axis=face>>1,bit=axis==1?1:axis==2?0:2;
+            boolean covered=true;
+            for(int i=0;i<8;i++)if(((i>>bit)&1)==(face&1)){
+                long voxel=v[i];
+                covered&=best>=0&&Mapper.getBlockId(voxel)==Mapper.getBlockId(v[best])
+                        &&((voxel&64)==0||(voxel&(1L<<face))!=0);
+            }
+            if(covered)faces|=1<<face;
+        }
+        if(best>=0)return(v[best]&~127L)|64|faces;
         int sky=0,block=0;for(long value:v){int light=Mapper.getLightId(value);sky+=light&15;block+=light>>>4;}
-        return Mapper.withLight(v[7],(block/8<<4)|((sky+7)/8));
+        return Mapper.withLight(v[7]&~127L,(block/8<<4)|((sky+7)/8))|64;
     }
     static long mip(long[] v,Mapper m){return Mipper.mip(v[0],v[4],v[1],v[5],v[2],v[6],v[3],v[7],m);}
+    static void benchmark(Mapper mapper)throws Exception{
+        var biomeIds=new IdMapper<Holder<Biome>>();biomeIds.add(biomeA);
+        var biomes=new PalettedContainer<>(biomeIds,biomeA,PalettedContainer.Strategy.SECTION_BIOMES);
+        var converted=VoxelizedSection.createEmpty();
+        for(String scene:new String[]{"solid","flat","terrain","mixed"}){
+            var blocks=new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY,Blocks.STONE.defaultBlockState(),PalettedContainer.Strategy.SECTION_STATES);
+            var random=new Random(8193);
+            for(int y=0;y<16;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
+                int height=scene.equals("terrain")?8+(int)(3*Math.sin(x*.4)+3*Math.cos(z*.35)):8;
+                var state=scene.equals("mixed")?new Block[]{Blocks.AIR,Blocks.STONE,Blocks.WATER,Blocks.GLASS}[random.nextInt(4)].defaultBlockState()
+                        :scene.equals("solid")||y<height?Blocks.STONE.defaultBlockState():Blocks.AIR.defaultBlockState();
+                blocks.set(x,y,z,state);
+            }
+            int calls=10000;long[] times=new long[9];long checksum=0;
+            for(int round=-3;round<times.length;round++){
+                long start=System.nanoTime();
+                for(int i=0;i<calls;i++){
+                    WorldConversionFactory.convertAndMip(converted,mapper,blocks,biomes,null,null);
+                    checksum+=converted.section[4680]&~127L;
+                }
+                if(round>=0)times[round]=System.nanoTime()-start;
+            }
+            Arrays.sort(times);System.out.println("LOD_CONVERSION_BENCH scene="+scene+" median_ns="+times[4]/calls+" checksum="+checksum);
+        }
+    }
     public static void main(String[] args)throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
         var boot=net.minecraft.server.Bootstrap.class.getDeclaredField("isBootstrapped");boot.setAccessible(true);boot.setBoolean(null,true);net.minecraft.core.registries.BuiltInRegistries.bootStrap();
@@ -35,6 +71,7 @@ public class SnapshotConversionCheck {
         var effects=new BiomeSpecialEffects.Builder().fogColor(0).waterColor(0).waterFogColor(0).skyColor(0).build();
         var biome=new Biome.BiomeBuilder().hasPrecipitation(true).temperature(.8f).downfall(.4f).specialEffects(effects).mobSpawnSettings(MobSpawnSettings.EMPTY).generationSettings(BiomeGenerationSettings.EMPTY).build();
         biomeA=Holder.direct(biome);biomeB=Holder.direct(biome);
+        if(System.getenv("LOD_SEAM_BENCHMARK")!=null){benchmark(mapper);return;}
         var ids=new IdMapper<Holder<Biome>>();ids.add(biomeA);ids.add(biomeB);
         var random=new Random(8193);int checks=0;
         for(var block:new Block[]{Blocks.AIR,Blocks.STONE,Blocks.WATER,Blocks.GLASS})for(int kind=0;kind<12;kind++){
@@ -53,7 +90,8 @@ public class SnapshotConversionCheck {
             checks++;
         }
         for(int i=0;i<100000;i++){
-            long[] v=new long[8];for(int j=0;j<8;j++)v[j]=Mapper.composeMappingId((byte)random.nextInt(256),random.nextInt(4),random.nextInt(3));
+            long[] v=new long[8];for(int j=0;j<8;j++)v[j]=Mapper.composeMappingId((byte)random.nextInt(256),random.nextInt(4),random.nextInt(3))
+                    |(i%2==0?0:64|random.nextInt(64));
             if(reference(v,mapper)!=mip(v,mapper))throw new AssertionError("Mip tie/opacity/light "+i);
         }
         System.out.println("SNAPSHOT_CONVERSION_PASS cases="+checks+" mip_oracle=100000");

@@ -10,6 +10,7 @@ import me.cortex.voxy.common.util.UnsafeUtil;
 import me.cortex.voxy.common.world.WorldEngine;
 import me.cortex.voxy.common.world.WorldSection;
 import me.cortex.voxy.common.world.other.Mapper;
+import me.cortex.voxy.common.world.other.Mipper;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import org.lwjgl.system.MemoryUtil;
 
@@ -61,6 +62,7 @@ public class RenderDataFactory {
     private int maxZ;
 
     private int quadCount = 0;
+    private boolean isCoarse;
 
     private final OccupancySet occupancy;
 
@@ -354,6 +356,11 @@ public class RenderDataFactory {
 
     private static final long LM = (0xFFL<<55);
 
+    private boolean canCullNeighborFace(long neighbor, int face) {
+        // Quad axes are Y/Z/X; the source coverage mask uses X/Y/Z.
+        return !this.isCoarse || Mipper.canOccludeFace(neighbor, ((face >> 1) + 1) % 3 * 2 + ((face & 1) ^ 1));
+    }
+
     private static boolean shouldMeshNonOpaqueBlockFace(int face, long quad, long meta, long neighborQuad, long neighborMeta) {
         if (((quad^neighborQuad)&(0xFFFFL<<26))==0 && (DISABLE_CULL_SAME_OCCLUDES || ModelQueries.cullsSame(meta))) return false;//This is a hack, if the neigbor and this are the same, dont mesh the face// TODO: FIXME
         if (!ModelQueries.faceExists(meta, face)) return false;//Dont mesh if no face
@@ -490,7 +497,7 @@ public class RenderDataFactory {
                         long selfMeta = this.sectionData[idx * 2 +1];
 
                         int nib = Mapper.getBlockId(neighborId);
-                        if (nib != 0) {//Not air
+                        if (nib != 0 && this.canCullNeighborFace(neighborId, (axis << 1) | side)) {//Not air
                             //FIXME need to use selfMeta to check for if it can be culled against this block
 
                             int cid = this.modelMan.getModelId(nib);
@@ -665,7 +672,7 @@ public class RenderDataFactory {
                         }
 
                         //Check and test if can cull W.R.T neighbor
-                        if (Mapper.getBlockId(neighborId) != 0) {//Not air
+                        if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, (axis << 1) | side)) {//Not air
                             int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
                             long meta = this.modelMan.getModelMetadataFromClientId(modelId);
                             if (ModelQueries.containsFluid(meta)) {
@@ -800,7 +807,7 @@ public class RenderDataFactory {
 
                         boolean fail = false;
                         //Check and test if can cull W.R.T neighbor
-                        if (Mapper.getBlockId(neighborId) != 0) {//Not air
+                        if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, (axis << 1) | side)) {//Not air
                             int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
 
 
@@ -1059,7 +1066,7 @@ public class RenderDataFactory {
                 if ((msk & 1) != 0) {//-x
                     long neighborId = this.neighboringFaces[i];
                     boolean oki = true;
-                    if (Mapper.getBlockId(neighborId) != 0) {//Not air
+                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 4)) {//Not air
                         long meta = this.modelMan.getModelMetadataFromClientId(this.modelMan.getModelId(Mapper.getBlockId(neighborId)));
                         if (ModelQueries.isFullyOpaque(meta)) {
                             oki = false;
@@ -1085,7 +1092,7 @@ public class RenderDataFactory {
                 if ((msk & (1<<31)) != 0) {//+x
                     long neighborId = this.neighboringFaces[i+32*32];
                     boolean oki = true;
-                    if (Mapper.getBlockId(neighborId) != 0) {//Not air
+                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 5)) {//Not air
                         long meta = this.modelMan.getModelMetadataFromClientId(this.modelMan.getModelId(Mapper.getBlockId(neighborId)));
                         if (ModelQueries.isFullyOpaque(meta)) {
                             oki = false;
@@ -1298,7 +1305,7 @@ public class RenderDataFactory {
                     }
 
 
-                    if (Mapper.getBlockId(neighborId) != 0) {//Not air
+                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 4)) {//Not air
 
                         int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
                         long meta = this.modelMan.getModelMetadataFromClientId(modelId);
@@ -1363,7 +1370,7 @@ public class RenderDataFactory {
 
 
 
-                    if (Mapper.getBlockId(neighborId) != 0) {//Not air
+                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 5)) {//Not air
                         int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
                         long meta = this.modelMan.getModelMetadataFromClientId(modelId);
                         if (ModelQueries.isFullyOpaque(meta)) {
@@ -1574,7 +1581,7 @@ public class RenderDataFactory {
 
                     int modelId = 0;
                     long nM = 0;
-                    if (Mapper.getBlockId(neighborId) != 0) {//Not air
+                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 4)) {//Not air
                         modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
                         nM = this.modelMan.getModelMetadataFromClientId(modelId);
                     }
@@ -1596,7 +1603,7 @@ public class RenderDataFactory {
 
                     int modelId = 0;
                     long nM = 0;
-                    if (Mapper.getBlockId(neighborId) != 0) {//Not air
+                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 5)) {//Not air
                         modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
                         nM = this.modelMan.getModelMetadataFromClientId(modelId);
                     }
@@ -1698,6 +1705,8 @@ public class RenderDataFactory {
         var mesh=generateMesh0(section,coverage);mesh.stamp(coverage,generation);return mesh;
     }
     private BuiltSection generateMesh0(WorldSection section, me.cortex.voxy.common.world.remote.CoverageStore coverage) {
+        // Coarse representatives alone cannot certify coverage of finer neighbours.
+        this.isCoarse = section.lvl != 0;
         // Lighting-only sections have no geometry. Keep their data and child/snapshot
         // semantics, but avoid preparing 32K models and running every face mesher.
         boolean air = true;
