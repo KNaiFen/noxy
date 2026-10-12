@@ -18,9 +18,13 @@ public class ShadowReceiverCheck {
         long window = glfwCreateWindow(16, 16, "Shadow receiver check", 0, 0);
         if (window == 0) throw new IllegalStateException("GL context failed");
         glfwMakeContextCurrent(window); GL.createCapabilities();
+        Path receiver = Path.of(args[0]);
+        String receiverSource = Files.readString(receiver).replace(
+                "#include \"/include/misc/noxy_compat.glsl\"",
+                Files.readString(receiver.getParent().getParent().getParent().resolve("misc/noxy_compat.glsl")));
         String source = "#version 460 core\n#define VOXY_LOD_SHADOWS_CASCADED\n#define VOXY_SHADOWS_PARTITIONED\n#define LOD_SHADOW\n#define SHADOW\n#define WORLD_OVERWORLD\n"
                 + "#define LOD_SHADOW_BLEND_WIDTH 32.0\n#define LOD_SHADOW_DEBUG 0\n"
-                + Files.readString(Path.of(args[0]))
+                + receiverSource
                 + "\nuniform float ordinary; layout(location=0) out vec4 result; void main(){result=vec4(get_lod_shadow(vec3(0),vec3(0),ordinary));}";
         int program = glCreateProgram();
         glAttachShader(program, shader(GL_VERTEX_SHADER, "#version 460 core\nvoid main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2-1,0,1);}"));
@@ -60,7 +64,7 @@ public class ShadowReceiverCheck {
         // New geometry settings must change receiver scale with published bands.
         String scaleSource = "#version 460 core\n#define VOXY_LOD_SHADOWS_CASCADED\n#define VOXY_SHADOWS_PARTITIONED\n#define VOXY_SHADOWS_SETTINGS\n#define LOD_SHADOW\n#define SHADOW\n#define WORLD_OVERWORLD\n"
             + "#define LOD_SHADOW_BLEND_WIDTH 32.0\n#define LOD_SHADOW_DEBUG 0\n"
-            + Files.readString(Path.of(args[0]))
+            + receiverSource
             + "\nuniform float distance_test;layout(location=0)out vec4 result;void main(){result=vec4(lod_shadow_voxel_size(vec3(distance_test,0,0),vx_lod_shadow_voxel_sizes.x));}";
         int scaleProgram = glCreateProgram();
         glAttachShader(scaleProgram, shader(GL_VERTEX_SHADER, "#version 460 core\nvoid main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2-1,0,1);}"));

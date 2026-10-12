@@ -24,7 +24,7 @@ public class ShadowMixinCheck {
     }
     static final class Service extends MixinServiceAbstract implements IClassProvider, IClassBytecodeProvider, IClassTracker, ITransformerProvider {
         final ClassLoader resources = ShadowMixinCheck.class.getClassLoader();
-        public String getName() { return "Voxy Shadows offline integration"; }
+        public String getName() { return "Noxy native shadows offline integration"; }
         public boolean isValid() { return true; }
         public MixinEnvironment.Phase getInitialPhase() { return MixinEnvironment.Phase.DEFAULT; }
         public IClassProvider getClassProvider() { return this; }
@@ -80,6 +80,16 @@ public class ShadowMixinCheck {
             }
             byte[] result = transformer.transformClassBytes(name, name, original);
             if (Arrays.equals(original, result)) throw new AssertionError("Target was not transformed: " + name);
+            if (name.equals("net.irisshaders.iris.gl.shader.StandardMacros")) {
+                var node = new ClassNode(); new ClassReader(result).accept(node, 0);
+                var published = new HashSet<String>();
+                for (var method : node.methods) for (var instruction : method.instructions)
+                    if (instruction instanceof LdcInsnNode ldc && ldc.cst instanceof String value) published.add(value);
+                if (!published.containsAll(Set.of("NOXY", "NOXY_WORLD_POSITION", "NOXY_TERRAIN_SHADOWS",
+                        "NOXY_SHADOWS_PARTITIONED", "NOXY_SHADOWS_COMPARE", "NOXY_SHADOWS_TEMPORAL",
+                        "NOXY_SHADOWS_SETTINGS", "VOXY_SHADOWS_WORLD_POSITION", "VOXY_LOD_SHADOWS_CASCADED")))
+                    throw new AssertionError("Noxy capability macros missing from transformed Iris " + published);
+            }
             Path path = Path.of(args[2], name.replace('.', '/') + ".class");
             Files.createDirectories(path.getParent()); Files.write(path, result);
             transformed++;

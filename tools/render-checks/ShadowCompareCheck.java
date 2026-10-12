@@ -11,8 +11,8 @@ public class ShadowCompareCheck {
         return shader;
     }
     static int program(String source, boolean compare) {
-        String prefix = "#version 460 core\n#define VOXY_LOD_SHADOWS_CASCADED\n#define VOXY_SHADOWS_PARTITIONED\n#define VOXY_SHADOWS_SETTINGS\n#define LOD_SHADOW\n#define SHADOW\n#define WORLD_OVERWORLD\n#define LOD_SHADOW_BIAS\n#define LOD_SHADOW_SLOPE\n#define LOD_SHADOW_FILTER\n#define LOD_SHADOW_BLEND_WIDTH 32.0\n#define LOD_SHADOW_NORMAL_BIAS 0.4\n#define LOD_SHADOW_DEPTH_BIAS 0.25\n#define LOD_SHADOW_DEBUG 0\n#define PROGRAM_COMPOSITE0\n";
-        if (compare) prefix += "#define VOXY_SHADOWS_COMPARE\n";
+        String prefix = "#version 460 core\n#define NOXY\n#define NOXY_TERRAIN_SHADOWS\n#define NOXY_SHADOWS_PARTITIONED\n#define NOXY_SHADOWS_SETTINGS\n#define LOD_SHADOW\n#define SHADOW\n#define WORLD_OVERWORLD\n#define LOD_SHADOW_BIAS\n#define LOD_SHADOW_SLOPE\n#define LOD_SHADOW_FILTER\n#define LOD_SHADOW_BLEND_WIDTH 32.0\n#define LOD_SHADOW_NORMAL_BIAS 0.4\n#define LOD_SHADOW_DEPTH_BIAS 0.25\n#define LOD_SHADOW_DEBUG 0\n#define PROGRAM_COMPOSITE0\n";
+        if (compare) prefix += "#define NOXY_SHADOWS_COMPARE\n";
         int p = glCreateProgram();
         int v = shader(GL_VERTEX_SHADER, "#version 460 core\nvoid main(){vec2 v=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(v*2-1,0,1);}");
         int f = shader(GL_FRAGMENT_SHADER, prefix + source + "\nuniform float ordinary;uniform float receiver_y;uniform vec3 normal;layout(location=0)out float result;void main(){vec2 q=gl_FragCoord.xy/vec2(257,129);vec3 pos=vec3((q.x*2-1)*256,receiver_y,(q.y*2-1)*256);result=get_lod_shadow(pos,normal,ordinary);}");
@@ -25,7 +25,10 @@ public class ShadowCompareCheck {
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,6);
         long window=glfwCreateWindow(32,32,"Photon PCF",0,0);if(window==0)throw new AssertionError("GL context");
         glfwMakeContextCurrent(window);GL.createCapabilities();
-        String source=Files.readString(Path.of(args[0]));int[] programs={program(source,false),program(source,true)};
+        Path receiver=Path.of(args[0]);
+        String source=Files.readString(receiver).replace("#include \"/include/misc/noxy_compat.glsl\"",
+                Files.readString(receiver.getParent().getParent().getParent().resolve("misc/noxy_compat.glsl")));
+        int[] programs={program(source,false),program(source,true)};
         int[] maps=new int[3];String[] prefixes={"vx_lod_shadow","vx_lod_shadow_near","vx_lod_shadow_supplement"};
         int sampler=glGenSamplers();glSamplerParameteri(sampler,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glSamplerParameteri(sampler,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glSamplerParameteri(sampler,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);glSamplerParameteri(sampler,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);

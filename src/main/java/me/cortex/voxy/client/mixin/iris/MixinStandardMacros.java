@@ -29,8 +29,16 @@ public abstract class MixinStandardMacros {
     private static ImmutableList<StringPair> voxy$injectVoxyDefine(Collection<StringPair> list, Operation<ImmutableList<StringPair>> original) {
         if (VoxyConfig.CONFIG.isRenderingEnabled() && IrisUtil.SHADER_SUPPORT) {
             define((List<StringPair>) list, "VOXY", Integer.toString(IrisShaderPatch.SHADER_DEFINE_VERSION));
+            define((List<StringPair>) list, "NOXY", "1");
+            define((List<StringPair>) list, "NOXY_WORLD_POSITION");
             define((List<StringPair>) list, "VOXY_SHADOWS_WORLD_POSITION");
             if (NoxyRenderConfig.CONFIG.terrainShadows) {
+                define((List<StringPair>) list, "NOXY_TERRAIN_SHADOWS");
+                define((List<StringPair>) list, "NOXY_SHADOWS_PARTITIONED");
+                define((List<StringPair>) list, "NOXY_SHADOWS_COMPARE");
+                define((List<StringPair>) list, "NOXY_SHADOWS_TEMPORAL");
+                define((List<StringPair>) list, "NOXY_SHADOWS_SETTINGS");
+                // Existing shader packs still consume the original interface names.
                 define((List<StringPair>) list, "VOXY_SHADOWS", "1");
                 define((List<StringPair>) list, "VOXY_SHADOWS_PARTITIONED");
                 define((List<StringPair>) list, "VOXY_SHADOWS_COMPARE");

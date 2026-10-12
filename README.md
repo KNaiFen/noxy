@@ -20,3 +20,5 @@ Noxy 的九项模型修复与渲染优化见 [配置与迁移验证](../docs/nox
 `0.2.15-beta-noxy.9` 合并网格结果待接收期间的重复构建，直接解码快照光照，减少单人生成的父层重复写入，并让群系重排后的模型上传继续遵守帧预算。配套 VD `.32` 直接复制群系快照并合并保存检查点。实测与限制见 [CPU 突发优化记录](../docs/noxy/cpu-surge-optimization-20261012.md)。
 
 `0.2.15-beta-noxy.10` 修复原始上传分配跨帧残留，按近景区段变化复用阴影覆盖位图，并为 Photon 提供可选硬件阴影比较采样。没有新增光影或 VD 硬依赖；组合采样、消融和收益边界见 [Photon 组合优化](../docs/noxy/photon-combination-optimization-20261012.md)。
+
+`0.2.15-beta-noxy.11` 发布明确的 `NOXY` 光影能力宏，Photon 可直接识别原生地形阴影、当前位置、历史、几何设置及硬件比较采样。原 `VOXY_SHADOWS_*` / `vx_lod_*` 接口仍保留；配套 Photon 菜单改为 Noxy 原生阴影，已有设置继续生效。接口与验证见 [Photon 阴影设置](../../mc-shaders/docs/photon/lod_shadows.md)。
