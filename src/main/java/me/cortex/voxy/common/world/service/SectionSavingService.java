@@ -52,10 +52,11 @@ public class SectionSavingService {
                 long started=me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.start();
                 try{world.storage.saveSection(snapshot);}finally{me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.end(me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.Metric.CLIENT_STORAGE_SAVE,started);}
                 boolean current;
-                synchronized(coverage){current=coverage.saved(section.key,generation);coverage.checkpointIfDue(world.storage::flush);}
+                synchronized(coverage){current=coverage.saved(section.key,generation);}
                 if(!current){section.markDirty();world.saveSection(section,true,false);}
             }finally{snapshot.release();}
         }
+        coverage.checkpointIfDue(world.storage::flush);
     }
 
     /*

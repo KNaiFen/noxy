@@ -38,7 +38,8 @@ public final class CoverageDatabase implements AutoCloseable {
             db.write(writes,batch);
         }catch(RocksDBException e){throw new IllegalStateException("Coverage batch failed",e);}
     }
-    public synchronized void sync() {
+    public void sync() {
+        // RocksDB permits concurrent writers; their guard sync still precedes voxel mutation.
         try{db.flushWal(true);}catch(RocksDBException e){throw new IllegalStateException("Coverage sync failed",e);}
     }
     public record KeyPage(List<byte[]> keys,boolean exhausted){}

@@ -13,7 +13,7 @@ public final class RemoteLodDiagnostics {
     public enum Metric {
         CLIENT_MESH_ACCEPT,CLIENT_MESH_REJECT,CLIENT_MESH_REBUILD,CLIENT_MESH_RECOVERED,
         CLIENT_COVERAGE_MESH_LOAD,CLIENT_COVERAGE_DISK_PAGE,CLIENT_COVERAGE_NEW_PAGE,
-        CLIENT_STORAGE_SAVE,CLIENT_STORAGE_FLUSH;
+        CLIENT_STORAGE_SAVE,CLIENT_STORAGE_FLUSH,CLIENT_COVERAGE_CHECKPOINT;
         final LongAdder count=new LongAdder(),nanos=new LongAdder();
         final AtomicLong maximum=new AtomicLong();
         long reportedCount,reportedNanos;

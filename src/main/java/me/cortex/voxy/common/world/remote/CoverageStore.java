@@ -81,6 +81,7 @@ public final class CoverageStore {
     private final Map<Long,Set<Long>> pendingSaves = new HashMap<>();
     private long meshSequence;
     private long lastCheckpoint;
+    private boolean checkpointRunning;
     private int writeDepth;
     private final Map<me.cortex.voxy.common.world.WorldSection,Integer> deferredUpdates=new LinkedHashMap<>();
     private volatile long revision;
@@ -89,6 +90,7 @@ public final class CoverageStore {
     private volatile int centerX,centerZ,radius=-1;
     public record Usage(int pages,int limit) {}
     private static final class Page {
+        long writeRevision;
         final byte[] minimum=new byte[32768];
         final long[] versions=new long[32768];
         final AtomicIntegerArray[] counts=new AtomicIntegerArray[4];
@@ -310,6 +312,7 @@ public final class CoverageStore {
     private static boolean blocksSplit(int value,int level){return (value&7)>=level&&value!=5;}
     private static boolean coarse(int value,int level){return (value&7)>=level&&(value&7)<=4;}
     private static void set(Page p,int x,int y,int z,int value,long version) {
+        p.writeRevision++;
         int i=index(x,y,z),before=p.minimum[i]&255,old=before&7,m=value&7;p.minimum[i]=(byte)value;p.versions[i]=version;p.directoryDirty.set(i&1023);
         for(int l=1;l<=4;l++){
             int c=counter(x,y,z,l);if((old<l)!=(m<l))p.counts[l-1].addAndGet(c,m<l?1:-1);
@@ -377,25 +380,60 @@ public final class CoverageStore {
     }
     public synchronized void beginWrite(int x,int z,int min,int max){
         var batch=new HashMap<byte[],byte[]>();
-        for(int y=min;y<max;y++){page(x,y,z);long id=pageKey(x,y,z);changedPages.add(id);if(unsafePages.add(id))batch.put(guard(id),new byte[]{1});}
+        for(int y=min;y<max;y++){page(x,y,z).writeRevision++;long id=pageKey(x,y,z);changedPages.add(id);if(unsafePages.add(id))batch.put(guard(id),new byte[]{1});}
         if(!batch.isEmpty()){database.join().batch(batch);database.join().sync();}
     }
     public synchronized void received(int x,int y,int z,long version,int level,boolean air){Page p=page(x,y,z);set(p,x,y,z,level|(air?32:0),version);p.restricted=true;}
     public synchronized void awaitingSave(long node){int l=(int)(node>>>60);long id=pageKey(nx(node)<<(l+1),ny(node)<<(l+1),nz(node)<<(l+1));pendingSaves.computeIfAbsent(id,k->new HashSet<>()).add(node);}
     public synchronized boolean saved(long node,long generation){long current=meshGeneration(node);if(generation!=current){if(RemoteLodDiagnostics.verbose())RemoteLodDiagnostics.log("CLIENT save_stale node={} saved_generation={} current_generation={}",node,generation,current);return false;}int l=(int)(node>>>60);var pending=pendingSaves.get(pageKey(nx(node)<<(l+1),ny(node)<<(l+1),nz(node)<<(l+1)));if(pending!=null)pending.remove(node);return true;}
-    public synchronized void checkpointIfDue(Runnable flushVoxels){long now=System.nanoTime();if(now-lastCheckpoint<1_000_000_000L)return;lastCheckpoint=now;checkpoint(flushVoxels);}
-    /** Called by the receiver worker; save callbacks use this same monitor. */
-    public synchronized void checkpoint(Runnable flushVoxels){
-        var ready=new ArrayList<Long>();
-        for(long id:changedPages){var pending=pendingSaves.get(id);if(pending==null||pending.isEmpty())ready.add(id);}
-        if(ready.isEmpty()){trimExcess();return;}
-        long started=RemoteLodDiagnostics.start();
-        try{flushVoxels.run();}finally{RemoteLodDiagnostics.end(RemoteLodDiagnostics.Metric.CLIENT_STORAGE_FLUSH,started);}
-        var batch=new HashMap<byte[],byte[]>();var db=database.join();
-        for(long id:ready){Page p=lru.get(id);Directory d=pageDirectory(id,p);byte[] raw=encode(p);batch.put(key(id),raw);batch.put(directoryKey(id),Directory.fromCoverage(raw,ny(id)*32).encode());batch.put(guard(id),new byte[]{0});cacheDirectory(id,d);if(batch.size()>=32){db.batch(batch);batch.clear();}}
-        if(!batch.isEmpty())db.batch(batch);db.sync();
-        for(long id:ready){changedPages.remove(id);unsafePages.remove(id);pendingSaves.remove(id);}
-        trimExcess();
+    public void checkpointIfDue(Runnable flushVoxels){
+        synchronized(this){long now=System.nanoTime();if(checkpointRunning||now-lastCheckpoint<1_000_000_000L)return;lastCheckpoint=now;}
+        checkpoint(flushVoxels);
+    }
+    /** Keep pages unsafe until their unchanged snapshot and preceding voxel writes are durable. */
+    public void checkpoint(Runnable flushVoxels){
+        var ready=new HashMap<Long,Long>();
+        synchronized(this){
+            if(checkpointRunning)return;
+            for(long id:changedPages){var pending=pendingSaves.get(id);if(pending==null||pending.isEmpty())ready.put(id,lru.get(id).writeRevision);}
+            if(ready.isEmpty()){trimExcess();return;}
+            checkpointRunning=true;
+        }
+        long checkpoint=RemoteLodDiagnostics.start();
+        try{
+            long started=RemoteLodDiagnostics.start();
+            try{flushVoxels.run();}finally{RemoteLodDiagnostics.end(RemoteLodDiagnostics.Metric.CLIENT_STORAGE_FLUSH,started);}
+            var db=database.join();var batch=new HashMap<byte[],byte[]>();
+            for(var it=ready.entrySet().iterator();it.hasNext();){
+                var entry=it.next();long id=entry.getKey();byte[] raw;
+                // Snapshot one page at a time; disk I/O and directory encoding do not hold coverage.
+                synchronized(this){
+                    Page p=lru.get(id);
+                    if(p.writeRevision!=entry.getValue()){it.remove();continue;}
+                    raw=encode(p);
+                }
+                batch.put(key(id),raw);batch.put(directoryKey(id),Directory.fromCoverage(raw,ny(id)*32).encode());
+                if(batch.size()>=32){db.batch(batch);batch.clear();}
+            }
+            if(!batch.isEmpty())db.batch(batch);
+            db.sync();
+            synchronized(this){
+                batch.clear();
+                for(var it=ready.entrySet().iterator();it.hasNext();){
+                    var entry=it.next();long id=entry.getKey();var pending=pendingSaves.get(id);
+                    if(lru.get(id).writeRevision!=entry.getValue()||pending!=null&&!pending.isEmpty()){it.remove();continue;}
+                    batch.put(guard(id),new byte[]{0});
+                }
+                // This marker may reach disk later: losing it only leaves the page unsafe.
+                // A subsequent beginWrite must sync guard=1 before changing any voxels.
+                if(!batch.isEmpty())db.batch(batch);
+                for(long id:ready.keySet()){changedPages.remove(id);unsafePages.remove(id);pendingSaves.remove(id);directories.remove(id);}
+                trimExcess();
+            }
+        }finally{
+            RemoteLodDiagnostics.end(RemoteLodDiagnostics.Metric.CLIENT_COVERAGE_CHECKPOINT,checkpoint);
+            synchronized(this){checkpointRunning=false;}
+        }
     }
     private void trimExcess(){
         while(lru.size()>maxPages){
