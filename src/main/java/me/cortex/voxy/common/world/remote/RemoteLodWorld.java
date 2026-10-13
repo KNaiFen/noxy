@@ -89,7 +89,8 @@ public final class RemoteLodWorld {
             var target=world.acquire(level,source.x>>(level+1),source.y>>(level+1),source.z>>(level+1));
             try{
                 long status=WorldUpdater.insertSectionLvlIntoWorld(source,target);
-                if(level==0){target.addNonEmptyBlockCount(source.lvl0NonAirCount-(4096-(int)((status>>1)&8191)));target.updateLvl0State();}
+                boolean save=(status&1)!=0||!target.isStored();
+                if(level==0){target.addNonEmptyBlockCount(source.lvl0NonAirCount-(4096-(int)((status>>1)&8191)));save|=target.updateLvl0State();}
                 int neighbors=0;
                 if((status&1)!=0){
                     neighbors|=((source.y^(source.y-1))>>(level+1))==0?0:1;
@@ -100,33 +101,35 @@ public final class RemoteLodWorld {
                     neighbors|=((source.z^(source.z+1))>>(level+1))==0?0:32;
                 }
                 int child=level>0?1<<WorldSection.getChildIndex((source.x>>level)&1,(source.y>>level)&1,(source.z>>level)&1):0;
-                batch.add(target,neighbors,child);
+                batch.add(target,neighbors,child,save);
             }finally{target.release();}
         }
     }
     public static final class Batch {
-        private static final int MAX_PENDING=24;
+        private static final int MAX_PENDING=64;
         private final WorldEngine world;
         private final java.util.Map<Long,Node> pending=new java.util.HashMap<>();
         public Batch(WorldEngine world){this.world=world;}
-        private void add(WorldSection section,int neighbors,int children){
-            world.getCoverage().awaitingSave(section.key);
+        private void add(WorldSection section,int neighbors,int children,boolean save){
             var node=pending.get(section.key);
             if(node==null){section.acquire();node=new Node(section);pending.put(section.key,node);}
-            node.neighbors|=neighbors;node.children|=children;
+            if(save&&!node.save)world.getCoverage().awaitingSave(section.key);
+            node.neighbors|=neighbors;node.children|=children;node.save|=save;
         }
         public void flushIfFull(){if(pending.size()>=MAX_PENDING)finish();}
         public void finish(){
             synchronized(world.getCoverage()){
                 try{for(var node:pending.values()){
                     var section=node.section;
-                    if(section.lvl>0)occupancy(section,node.children);
-                    world.markDirty(section,WorldEngine.DEFAULT_UPDATE_FLAGS,node.neighbors);world.saveSection(section,true,false);
+                    if(section.lvl>0){int children=section.getNonEmptyChildren();occupancy(section,node.children);node.save|=children!=section.getNonEmptyChildren();}
+                    // Coverage can change the rendered split without changing stored voxels.
+                    world.markDirty(section,WorldEngine.DEFAULT_UPDATE_FLAGS|(node.save?0:WorldEngine.UPDATE_TYPE_DONT_SAVE),node.neighbors);
+                    if(node.save){world.getCoverage().awaitingSave(section.key);world.saveSection(section,true,false);}
                 }}finally{for(var node:pending.values())node.section.release();pending.clear();}
             }
         }
         private static final class Node {
-            final WorldSection section;int neighbors,children;
+            final WorldSection section;int neighbors,children;boolean save;
             Node(WorldSection section){this.section=section;}
         }
     }

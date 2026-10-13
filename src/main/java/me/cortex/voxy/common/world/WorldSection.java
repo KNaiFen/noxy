@@ -59,6 +59,10 @@ public final class WorldSection {
     public WorldEngine getWorldEngine(){return this.tracker==null?null:this.tracker.engine;}
     volatile boolean inSaveQueue;
     volatile boolean isDirty;
+    // A newly created AIR node still needs its first stored snapshot.
+    private volatile boolean stored;
+    public boolean isStored(){return this.stored;}
+    public void markStored(){this.stored=true;}
 
     //When the first bit is set it means its loaded
     @SuppressWarnings("all")

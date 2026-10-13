@@ -18,7 +18,7 @@ public class OccupancyBatchCheck {
             section.acquire();return section;
         }
         @Override public void markDirty(WorldSection section,int flags,int neighbors){dirty++;}
-        @Override public boolean saveSection(WorldSection section,boolean nonBlocking,boolean acquired){saves++;return true;}
+        @Override public boolean saveSection(WorldSection section,boolean nonBlocking,boolean acquired){saves++;section.markStored();return true;}
     }
     public static void main(String[] args)throws Exception {
         var u=(Unsafe)field(Unsafe.class,"theUnsafe").get(null);var world=(World)u.allocateInstance(World.class);world.sections=new HashMap<>();
@@ -49,7 +49,12 @@ public class OccupancyBatchCheck {
         if(!((Map<?,?>)pendingField.get(adjacent)).isEmpty()||world.saves<=savesBefore)throw new AssertionError("Bounded batch did not finish");
         for(var section:world.sections.values())if(section.lvl>0){int before=section.getNonEmptyChildren()&255;RemoteLodWorld.occupancy(section);if(before!=(section.getNonEmptyChildren()&255))throw new AssertionError("Adjacent batch occupancy mismatch");}
         System.out.println("OCCUPANCY_ADJACENT_PASS columns=128 peak_pending="+peak+" published="+(world.saves-savesBefore));
-        if(world.dirty==0||world.saves!=world.dirty)throw new AssertionError("Batch publication lost");
+        int beforeRepeat=world.saves,dirtyBefore=world.dirty;
+        var repeated=new RemoteLodWorld.Batch(world);
+        for(int y=-4;y<20;y++){source.setPosition(0,y,0);Arrays.fill(source.section,stone);source.lvl0NonAirCount=4096;RemoteLodWorld.insertSparse(world,source,0,1000,false,repeated);}
+        repeated.finish();
+        if(world.saves!=beforeRepeat||world.dirty<=dirtyBefore)throw new AssertionError("Unchanged stored data must publish coverage without saving");
+        if(world.dirty==0||world.saves>world.dirty)throw new AssertionError("Batch publication lost");
         for(var section:world.sections.values()){if(section.getRefCount()!=1)throw new AssertionError("Batch reference leak");section.release();}coverage.closeUnconfirmed();
         System.out.println("OCCUPANCY_BATCH_PASS minimum L0-L4, negative coordinates, mixed octants, solid/AIR replacements, full-scan comparisons="+checked);
     }

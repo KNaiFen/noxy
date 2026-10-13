@@ -19,7 +19,7 @@ public class UnchangedSnapshotCheck {
         }
         @Override public WorldSection acquireIfExists(int l,int x,int y,int z){var s=sections.get(WorldEngine.getWorldSectionId(l,x,y,z));if(s!=null)s.acquire();return s;}
         @Override public void markDirty(WorldSection section,int flags,int mask){dirty++;neighbors.merge(section.key,mask,(a,b)->a|b);}
-        @Override public boolean saveSection(WorldSection section,boolean nonBlocking,boolean acquired){saves++;return true;}
+        @Override public boolean saveSection(WorldSection section,boolean nonBlocking,boolean acquired){saves++;section.markStored();return true;}
     }
     public static void main(String[] args)throws Exception {
         var u=(Unsafe)field(Unsafe.class,"theUnsafe").get(null);var world=(World)u.allocateInstance(World.class);world.sections=new HashMap<>();world.neighbors=new HashMap<>();field(WorldEngine.class,"isLive").setBoolean(world,true);
@@ -42,10 +42,10 @@ public class UnchangedSnapshotCheck {
                 if(world.saves==saves)throw new AssertionError("Changed light/mip omitted: "+l);
             }
             saves=world.saves;coverage.restrict(x,z,y,y+1,version+1);RemoteLodWorld.insertRemoteFull(world,source,version+1);
-            if(world.saves==saves||!coverage.hasFull(x,y,z,version+1))throw new AssertionError("Pending revision not confirmed");
+            if(world.saves!=saves||!coverage.hasFull(x,y,z,version+1))throw new AssertionError("Identical pending revision must confirm coverage without saving");
             saves=world.saves;RemoteLodWorld.insertRemoteFull(world,source,version);if(world.saves!=saves)throw new AssertionError("Stale revision accepted");
             coverage.received(x,y,z,version+1,2,false);RemoteLodWorld.insertRemoteFull(world,source,version+1);
-            if(world.saves==saves||!coverage.hasFull(x,y,z,version+1))throw new AssertionError("Identical coarse values failed to confirm L0");
+            if(world.saves!=saves||!coverage.hasFull(x,y,z,version+1))throw new AssertionError("Identical coarse values failed to confirm L0 without saving");
             saves=world.saves;
             var missing=world.sections.remove(WorldEngine.getWorldSectionId(4,x>>5,y>>5,z>>5));missing.release();
             RemoteLodWorld.insertRemoteFull(world,source,version+1);if(world.saves==saves)throw new AssertionError("Missing coarse parent not restored");

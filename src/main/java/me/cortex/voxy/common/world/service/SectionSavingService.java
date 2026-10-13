@@ -30,7 +30,7 @@ public class SectionSavingService {
             //Unmark it dirty here (if it wasnt or w/e) so that it doesnt pointlessly resave (in theory this should be safe to do)
             section.setNotDirty();
             if (section.exchangeIsInSaveQueue(false)) {
-                if(task.engine.getCoverage()==null)task.engine.storage.saveSection(section);
+                if(task.engine.getCoverage()==null){task.engine.storage.saveSection(section);section.markStored();}
                 else saveCovered(task.engine,section);
             }
         } catch (Exception e) {
@@ -52,7 +52,16 @@ public class SectionSavingService {
                 long started=me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.start();
                 try{world.storage.saveSection(snapshot);}finally{me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.end(me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.Metric.CLIENT_STORAGE_SAVE,started);}
                 boolean current;
-                synchronized(coverage){current=coverage.saved(section.key,generation);}
+                synchronized(coverage){
+                    section.markStored();
+                    // Mesh generations also track coverage-only changes. A matching stored
+                    // snapshot is already complete, even if that generation moved on.
+                    if(generation!=coverage.meshGeneration(section.key)
+                            &&section.getNonEmptyChildren()==snapshot.getNonEmptyChildren()
+                            &&java.util.Arrays.equals(section._unsafeGetRawDataArray(),snapshot._unsafeGetRawDataArray()))
+                        generation=coverage.meshGeneration(section.key);
+                    current=coverage.saved(section.key,generation);
+                }
                 if(!current){section.markDirty();world.saveSection(section,true,false);}
             }finally{snapshot.release();}
         }

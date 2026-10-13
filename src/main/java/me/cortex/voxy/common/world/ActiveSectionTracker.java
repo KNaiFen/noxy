@@ -145,6 +145,7 @@ public class ActiveSectionTracker {
                         this);
 
                 status = this.loader.load(section);
+                if(status==0)section.markStored();
 
                 if (status < 0) {
                     //TODO: Instead if throwing an exception do something better, like attempting to regen
