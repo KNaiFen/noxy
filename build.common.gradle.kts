@@ -16,12 +16,8 @@ extra["modVersion"] = modVersion
 extra["minecraftVersion"] = minecraftVersion
 extra["modId"] = modId
 extra["modName"] = modName
-extra["jedisVersion"] = prop("jedisVersion")
 extra["rocksdbVersion"] = prop("rocksdbVersion")
-extra["commonsPoolVersion"] = prop("commonsPoolVersion")
 extra["lz4Version"] = prop("lz4Version")
-extra["xzVersion"] = prop("xzVersion")
-extra["sqliteJdbcVersion"] = prop("sqliteJdbcVersion")
 extra["additionalVersions"] = providers.gradleProperty("publish.additionalVersions").orNull
     ?.split(",")
     ?.map { it.trim() }

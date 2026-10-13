@@ -21,12 +21,8 @@ apply(from = rootProject.file("build.common.gradle.kts"))
 
 val modId: String by extra
 val minecraftVersion: String by extra
-val jedisVersion: String by extra
 val rocksdbVersion: String by extra
-val commonsPoolVersion: String by extra
 val lz4Version: String by extra
-val xzVersion: String by extra
-val sqliteJdbcVersion: String by extra
 val neoForgeVersion = prop("deps.neoforge", "neoforge_version")
 
 val lwjglVersion = "3.3.3"
@@ -76,31 +72,20 @@ dependencies {
 
     implementation(platform("org.lwjgl:lwjgl-bom:$lwjglVersion"))
     implementation("org.lwjgl:lwjgl")
-    implementation("org.lwjgl:lwjgl-lmdb:$lwjglVersion")
     implementation("org.lwjgl:lwjgl-zstd:$lwjglVersion")
     runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-windows")
     runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-linux")
     runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")
     runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")
 
-    implementation("redis.clients:jedis:$jedisVersion")
     implementation("org.rocksdb:rocksdbjni:$rocksdbVersion")
-    implementation("org.apache.commons:commons-pool2:$commonsPoolVersion")
     implementation("org.lz4:lz4-java:$lz4Version")
-    implementation("org.tukaani:xz:$xzVersion")
-    runtimeOnly("org.xerial:sqlite-jdbc:$sqliteJdbcVersion")
 
-    jarJar("redis.clients:jedis:$jedisVersion")
     jarJar("org.rocksdb:rocksdbjni:$rocksdbVersion")
-    jarJar("org.apache.commons:commons-pool2:$commonsPoolVersion")
-    jarJar("org.tukaani:xz:$xzVersion")
-    jarJar("org.xerial:sqlite-jdbc:$sqliteJdbcVersion")
+    jarJar("org.lz4:lz4-java:$lz4Version")
 
-    shadedDependencies("org.lwjgl:lwjgl-lmdb:$lwjglVersion")
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion")
-    shadedDependencies("org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-windows")
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")
-    shadedDependencies("org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-linux")
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")
 }
 
@@ -116,15 +101,9 @@ tasks.named<Jar>("jar") {
 // so populate it after evaluation with voxy's runtime libraries.
 afterEvaluate {
     listOf(
-        "redis.clients:jedis:$jedisVersion",
         "org.rocksdb:rocksdbjni:$rocksdbVersion",
-        "org.apache.commons:commons-pool2:$commonsPoolVersion",
         "org.lz4:lz4-java:$lz4Version",
-        "org.tukaani:xz:$xzVersion",
-        "org.xerial:sqlite-jdbc:$sqliteJdbcVersion",
-        "org.lwjgl:lwjgl-lmdb:$lwjglVersion",
         "org.lwjgl:lwjgl-zstd:$lwjglVersion",
-        "org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-linux",
         "org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux",
     ).forEach { dependencies.add("additionalRuntimeClasspath", it) }
 }

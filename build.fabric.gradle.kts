@@ -68,12 +68,8 @@ afterEvaluate {
 
 val modId: String by extra
 val minecraftVersion: String by extra
-val jedisVersion: String by extra
 val rocksdbVersion: String by extra
-val commonsPoolVersion: String by extra
 val lz4Version: String by extra
-val xzVersion: String by extra
-val sqliteJdbcVersion: String by extra
 
 val lwjglVersion = "3.3.1"
 
@@ -82,7 +78,7 @@ if (project.name.startsWith("1.20.1")) {
     configurations.configureEach {
         resolutionStrategy {
             // Force specific LWJGL artifacts
-            force("org.lwjgl:lwjgl:3.3.1", "org.lwjgl:lwjgl-lmdb:3.3.1", "org.lwjgl:lwjgl-zstd:3.3.1", "org.lwjgl:lwjgl-bom:3.3.1")
+            force("org.lwjgl:lwjgl:3.3.1", "org.lwjgl:lwjgl-zstd:3.3.1", "org.lwjgl:lwjgl-bom:3.3.1")
             // Ensure any org.lwjgl dependency uses 3.3.1
             eachDependency {
                 if (requested.group == "org.lwjgl") {
@@ -165,28 +161,17 @@ dependencies {
 
     implementation(platform("org.lwjgl:lwjgl-bom:$lwjglVersion"))
     implementation("org.lwjgl:lwjgl")
-    implementation("org.lwjgl:lwjgl-lmdb:$lwjglVersion")
     implementation("org.lwjgl:lwjgl-zstd:$lwjglVersion")
     runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-windows")
     runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-linux")
-    runtimeOnly("org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-windows")
     runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")
-    runtimeOnly("org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-linux")
     runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")
 
-    implementation(include("redis.clients:jedis:$jedisVersion")!!)
     implementation(include("org.rocksdb:rocksdbjni:$rocksdbVersion")!!)
-    implementation(include("org.apache.commons:commons-pool2:$commonsPoolVersion")!!)
     implementation(include("org.lz4:lz4-java:$lz4Version")!!)
-    implementation(include("org.tukaani:xz:$xzVersion")!!)
-    implementation(include("org.xerial:sqlite-jdbc:$sqliteJdbcVersion")!!)
-    implementation(include("org.lwjgl:lwjgl-lmdb:$lwjglVersion")!!)
     implementation(include("org.lwjgl:lwjgl-zstd:$lwjglVersion")!!)
-    implementation(include("org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-windows")!!)
     implementation(include("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")!!)
-    implementation(include("org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-linux")!!)
     implementation(include("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")!!)
-    minecraftRuntimeLibraries("org.xerial:sqlite-jdbc:$sqliteJdbcVersion")
 }
 
 fabricApi {

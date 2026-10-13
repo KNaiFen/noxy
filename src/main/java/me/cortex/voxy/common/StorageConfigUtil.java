@@ -34,7 +34,7 @@ public class StorageConfigUtil {
                     }
                 }
             } catch (Exception e) {
-                Logger.error("Failed to load the storage configuration file, resetting it to default, this will probably break your save if you used a custom storage config", e);
+                throw new IllegalStateException("Cannot load storage configuration " + json + "; the existing file was preserved", e);
             }
         }
 

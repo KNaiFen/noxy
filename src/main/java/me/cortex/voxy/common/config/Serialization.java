@@ -47,7 +47,9 @@ public class Serialization {
 
 
         private T deserialize(Gson gson, JsonElement json) {
-            var retype = this.name2type.get(json.getAsJsonObject().remove(this.typeField).getAsString());
+            var name = json.getAsJsonObject().remove(this.typeField).getAsString();
+            var retype = this.name2type.get(name);
+            if (retype == null) throw new JsonParseException("Unsupported " + this.clz.getSimpleName() + " type: " + name);
             return gson.getDelegateAdapter(this, TypeToken.get(retype)).fromJsonTree(json);
         }
 

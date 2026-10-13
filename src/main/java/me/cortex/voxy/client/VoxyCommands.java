@@ -11,7 +11,6 @@ import me.cortex.voxy.common.DebugUtils;
 import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import me.cortex.voxy.commonImpl.WorldIdentifier;
-import me.cortex.voxy.commonImpl.importers.DHImporter;
 import me.cortex.voxy.commonImpl.importers.WorldImporter;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
@@ -54,13 +53,6 @@ public class VoxyCommands {
                 .executes(VoxyCommands::importCurrentWorldIn))
             .then(LiteralArgumentBuilder.<CommandSourceStack>literal("cancel")
                 .executes(VoxyCommands::cancelImport));
-
-        if (DHImporter.HasRequiredLibraries) {
-            imports = imports
-                .then(LiteralArgumentBuilder.<CommandSourceStack>literal("distant_horizons")
-                    .then(RequiredArgumentBuilder.<CommandSourceStack, String>argument("sqlDbPath", StringArgumentType.string())
-                        .executes(VoxyCommands::importDistantHorizons)));
-        }
 
         var debug = LiteralArgumentBuilder.<CommandSourceStack>literal("debug")
             .then(LiteralArgumentBuilder.<CommandSourceStack>literal("verifyTLNChildMask")
@@ -109,30 +101,6 @@ public class VoxyCommands {
         return 0;
     }
 
-
-    private static int importDistantHorizons(CommandContext<CommandSourceStack> ctx) {
-        var instance = (VoxyClientInstance)VoxyCommon.getInstance();
-        if (instance == null) {
-            sendErrorToPlayer(Component.translatable("voxy.command.error.disabled"));
-            return 1;
-        }
-        var dbFile = new File(ctx.getArgument("sqlDbPath", String.class));
-        if (!dbFile.exists()) {
-            return 1;
-        }
-        if (dbFile.isDirectory()) {
-            dbFile = dbFile.toPath().resolve("DistantHorizons.sqlite").toFile();
-            if (!dbFile.exists()) {
-                return 1;
-            }
-        }
-
-        File dbFile_ = dbFile;
-        var engine = WorldIdentifier.ofEngine(Minecraft.getInstance().level);
-        if (engine==null)return 1;
-        return instance.getImportManager().makeAndRunIfNone(engine, ()->
-                new DHImporter(dbFile_, engine, Minecraft.getInstance().level, instance.getServiceManager(), instance.savingServiceRateLimiter))?0:1;
-    }
 
     private static boolean fileBasedImporter(File directory) {
         var instance = (VoxyClientInstance)VoxyCommon.getInstance();

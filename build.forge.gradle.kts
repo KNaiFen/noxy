@@ -47,12 +47,8 @@ if (project.name.startsWith("1.20.1")) {
 }
 
 // Additional dependency versions (shared with fabric build)
-val jedisVersion: String by extra
 val rocksdbVersion: String by extra
-val commonsPoolVersion: String by extra
 val lz4Version: String by extra
-val xzVersion: String by extra
-val sqliteJdbcVersion: String by extra
 
 val lwjglVersion = "3.3.1"
 
@@ -112,31 +108,19 @@ dependencies {
 
     implementation(platform("org.lwjgl:lwjgl-bom:$lwjglVersion"))
     implementation("org.lwjgl:lwjgl")
-    implementation("org.lwjgl:lwjgl-lmdb:$lwjglVersion")
     implementation("org.lwjgl:lwjgl-zstd:$lwjglVersion")
     runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-windows")
     runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-linux")
     runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")
     runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")
 
-    implementation("redis.clients:jedis:$jedisVersion")
     implementation("org.rocksdb:rocksdbjni:$rocksdbVersion")
-    implementation("org.apache.commons:commons-pool2:$commonsPoolVersion")
     implementation("org.lz4:lz4-java:$lz4Version")
-    implementation("org.tukaani:xz:$xzVersion")
-    runtimeOnly("org.xerial:sqlite-jdbc:$sqliteJdbcVersion")
 
-    implementation(jarJar("redis.clients:jedis:$jedisVersion")!!)
     implementation(jarJar("org.rocksdb:rocksdbjni:$rocksdbVersion")!!)
-    implementation(jarJar("org.apache.commons:commons-pool2:$commonsPoolVersion")!!)
     implementation(jarJar("org.lz4:lz4-java:$lz4Version")!!)
-    implementation(jarJar("org.tukaani:xz:$xzVersion")!!)
-    implementation(jarJar("org.xerial:sqlite-jdbc:$sqliteJdbcVersion")!!)
-    shadedDependencies("org.lwjgl:lwjgl-lmdb:$lwjglVersion")
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion")
-    shadedDependencies("org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-windows")
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")
-    shadedDependencies("org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-linux")
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")
 }
 
@@ -145,15 +129,9 @@ dependencies {
 // registered, so populate it after evaluation with voxy's runtime libraries.
 afterEvaluate {
     listOf(
-        "redis.clients:jedis:$jedisVersion",
         "org.rocksdb:rocksdbjni:$rocksdbVersion",
-        "org.apache.commons:commons-pool2:$commonsPoolVersion",
         "org.lz4:lz4-java:$lz4Version",
-        "org.tukaani:xz:$xzVersion",
-        "org.xerial:sqlite-jdbc:$sqliteJdbcVersion",
-        "org.lwjgl:lwjgl-lmdb:$lwjglVersion",
         "org.lwjgl:lwjgl-zstd:$lwjglVersion",
-        "org.lwjgl:lwjgl-lmdb:$lwjglVersion:natives-linux",
         "org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux",
     ).forEach { dependencies.add("additionalRuntimeClasspath", it) }
 }
@@ -207,7 +185,7 @@ tasks.named<Jar>("jar") {
             "MixinConfigs" to "client.voxy.mixins.json,common.voxy.mixins.json"
         )
     )
-    // Merge the LWJGL lmdb/zstd bindings + natives into the mod jar. Drop each shaded jar's
+    // Merge the LWJGL zstd bindings + natives into the mod jar. Drop each shaded jar's
     // module-info and manifest/signatures so the classes and native binaries fold into the mod's
     // own module rather than declaring separate (colliding) modules.
     from({ shadedDependencies.map { zipTree(it) } }) {
