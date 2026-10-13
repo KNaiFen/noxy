@@ -6,6 +6,11 @@ import org.gradle.api.tasks.Copy
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 val modVersion = prop("mod.version", "mod_version")
 val minecraftVersion = prop("deps.minecraft", "minecraft_version")
@@ -18,6 +23,13 @@ extra["modId"] = modId
 extra["modName"] = modName
 extra["rocksdbVersion"] = prop("rocksdbVersion")
 extra["lz4Version"] = prop("lz4Version")
+val nativePlatform = providers.gradleProperty("nativePlatform").orElse("windows").get()
+extra["nativeClassifier"] = when (nativePlatform) {
+    "windows" -> "natives-windows"
+    "linux" -> "natives-linux"
+    "macos-arm64" -> "natives-macos-arm64"
+    else -> throw GradleException("Unknown nativePlatform '$nativePlatform'; use windows, linux or macos-arm64")
+}
 extra["additionalVersions"] = providers.gradleProperty("publish.additionalVersions").orNull
     ?.split(",")
     ?.map { it.trim() }
@@ -41,6 +53,13 @@ val stonecutterLoaderName = if (loaderName == "legacyforge") "forge" else loader
 apply(plugin = "dev.kikugie.stonecutter")
 
 repositories {
+    // The Forge repository mirror does not serve every Zstd native classifier.
+    if (loaderName == "legacyforge" || loaderName == "neoforge") {
+        exclusiveContent {
+            forRepository { mavenCentral() }
+            filter { includeModule("org.lwjgl", "lwjgl-zstd") }
+        }
+    }
     flatDir {
         dirs("libs")
     }
@@ -193,6 +212,53 @@ extensions.configure<JavaPluginExtension> {
 
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(21)
+}
+
+tasks.withType<AbstractArchiveTask>().matching { it.name == "jar" || it.name == "remapJar" }.configureEach {
+    archiveClassifier.set(nativePlatform)
+}
+
+// Trim staging copies only, leaving Gradle's cached dependencies intact for development.
+tasks.matching { it.name == "jarJar" || it.name == "processIncludeJars" }.configureEach {
+    inputs.property("nativePlatform", nativePlatform)
+    doLast {
+        val nativeFiles = when (nativePlatform) {
+            "windows" -> mapOf(
+                "rocksdbjni" to setOf("librocksdbjni-win64.dll"),
+                "lz4-java" to setOf("net/jpountz/util/win32/amd64/liblz4-java.so")
+            )
+            "linux" -> mapOf(
+                "rocksdbjni" to setOf("librocksdbjni-linux64.so", "librocksdbjni-linux64-musl.so"),
+                "lz4-java" to setOf("net/jpountz/util/linux/amd64/liblz4-java.so")
+            )
+            else -> mapOf(
+                "rocksdbjni" to setOf("librocksdbjni-osx-arm64.jnilib"),
+                "lz4-java" to setOf("net/jpountz/util/darwin/aarch64/liblz4-java.dylib")
+            )
+        }
+        for ((name, keep) in nativeFiles) {
+            val jar = outputs.files.asFileTree.files.single { it.name.startsWith("$name-") && it.extension == "jar" }.toPath()
+            val temporary = jar.resolveSibling(jar.fileName.toString() + ".tmp")
+            ZipFile(jar.toFile()).use { source ->
+                for (path in keep) {
+                    if (source.getEntry(path) == null) throw GradleException("Missing native library: $jar!/$path")
+                }
+                ZipOutputStream(Files.newOutputStream(temporary)).use { target ->
+                    for (entry in source.entries().asSequence()) {
+                        if ((!entry.name.endsWith(".dll") && !entry.name.endsWith(".so")
+                            && !entry.name.endsWith(".dylib") && !entry.name.endsWith(".jnilib")) || entry.name in keep) {
+                            val copy = ZipEntry(entry.name)
+                            copy.time = entry.time
+                            target.putNextEntry(copy)
+                            source.getInputStream(entry).use { it.copyTo(target) }
+                            target.closeEntry()
+                        }
+                    }
+                }
+            }
+            Files.move(temporary, jar, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
 }
 
 tasks.matching { it.name == "createMinecraftArtifacts" }.configureEach {

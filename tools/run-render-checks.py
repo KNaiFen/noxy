@@ -13,7 +13,7 @@ paths = (BUILD / 'render-check-classpath.txt').read_text().split(os.pathsep)
 cache = Path.home() / '.gradle/caches/modules-2/files-2.1'
 paths += [str(p) for p in (cache / 'org.lwjgl').glob('*/*/*/*-natives-windows.jar') if '3.3.1' in str(p)]
 cp = os.pathsep.join([str(OUT), *dict.fromkeys(paths)])
-checks = sys.argv[1:] or ['NoxyConfigCheck', 'ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
+checks = sys.argv[1:] or ['StorageBackendCheck', 'NoxyConfigCheck', 'ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
                          'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck',
                          'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'LodSeamCheck', 'MeshPassCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'SamplerLifecycleCheck', 'UploadStreamCheck']
 

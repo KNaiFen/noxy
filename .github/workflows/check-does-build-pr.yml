@@ -4,6 +4,9 @@ on: [ pull_request ]
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        native-platform: [windows, linux, macos-arm64]
 
     steps:
       - name: Checkout sources
@@ -21,4 +24,10 @@ jobs:
           cache-read-only: true
 
       - name: Gradle build
-        run: ./gradlew build
+        run: ./gradlew build -PnativePlatform=${{ matrix.native-platform }}
+
+      - name: Verify native packages
+        run: |
+          for jar in versions/*/build/libs/*-${{ matrix.native-platform }}.jar; do
+            python3 tools/check-native-package.py "$jar" --kind noxy --platform ${{ matrix.native-platform }} --verify-only
+          done

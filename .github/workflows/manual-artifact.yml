@@ -4,6 +4,9 @@ on: [ workflow_dispatch ]
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        native-platform: [windows, linux, macos-arm64]
 
     steps:
       - name: Checkout sources
@@ -22,11 +25,17 @@ jobs:
           cache-cleanup: always
 
       - name: Gradle build
-        run: ./gradlew build
+        run: ./gradlew build -PnativePlatform=${{ matrix.native-platform }}
+
+      - name: Verify native packages
+        run: |
+          for jar in versions/*/build/libs/*-${{ matrix.native-platform }}.jar; do
+            python3 tools/check-native-package.py "$jar" --kind noxy --platform ${{ matrix.native-platform }} --verify-only
+          done
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: voxy-artifacts
-          path: build/libs/*.jar
+          name: noxy-${{ matrix.native-platform }}
+          path: versions/*/build/libs/*-${{ matrix.native-platform }}.jar
           archive: false

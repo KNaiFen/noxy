@@ -51,6 +51,7 @@ val rocksdbVersion: String by extra
 val lz4Version: String by extra
 
 val lwjglVersion = "3.3.1"
+val nativeClassifier: String by extra
 
 val shadedDependencies = configurations.create("shadedDependencies") {
     isCanBeConsumed = false
@@ -109,10 +110,8 @@ dependencies {
     implementation(platform("org.lwjgl:lwjgl-bom:$lwjglVersion"))
     implementation("org.lwjgl:lwjgl")
     implementation("org.lwjgl:lwjgl-zstd:$lwjglVersion")
-    runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-windows")
-    runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-linux")
-    runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")
-    runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")
+    runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:$nativeClassifier")
+    runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:$nativeClassifier")
 
     implementation("org.rocksdb:rocksdbjni:$rocksdbVersion")
     implementation("org.lz4:lz4-java:$lz4Version")
@@ -120,8 +119,7 @@ dependencies {
     implementation(jarJar("org.rocksdb:rocksdbjni:$rocksdbVersion")!!)
     implementation(jarJar("org.lz4:lz4-java:$lz4Version")!!)
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion")
-    shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")
-    shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")
+    shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion:$nativeClassifier")
 }
 
 // Dev runs (runClient/runServer) don't receive the jarJar'd / shaded libraries on their
@@ -132,7 +130,7 @@ afterEvaluate {
         "org.rocksdb:rocksdbjni:$rocksdbVersion",
         "org.lz4:lz4-java:$lz4Version",
         "org.lwjgl:lwjgl-zstd:$lwjglVersion",
-        "org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux",
+        "org.lwjgl:lwjgl-zstd:$lwjglVersion:$nativeClassifier",
     ).forEach { dependencies.add("additionalRuntimeClasspath", it) }
 }
 

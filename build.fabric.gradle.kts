@@ -72,6 +72,7 @@ val rocksdbVersion: String by extra
 val lz4Version: String by extra
 
 val lwjglVersion = "3.3.1"
+val nativeClassifier: String by extra
 
 // Force LWJGL to the 1.20.1-compatible version for 1.20.1 variant projects.
 if (project.name.startsWith("1.20.1")) {
@@ -162,16 +163,13 @@ dependencies {
     implementation(platform("org.lwjgl:lwjgl-bom:$lwjglVersion"))
     implementation("org.lwjgl:lwjgl")
     implementation("org.lwjgl:lwjgl-zstd:$lwjglVersion")
-    runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-windows")
-    runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-linux")
-    runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")
-    runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")
+    runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:$nativeClassifier")
+    runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:$nativeClassifier")
 
     implementation(include("org.rocksdb:rocksdbjni:$rocksdbVersion")!!)
     implementation(include("org.lz4:lz4-java:$lz4Version")!!)
     implementation(include("org.lwjgl:lwjgl-zstd:$lwjglVersion")!!)
-    implementation(include("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-windows")!!)
-    implementation(include("org.lwjgl:lwjgl-zstd:$lwjglVersion:natives-linux")!!)
+    implementation(include("org.lwjgl:lwjgl-zstd:$lwjglVersion:$nativeClassifier")!!)
 }
 
 fabricApi {
