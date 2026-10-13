@@ -40,6 +40,9 @@ public final class DiagnosticLog {
     private static final org.apache.logging.log4j.Logger EVENTS=LogManager.getLogger("VoxyDiagnostics");
     private static final Pattern FIELD=Pattern.compile("(?:^| )([a-zA-Z_][a-zA-Z_0-9]*)=");
     private static final Pattern VARIABLE_NUMBER=Pattern.compile("(?<![a-zA-Z])[-+]?\\d+(?:\\.\\d+)?");
+    private static final Map<String,Template> templates=new java.util.concurrent.ConcurrentHashMap<>();
+    private record Field(String name,String segment,int value,int count){}
+    private record Template(String type,List<Field> fields){}
     private static final Map<String,Map<String,Object>> latest=new LinkedHashMap<>();
     private static final Map<String,Map<String,Object>> issues=new LinkedHashMap<>();
     private static final Map<String,Long> levels=new LinkedHashMap<>();
@@ -92,7 +95,21 @@ public final class DiagnosticLog {
     /** Keep native field types from the existing key=value templates. */
     public static void event(String component,String template,Object... values){
         initialize();
+        var parsed=templates.computeIfAbsent(template,DiagnosticLog::parse);
+        var message=new LinkedHashMap<String,Object>();message.put("component",component);message.put("event",parsed.type);
+        message.put("fields",fields(parsed,values));
+        EVENTS.info(new ObjectMessage(message));
+    }
+    private static Map<String,Object> fields(Template template,Object[] values){
         var fields=new LinkedHashMap<String,Object>();
+        for(var field:template.fields){
+            if(field.segment.equals("{}"))fields.put(field.name,jsonValue(values[field.value]));
+            else fields.put(field.name,new ParameterizedMessage(field.segment,Arrays.copyOfRange(values,field.value,field.value+field.count)).getFormattedMessage());
+        }
+        return fields;
+    }
+    private static Template parse(String template){
+        var fields=new ArrayList<Field>();
         var matcher=FIELD.matcher(template);var matches=new ArrayList<java.util.regex.MatchResult>();
         while(matcher.find())matches.add(matcher.toMatchResult());
         int value=0,position=0;
@@ -101,15 +118,12 @@ public final class DiagnosticLog {
             while(position<field.end()){int slot=template.indexOf("{}",position);if(slot<0||slot>=field.end())break;value++;position=slot+2;}
             String segment=template.substring(field.end(),end).strip();int count=0;
             for(int slot=segment.indexOf("{}");slot>=0;slot=segment.indexOf("{}",slot+2))count++;
-            if(segment.equals("{}"))fields.put(field.group(1),jsonValue(values[value]));
-            else fields.put(field.group(1),new ParameterizedMessage(segment,Arrays.copyOfRange(values,value,value+count)).getFormattedMessage());
+            fields.add(new Field(field.group(1),segment,value,count));
             value+=count;position=end;
         }
         String[] words=template.split(" ",3);
         String type=words[0]+(words.length>1&&!words[1].contains("=")?" "+words[1]:"");
-        var message=new LinkedHashMap<String,Object>();message.put("component",component);message.put("event",type);
-        message.put("fields",fields);
-        EVENTS.info(new ObjectMessage(message));
+        return new Template(type,List.copyOf(fields));
     }
     private static Object jsonValue(Object value){
         if(value==null||value instanceof Number||value instanceof Boolean||value instanceof String)return value;
