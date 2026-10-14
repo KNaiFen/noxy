@@ -5,7 +5,7 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.20`，Windows 安装包名为 `noxy-0.1.20+1.20.1-legacyforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.21`，Windows 安装包名为 `noxy-0.1.21+1.20.1-legacyforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
 
 数据库仅保留 RocksDB，已有默认 LOD 缓存继续使用；移除 Redis、LMDB、纯内存存储后端和 Distant Horizons 数据库导入及其命令、依赖。手动配置这些已移除后端的存储配置会明确报错并保留原文件，不会自动覆盖成默认配置。原版世界、区域文件及 ZIP 导入继续保留。
 
@@ -13,7 +13,7 @@ Noxy is an LoD rendering mod for minecraft
 
 主配置为 `config/noxy-config.json`；没有新文件时自动读取旧 `voxy-config.json` 并保存到新文件，旧文件保留。两者同时存在时使用新文件。渲染配置为 `config/noxy-render.json`，其中原 `voxy.*` 设置键会按原值保存为 `noxy.*`，旧键仍可读取。
 
-多人服务器安装配套 VD 后，Noxy 使用服务端 `config/voxy_distant.toml` 中的 `server.uuid` 识别地图，缓存保存在 `.voxy/saves/<UUID>/`，不同连接地址共用同一份缓存。UUID 留空时由服务端自动生成并保存，也可自定义完整 UUID，修改后重启服务端。旧地址目录保留，不自动合并；未安装 VD 的服务器继续按地址识别。
+多人服务器安装配套 VD 后，Noxy 使用“`server.uuid` 配置值＋存档专属 5 位后缀”识别地图，缓存保存在 `.voxy/saves/<配置值>-<后缀>/`，不同连接地址共用同一份缓存。同配置的不同局域网存档、重建后的服务端存档使用不同后缀。配置值留空时自动生成并保存，也可自定义 1～64 位字母、数字、下划线或连字符，修改后重启服务端。旧 UUID 和地址目录保留，不自动合并；未安装 VD 的服务器继续按地址识别。实例关闭会立即唤醒清理线程，避免进服时等待一秒定时睡眠。
 
 诊断输出在 `logs/voxy-diagnostics/`：优先阅读 `summary.json` 的计数、异常样本和最新状态，再按事件查 `latest.jsonl`；历史文件每 8 MiB 轮转并 gzip 压缩，最多保留 4 个。WARN/ERROR 仍保留在游戏日志，JSONL 中保留完整异常栈。配套 VD `0.2.36` 的常规性能诊断需在双端 `voxy_distant.toml` 设 `debug.enabled=true`，逐列 `verbose` 默认关闭。格式、性能对照与使用边界见 [日志系统验证](../docs/noxy/logging-system-20261012.md)。
 

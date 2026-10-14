@@ -41,12 +41,10 @@ public abstract class VoxyInstance {
         this.worldCleaner = new Thread(()->{
             try {
                 while (this.isRunning) {
-                    //noinspection BusyWait
-                    Thread.sleep(1000);
+                    java.util.concurrent.locks.LockSupport.parkNanos(1_000_000_000L);
+                    if (!this.isRunning) break;
                     this.cleanIdle();
                 }
-            } catch (InterruptedException e) {
-                //We are exiting, so just exit
             } catch (Exception e) {
                 Logger.error("Exception in world cleaner",e);
             }
@@ -222,6 +220,7 @@ public abstract class VoxyInstance {
         if(remote!=null)remote.beforeShutdown();
         Logger.info("Shutting down voxy instance");
         this.isRunning = false;
+        java.util.concurrent.locks.LockSupport.unpark(this.worldCleaner);
         try {
             this.worldCleaner.join();
         } catch (InterruptedException e) {

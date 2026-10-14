@@ -66,15 +66,15 @@ public class UnifiedServiceThreadPool {
     public void shutdown() {
         this.serviceManager.shutdown();
         this.selfBlock.release(10000);
-        while (true) {
-            synchronized (this.threads) {
-                if (this.threads.isEmpty()) {
-                    break;
-                }
-            }
+        Thread[] remaining;
+        synchronized (this.threads) {
+            remaining = this.threads.toArray(Thread[]::new);
+        }
+        for (var thread : remaining) {
             try {
-                Thread.sleep(100);
+                thread.join();
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 throw new RuntimeException(e);
             }
         }

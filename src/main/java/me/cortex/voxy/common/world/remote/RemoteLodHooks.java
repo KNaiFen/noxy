@@ -3,7 +3,6 @@ package me.cortex.voxy.common.world.remote;
 import me.cortex.voxy.common.world.WorldEngine;
 import me.cortex.voxy.commonImpl.WorldIdentifier;
 import net.minecraft.world.level.chunk.*;
-import java.util.UUID;
 
 /** The optional transport owns snapshots and must stop before the engine shuts down. */
 public final class RemoteLodHooks {
@@ -15,7 +14,7 @@ public final class RemoteLodHooks {
         void ingestSection(WorldEngine world,LevelChunkSection section,int x,int y,int z,DataLayer block,DataLayer sky);
     }
     public static volatile Handler handler;
-    public static volatile UUID worldId;
+    public static volatile String worldId;
     public static volatile float radiusSquared=-1;
     public static boolean handles(WorldEngine world){var current=handler;return current!=null&&current.handles(world);}
     private RemoteLodHooks(){}
