@@ -25,5 +25,6 @@ public class ClientSessionEvents {
         inSession = false;
 
         VoxyCommon.shutdownInstance();
+        me.cortex.voxy.common.world.remote.RemoteLodHooks.worldId = null;
     }
 }

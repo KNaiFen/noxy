@@ -104,6 +104,8 @@ public class VoxyClientInstance extends VoxyInstance {
         var iserver = Minecraft.getInstance().getSingleplayerServer();
         if (iserver != null) {
             basePath = iserver.getWorldPath(LevelResource.ROOT).resolve("voxy");
+        } else if (me.cortex.voxy.common.world.remote.RemoteLodHooks.worldId != null) {
+            basePath = basePath.resolve(me.cortex.voxy.common.world.remote.RemoteLodHooks.worldId.toString());
         } else {
             var netHandle = Minecraft.getInstance().gameMode;
             if (netHandle == null) {
