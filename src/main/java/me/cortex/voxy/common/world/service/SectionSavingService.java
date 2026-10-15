@@ -27,12 +27,10 @@ public class SectionSavingService {
         var section = task.section;
         section.assertNotFree();
         try {
-            //Unmark it dirty here (if it wasnt or w/e) so that it doesnt pointlessly resave (in theory this should be safe to do)
-            section.setNotDirty();
-            if (section.exchangeIsInSaveQueue(false)) {
-                if(task.engine.getCoverage()==null){task.engine.storage.saveSection(section);section.markStored();}
-                else saveCovered(task.engine,section);
-            }
+            if(task.engine.getCoverage()==null){
+                section.setNotDirty();
+                if(section.exchangeIsInSaveQueue(false)){task.engine.storage.saveSection(section);section.markStored();}
+            }else saveCovered(task.engine,section);
         } catch (Exception e) {
             Logger.error("Section save failed:",WorldEngine.pprintPos(section.key),"queue_jobs=",this.getTaskCount(), e);
         }
@@ -46,6 +44,10 @@ public class SectionSavingService {
             try{
                 long generation;
                 synchronized(coverage){
+                    // Keep writes coalesced while waiting for the previous save or
+                    // an incoming batch. Only writes after this snapshot need a new job.
+                    section.setNotDirty();
+                    if(!section.exchangeIsInSaveQueue(false))return;
                     generation=coverage.meshGeneration(section.key);section.copyDataTo(snapshot._unsafeGetRawDataArray());
                     snapshot._unsafeSetNonEmptyChildren(section.getNonEmptyChildren());snapshot.addNonEmptyBlockCount(section.getNonEmptyBlockCount());
                 }

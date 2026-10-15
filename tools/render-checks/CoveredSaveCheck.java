@@ -47,6 +47,28 @@ public final class CoveredSaveCheck {
                 check(storage.saves==3,"initial AIR must save once; identical stored AIR must not save again");
             }
             var section=world.sections.get(WorldEngine.getWorldSectionId(2,0,0,0));
+            for(Object lock:List.of(section,coverage)){
+                int before=storage.saves;
+                var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+                Thread worker;boolean coalesced=true;
+                synchronized(lock){
+                    section.markDirty();coverage.awaitingSave(section.key);world.saveSection(section,true,false);
+                    worker=new Thread(()->{try{manager.tryRunAJob();}catch(Throwable error){failure.set(error);}},"covered-save-lock-check");worker.start();
+                    long deadline=System.nanoTime()+5_000_000_000L;
+                    while(worker.getState()!=Thread.State.BLOCKED&&worker.isAlive()&&System.nanoTime()<deadline)Thread.sleep(1);
+                    check(worker.getState()==Thread.State.BLOCKED,"save must be waiting for the held snapshot lock");
+                    synchronized(coverage){for(int update=0;update<31;update++){
+                        section._unsafeGetRawDataArray()[0]^=1L<<56;section.markDirty();
+                        coalesced&=!world.saveSection(section,true,false);
+                    }}
+                }
+                worker.join(5000);check(!worker.isAlive(),"save worker did not finish");
+                if(failure.get()!=null)throw new AssertionError("save worker failed",failure.get());
+                while(world.saving.getTaskCount()!=0)manager.tryRunAJob();
+                check(coalesced,"writes before the snapshot must coalesce while waiting for its lock");
+                check(world.saving.getTaskCount()==0&&storage.saves==before+1,"waiting mutations must produce exactly one stored snapshot");
+                check(Arrays.equals(storage.data,section._unsafeGetRawDataArray()),"waiting mutations were not persisted");
+            }
             final CoverageStore writing=coverage;
             for(int mode=0;mode<3;mode++){
                 coverage.beginWrite(0,0,0,1);coverage.awaitingSave(section.key);world.saveSection(section,true,false);int before=storage.saves;final int mutation=mode;
@@ -59,7 +81,7 @@ public final class CoveredSaveCheck {
             var absent=new ActiveSectionTracker(1,s->1,2);loaded=absent.acquire(2,0,0,0,false);check(!loaded.isStored(),"new AIR still needs its first save");loaded.release();
             coverage.checkpoint(storage::flush);coverage.closeUnconfirmed();coverage=new CoverageStore(path);coverage.remote(0,1,64);world.setCoverage(coverage);
             check(coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(2,2)),"AIR coverage survives checkpoint/reopen");
-            System.out.println("COVERED_SAVE_PASS initial AIR, unchanged revisions, coverage-only generation, concurrent light/occupancy writes, load state and checkpoint reopen");
+            System.out.println("COVERED_SAVE_PASS initial AIR, unchanged revisions, section/coverage lock wait coalescing, coverage-only generation, concurrent light/occupancy writes, load state and checkpoint reopen");
         }finally{
             world.saving.shutdown();for(var s:world.sections.values()){check(s.getRefCount()==1,"reference leak");s.release();}coverage.closeUnconfirmed();
             try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}
