@@ -95,6 +95,8 @@ public class MultiThreadPrioritySemaphore {
 
     private volatile Block[] blocks = new Block[0];
 
+    public int getBlockCount() {return this.blocks.length;}
+
     public MultiThreadPrioritySemaphore(IntSupplier executor) {
         this.executor = executor;
     }

@@ -42,7 +42,8 @@ public class VoxyClientInstance extends VoxyInstance {
     @Override
     public void updateDedicatedThreads() {
         int target = VoxyConfig.CONFIG.serviceThreads;
-        if (!VoxyConfig.CONFIG.dontUseSodiumBuilderThreads) {
+        // The builder can still belong to the previous instance after a storage switch.
+        if (!VoxyConfig.CONFIG.dontUseSodiumBuilderThreads && this.getThreadPool().groupSemaphore.getBlockCount()>1) {
             var swr = SodiumWorldRenderer.instanceNullable();
             if (swr != null) {
                 var rsm = ((AccessorSodiumWorldRenderer) swr).getRenderSectionManager();
