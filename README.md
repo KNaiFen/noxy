@@ -5,7 +5,7 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.24`，Windows 安装包名为 `noxy-0.1.24+1.20.1-legacyforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.25`，Windows 安装包名为 `noxy-0.1.25+1.20.1-legacyforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
 
 数据库仅保留 RocksDB，已有默认 LOD 缓存继续使用；移除 Redis、LMDB、纯内存存储后端和 Distant Horizons 数据库导入及其命令、依赖。手动配置这些已移除后端的存储配置会明确报错并保留原文件，不会自动覆盖成默认配置。原版世界、区域文件及 ZIP 导入继续保留。
 
@@ -20,6 +20,8 @@ Noxy is an LoD rendering mod for minecraft
 `0.1.23` 配套 VD `0.2.49` 只在 Embeddium 构建线程已接入当前实例时扣减专用服务线程，修复地图身份切换后配置 6 线程实际只用 2 线程的问题。大范围接收仍有区段反复加载和保存成本，实测及限制见 [持续接收掉速调查](../docs/voxy-distant/reports/receive-slowdown-20261015.md)。
 
 `0.1.24` 配套 VD `0.2.50` 合并保存任务等待快照期间的更新，并按区域补齐远处缺失数据，减少共享父节点的重复加载和保存；保存反压阈值、缓存上限和持久化确认规则保持不变。[验证结果与适用范围](../docs/voxy-distant/reports/receive-locality-fix-20261015.md)。
+
+`0.1.25` 配套 VD `0.2.51` 将保存任务合并延续到写入完成，按最终快照确认是否需要重存，避免写入期间重复请求或恢复原值造成额外保存。[保存工作量对照与持久化验证](../docs/voxy-distant/reports/save-coalesce-20261015.md)。
 
 诊断输出在 `logs/voxy-diagnostics/`：优先阅读 `summary.json` 的计数、异常样本和最新状态，再按事件查 `latest.jsonl`；历史文件每 8 MiB 轮转并 gzip 压缩，最多保留 4 个。WARN/ERROR 仍保留在游戏日志，JSONL 中保留完整异常栈。配套 VD `0.2.36` 的常规性能诊断需在双端 `voxy_distant.toml` 设 `debug.enabled=true`，逐列 `verbose` 默认关闭。格式、性能对照与使用边界见 [日志系统验证](../docs/noxy/logging-system-20261012.md)。
 

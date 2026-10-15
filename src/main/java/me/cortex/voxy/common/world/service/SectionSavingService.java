@@ -44,27 +44,35 @@ public class SectionSavingService {
             try{
                 long generation;
                 synchronized(coverage){
-                    // Keep writes coalesced while waiting for the previous save or
-                    // an incoming batch. Only writes after this snapshot need a new job.
+                    // Keep the queue entry owned until this snapshot is stored and
+                    // checked, including updates arriving during storage I/O.
                     section.setNotDirty();
-                    if(!section.exchangeIsInSaveQueue(false))return;
                     generation=coverage.meshGeneration(section.key);section.copyDataTo(snapshot._unsafeGetRawDataArray());
                     snapshot._unsafeSetNonEmptyChildren(section.getNonEmptyChildren());snapshot.addNonEmptyBlockCount(section.getNonEmptyBlockCount());
                 }
+                boolean stored=false;
                 long started=me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.start();
-                try{world.storage.saveSection(snapshot);}finally{me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.end(me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.Metric.CLIENT_STORAGE_SAVE,started);}
-                boolean current;
-                synchronized(coverage){
-                    section.markStored();
-                    // Mesh generations also track coverage-only changes. A matching stored
-                    // snapshot is already complete, even if that generation moved on.
-                    if(generation!=coverage.meshGeneration(section.key)
-                            &&section.getNonEmptyChildren()==snapshot.getNonEmptyChildren()
-                            &&java.util.Arrays.equals(section._unsafeGetRawDataArray(),snapshot._unsafeGetRawDataArray()))
-                        generation=coverage.meshGeneration(section.key);
-                    current=coverage.saved(section.key,generation);
+                try{world.storage.saveSection(snapshot);stored=true;}finally{
+                    me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.end(me.cortex.voxy.common.world.remote.RemoteLodDiagnostics.Metric.CLIENT_STORAGE_SAVE,started);
+                    synchronized(coverage){
+                        section.exchangeIsInSaveQueue(false);
+                        if(stored){
+                            section.markStored();
+                            // Mesh generations also track coverage-only changes. A matching stored
+                            // snapshot is already complete, even if that generation moved on.
+                            boolean dirty=section.setNotDirty();
+                            long latest=coverage.meshGeneration(section.key);
+                            boolean current=!dirty&&generation==latest
+                                    ||section.getNonEmptyChildren()==snapshot.getNonEmptyChildren()
+                                    &&java.util.Arrays.equals(section._unsafeGetRawDataArray(),snapshot._unsafeGetRawDataArray());
+                            if(current)coverage.saved(section.key,latest);
+                            if(!current){section.markDirty();world.saveSection(section,true,false);}
+                        }else{
+                            // Failed I/O must leave the section eligible for saving again.
+                            section.markDirty();
+                        }
+                    }
                 }
-                if(!current){section.markDirty();world.saveSection(section,true,false);}
             }finally{snapshot.release();}
         }
         coverage.checkpointIfDue(world.storage::flush);

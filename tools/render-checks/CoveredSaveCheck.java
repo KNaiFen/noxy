@@ -18,9 +18,9 @@ public final class CoveredSaveCheck {
     static Field field(Class<?> c,String n)throws Exception{var f=c.getDeclaredField(n);f.setAccessible(true);return f;}
     static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
     static final class Storage extends SectionStorage {
-        int saves;Runnable duringSave;long[] data;byte children;
+        int saves;Runnable duringSave;long[] data;byte children;boolean fail;
         public int loadSection(WorldSection section){if(data==null)return 1;System.arraycopy(data,0,section._unsafeGetRawDataArray(),0,data.length);section._unsafeSetNonEmptyChildren(children);return 0;}
-        public void saveSection(WorldSection section){saves++;data=section.copyData();children=section.getNonEmptyChildren();var action=duringSave;duringSave=null;if(action!=null)action.run();}
+        public void saveSection(WorldSection section){saves++;if(fail){fail=false;throw new IllegalStateException("injected storage failure");}data=section.copyData();children=section.getNonEmptyChildren();var action=duringSave;duringSave=null;if(action!=null)action.run();}
         public void putIdMapping(int id,ByteBuffer data){}
         public Int2ObjectOpenHashMap<byte[]> getIdMappingsData(){return new Int2ObjectOpenHashMap<>();}
         public void flush(){}public void close(){}public void iteratePositions(int level,LongConsumer action){}
@@ -70,20 +70,30 @@ public final class CoveredSaveCheck {
                 check(Arrays.equals(storage.data,section._unsafeGetRawDataArray()),"waiting mutations were not persisted");
             }
             final CoverageStore writing=coverage;
-            for(int mode=0;mode<3;mode++){
+            for(int mode=0;mode<5;mode++){
                 coverage.beginWrite(0,0,0,1);coverage.awaitingSave(section.key);world.saveSection(section,true,false);int before=storage.saves;final int mutation=mode;
-                storage.duringSave=()->{synchronized(writing){writing.meshBegin(0,0,0,1);if(mutation==1)section._unsafeGetRawDataArray()[0]^=1L<<56;if(mutation==2)section._unsafeSetNonEmptyChildren((byte)1);writing.meshEnd(world,0,0,0,1);}};
-                manager.tryRunAJob();check(world.saving.getTaskCount()==(mode==0?0:1),"coverage-only update is complete; light/occupancy mutation requires another save");
-                while(world.saving.getTaskCount()!=0)manager.tryRunAJob();check(storage.saves-before==(mode==0?1:2),"save count");
+                storage.duringSave=()->{synchronized(writing){writing.meshBegin(0,0,0,1);if(mutation==1)section._unsafeGetRawDataArray()[0]^=1L<<56;if(mutation==2)section._unsafeSetNonEmptyChildren((byte)1);if(mutation==3){section._unsafeGetRawDataArray()[0]^=1L<<56;section.markDirty();world.saveSection(section,true,false);section._unsafeGetRawDataArray()[0]^=1L<<56;}if(mutation==4){section.markDirty();world.saveSection(section,true,false);}writing.meshEnd(world,0,0,0,1);}};
+                boolean changed=mode==1||mode==2;
+                manager.tryRunAJob();check(world.saving.getTaskCount()==(changed?1:0),"only a snapshot that differs from current data requires another save");
+                while(world.saving.getTaskCount()!=0)manager.tryRunAJob();check(storage.saves-before==(changed?2:1),"save count");
                 check(Arrays.equals(storage.data,section._unsafeGetRawDataArray())&&storage.children==section.getNonEmptyChildren(),"latest snapshot persisted");
             }
+            coverage.awaitingSave(section.key);world.saveSection(section,true,false);int before=storage.saves;
+            storage.duringSave=()->{synchronized(writing){section._unsafeGetRawDataArray()[0]^=1L<<56;section.markDirty();world.saveSection(section,true,false);}};
+            manager.tryRunAJob();check(world.saving.getTaskCount()==1,"dirty internal write without a mesh generation change must resave");
+            manager.tryRunAJob();check(storage.saves==before+2&&Arrays.equals(storage.data,section._unsafeGetRawDataArray()),"internal write was not persisted");
+            coverage.awaitingSave(section.key);section.markDirty();world.saveSection(section,true,false);storage.fail=true;manager.tryRunAJob();
+            check(world.saving.getTaskCount()==0&&section.getRefCount()==1,"storage failure retained a job/reference");
+            var pending=(Map<?,?>)field(CoverageStore.class,"pendingSaves").get(coverage);check(pending.values().stream().anyMatch(v->((Set<?>)v).contains(section.key)),"failed storage incorrectly confirmed coverage");
+            check(world.saveSection(section,true,false),"failed save left the section stuck in queue");manager.tryRunAJob();
+            check(world.saving.getTaskCount()==0&&pending.values().stream().noneMatch(v->((Set<?>)v).contains(section.key)),"retry did not save/confirm coverage");
             var tracker=new ActiveSectionTracker(1,storage::loadSection,2);var loaded=tracker.acquire(2,0,0,0,false);check(loaded.isStored(),"loaded data retains stored state");loaded.release();
             var absent=new ActiveSectionTracker(1,s->1,2);loaded=absent.acquire(2,0,0,0,false);check(!loaded.isStored(),"new AIR still needs its first save");loaded.release();
             coverage.checkpoint(storage::flush);coverage.closeUnconfirmed();coverage=new CoverageStore(path);coverage.remote(0,1,64);world.setCoverage(coverage);
             check(coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(2,2)),"AIR coverage survives checkpoint/reopen");
-            System.out.println("COVERED_SAVE_PASS initial AIR, unchanged revisions, section/coverage lock wait coalescing, coverage-only generation, concurrent light/occupancy writes, load state and checkpoint reopen");
+            System.out.println("COVERED_SAVE_PASS initial AIR, unchanged revisions, section/coverage lock wait coalescing, coverage-only generation, IO-time duplicate/restored writes, concurrent light/occupancy writes, load state and checkpoint reopen");
         }finally{
-            world.saving.shutdown();for(var s:world.sections.values()){check(s.getRefCount()==1,"reference leak");s.release();}coverage.closeUnconfirmed();
+            while(world.saving.getTaskCount()!=0)manager.tryRunAJob();world.saving.shutdown();for(var s:world.sections.values()){check(s.getRefCount()==1,"reference leak");s.release();}coverage.closeUnconfirmed();
             try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}
         }
     }
