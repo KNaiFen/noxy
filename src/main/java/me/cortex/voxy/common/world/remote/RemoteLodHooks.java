@@ -7,6 +7,7 @@ import net.minecraft.world.level.chunk.*;
 /** The optional transport owns snapshots and must stop before the engine shuts down. */
 public final class RemoteLodHooks {
     public interface Handler {
+        boolean isStorageReady();
         void worldCreated(WorldEngine world,WorldIdentifier identifier);
         void beforeShutdown();
         boolean handles(WorldEngine world);
