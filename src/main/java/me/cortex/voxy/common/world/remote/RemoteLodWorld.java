@@ -114,22 +114,34 @@ public final class RemoteLodWorld {
             var node=pending.get(section.key);
             if(node==null){section.acquire();node=new Node(section);pending.put(section.key,node);}
             if(save&&!node.save)world.getCoverage().awaitingSave(section.key);
-            node.neighbors|=neighbors;node.children|=children;node.save|=save;
+            node.neighbors|=neighbors;node.children|=children;node.save|=save;node.updated=true;
         }
         public void flushIfFull(){if(pending.size()>=MAX_PENDING)finish();}
-        public void finish(){
+        /** Publish completed voxels now, retaining only nodes still awaiting a save. */
+        public void publish(){
             synchronized(world.getCoverage()){
-                try{for(var node:pending.values()){
+                for(var it=pending.values().iterator();it.hasNext();){
+                    var node=it.next();if(!node.updated)continue;
                     var section=node.section;
                     if(section.lvl>0){int children=section.getNonEmptyChildren();occupancy(section,node.children);node.save|=children!=section.getNonEmptyChildren();}
                     // Coverage can change the rendered split without changing stored voxels.
                     world.markDirty(section,WorldEngine.DEFAULT_UPDATE_FLAGS|(node.save?0:WorldEngine.UPDATE_TYPE_DONT_SAVE),node.neighbors);
-                    if(node.save){world.getCoverage().awaitingSave(section.key);world.saveSection(section,true,false);}
-                }}finally{for(var node:pending.values())node.section.release();pending.clear();}
+                    if(node.save)world.getCoverage().awaitingSave(section.key);
+                    node.updated=false;node.neighbors=0;node.children=0;
+                    if(!node.save){it.remove();section.release();}
+                }
+            }
+        }
+        public void finish(){
+            synchronized(world.getCoverage()){
+                try{
+                    publish();
+                    for(var node:pending.values())world.saveSection(node.section,true,false);
+                }finally{for(var node:pending.values())node.section.release();pending.clear();}
             }
         }
         private static final class Node {
-            final WorldSection section;int neighbors,children;boolean save;
+            final WorldSection section;int neighbors,children;boolean save,updated;
             Node(WorldSection section){this.section=section;}
         }
     }

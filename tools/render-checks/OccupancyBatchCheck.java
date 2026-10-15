@@ -43,7 +43,10 @@ public class OccupancyBatchCheck {
                 source.setPosition(column&15,y,column>>4);Arrays.fill(source.section,stone);source.lvl0NonAirCount=4096;
                 synchronized(coverage){RemoteLodWorld.insertSparse(world,source,0,1000,false,adjacent);}
             }
-            peak=Math.max(peak,((Map<?,?>)pendingField.get(adjacent)).size());adjacent.flushIfFull();
+            adjacent.publish();
+            for(var section:world.sections.values())if(section.lvl>0){int before=section.getNonEmptyChildren()&255;RemoteLodWorld.occupancy(section);if(before!=(section.getNonEmptyChildren()&255))throw new AssertionError("Network publication delayed occupancy");}
+            int retained=((Map<?,?>)pendingField.get(adjacent)).size();peak=Math.max(peak,retained);adjacent.flushIfFull();
+            if(retained>=64&&!((Map<?,?>)pendingField.get(adjacent)).isEmpty())throw new AssertionError("64-node writeback boundary did not flush");
         }
         adjacent.finish();
         if(!((Map<?,?>)pendingField.get(adjacent)).isEmpty()||world.saves<=savesBefore)throw new AssertionError("Bounded batch did not finish");

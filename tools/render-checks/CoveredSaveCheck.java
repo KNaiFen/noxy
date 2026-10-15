@@ -81,9 +81,23 @@ public final class CoveredSaveCheck {
             var absent=new ActiveSectionTracker(1,s->1,2);loaded=absent.acquire(2,0,0,0,false);check(!loaded.isStored(),"new AIR still needs its first save");loaded.release();
             coverage.checkpoint(storage::flush);coverage.closeUnconfirmed();coverage=new CoverageStore(path);coverage.remote(0,1,64);world.setCoverage(coverage);
             check(coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(2,2)),"AIR coverage survives checkpoint/reopen");
+            var deferred=new RemoteLodWorld.Batch(world);int beforeDeferred=storage.saves;
+            Arrays.fill(source.section,Mapper.composeMappingId((byte)15,1,0));
+            for(int round=3;round<=4;round++){
+                synchronized(coverage){coverage.restrict(0,0,0,1,round);coverage.meshBegin(0,0,0,1);RemoteLodWorld.insertSparse(world,source,2,round,false,deferred);deferred.publish();coverage.meshEnd(world,0,0,0,1);}
+                check(world.saving.getTaskCount()==0&&storage.saves==beforeDeferred,"published network response saved before the writeback boundary");
+                check(coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(round,2)),"deferred save delayed visible coverage");
+                coverage.checkpoint(storage::flush);
+                var pending=(Map<?,?>)field(CoverageStore.class,"pendingSaves").get(coverage);
+                check(pending.values().stream().anyMatch(v->!((Set<?>)v).isEmpty()),"checkpoint confirmed a retained unsaved node");
+            }
+            deferred.finish();while(world.saving.getTaskCount()!=0)manager.tryRunAJob();
+            check(storage.saves==beforeDeferred+3,"shared parent writeback was not coalesced across responses");
+            coverage.checkpoint(storage::flush);coverage.closeUnconfirmed();coverage=new CoverageStore(path);coverage.remote(0,1,64);world.setCoverage(coverage);
+            check(coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(4,2)),"deferred writeback did not survive checkpoint/reopen");
             System.out.println("COVERED_SAVE_PASS initial AIR, unchanged revisions, section/coverage lock wait coalescing, coverage-only generation, concurrent light/occupancy writes, load state and checkpoint reopen");
         }finally{
-            world.saving.shutdown();for(var s:world.sections.values()){check(s.getRefCount()==1,"reference leak");s.release();}coverage.closeUnconfirmed();
+            while(world.saving.getTaskCount()!=0)manager.tryRunAJob();world.saving.shutdown();for(var s:world.sections.values()){check(s.getRefCount()==1,"reference leak");s.release();}coverage.closeUnconfirmed();
             try(var files=Files.walk(root)){for(var file:files.sorted(Comparator.reverseOrder()).toList())Files.delete(file);}
         }
     }
