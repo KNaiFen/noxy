@@ -1,0 +1,251 @@
+import me.cortex.voxy.client.core.RenderProperties;
+import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.core.gl.shader.ShaderLoader;
+import me.cortex.voxy.client.core.rendering.Viewport;
+import me.cortex.voxy.client.core.rendering.objects.DistantObjectRenderer;
+import me.cortex.voxy.client.core.rendering.objects.ObjectMesh;
+import me.cortex.voxy.client.core.rendering.post.FullscreenBlit;
+import org.joml.*;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
+import java.util.*;
+import java.lang.Math;
+import static org.lwjgl.glfw.GLFW.*;
+import static org.lwjgl.opengl.GL46C.*;
+
+/** Exact production object shaders and FBO lifecycle, without a Minecraft world. */
+public class ObjectDepthCheck {
+    private static int checks;
+    private static final Vector4f RED = new Vector4f(1,0,0,1), GREEN = new Vector4f(0,1,0,1);
+
+    private static final class View extends Viewport<View> {
+        View(RenderProperties properties) { super(properties); }
+        public GlBuffer getRenderList() { return null; }
+    }
+
+    private static final class Scene implements AutoCloseable {
+        final boolean zero, reverse;
+        final RenderProperties properties;
+        final View view;
+        final Matrix4f sourceProjection;
+        final DistantObjectRenderer renderer;
+        final ObjectMesh mesh;
+        int width, height, sourceDepth, colour, terrain, source, target;
+        boolean expectScissor;
+
+        Scene(boolean zero, boolean reverse, String patch) {
+            this(zero,reverse,patch,zero);
+        }
+
+        Scene(boolean zero, boolean reverse, String patch, boolean projectionZero) {
+            this.zero=zero; this.reverse=reverse;
+            properties=new RenderProperties(projectionZero,reverse,false);
+            glClipControl(GL_LOWER_LEFT,zero?GL_ZERO_TO_ONE:GL_NEGATIVE_ONE_TO_ONE);
+            glClearDepth(properties.clearDepth());
+            sourceProjection=new Matrix4f().perspective(1,1,reverse?100:.1f,reverse?.1f:100,zero);
+            view=new View(properties);
+            glPixelStorei(GL_UNPACK_SKIP_PIXELS,3);glPixelStorei(GL_UNPACK_SKIP_ROWS,2);
+            renderer=new DistantObjectRenderer(properties,null,patch);
+            if(glGetInteger(GL_UNPACK_SKIP_PIXELS)!=3||glGetInteger(GL_UNPACK_SKIP_ROWS)!=2)throw new AssertionError("Pixel unpack state changed");
+            glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);glPixelStorei(GL_UNPACK_SKIP_ROWS,0);
+            var vertices=BufferUtils.createFloatBuffer(6*8);
+            for (float[] xy : new float[][]{{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}})
+                vertices.put(new float[]{xy[0],xy[1],0,0,1,0,(xy[0]+1)/2,(xy[1]+1)/2});
+            vertices.flip(); mesh=new ObjectMesh(vertices);
+            resize(33,25);
+        }
+
+        void resize(int w,int h) {
+            if (source!=0) deleteTargets();
+            width=w; height=h;
+            sourceDepth=texture(GL_DEPTH_COMPONENT32F,w*2,h*2);
+            colour=texture(GL_RGBA32F,w,h);
+            terrain=texture(GL_DEPTH32F_STENCIL8,w,h);
+            source=glCreateFramebuffers(); target=glCreateFramebuffers();
+            glNamedFramebufferTexture(source,GL_DEPTH_ATTACHMENT,sourceDepth,0);
+            glNamedFramebufferDrawBuffer(source,GL_NONE); glNamedFramebufferReadBuffer(source,GL_NONE);
+            glNamedFramebufferTexture(target,GL_DEPTH_STENCIL_ATTACHMENT,terrain,0);
+            glNamedFramebufferTexture(target,GL_COLOR_ATTACHMENT0,colour,0);
+            glNamedFramebufferDrawBuffer(target,GL_COLOR_ATTACHMENT0);
+            for (int fbo:new int[]{source,target})
+                if (glCheckNamedFramebufferStatus(fbo,GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) throw new AssertionError("FBO");
+            view.setScreenSize(w,h).setProjection(new Matrix4f().perspective(1,1,reverse?1000:1,reverse?1:1000,properties.isZero2One()))
+                    .setVanillaProjection(sourceProjection).setModelView(new Matrix4f()).update();
+        }
+
+        void reset(float sourceDistance,float terrainDistance,boolean placeholder) {
+            glDisable(GL_SCISSOR_TEST); expectScissor=false;
+            glViewport(0,0,width,height);
+            glClearDepth(properties.clearDepth());
+            // Only the lower-left quarter belongs to the actual source viewport.
+            // The opposite-depth padding catches accidental full-texture UV sampling.
+            float[] depths=new float[width*height*4]; Arrays.fill(depths,properties.inverseClearDepth());
+            float value=Float.isInfinite(sourceDistance)?properties.clearDepth():depth(sourceProjection,sourceDistance);
+            for(int y=0;y<height;y++) Arrays.fill(depths,y*width*2,y*width*2+width,value);
+            glTextureSubImage2D(sourceDepth,0,0,0,width*2,height*2,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
+            float lod=placeholder?properties.inverseClearDepth():Float.isInfinite(terrainDistance)?properties.clearDepth():depth(view.projection,terrainDistance);
+            glClearNamedFramebufferfi(target,GL_DEPTH_STENCIL,0,lod,7);
+            glClearNamedFramebufferfv(target,GL_COLOR,0,new float[]{0,0,0,0});
+            glEnable(GL_STENCIL_TEST); glStencilFunc(GL_NEVER,0,255);
+            glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
+            glDepthFunc(GL_LESS); glDepthMask(true);
+        }
+
+        DistantObjectRenderer.Instance instance(float distance,Vector4f colour,int texture,Matrix4f transform) {
+            return new DistantObjectRenderer.Instance(mesh,0,0,-distance,transform,colour,texture,1,1,37);
+        }
+
+        void draw(DistantObjectRenderer.Instance... instances) {
+            renderer.setInstances(List.of(instances));
+            renderer.render(view,source,target,terrain,new int[]{colour},sourceProjection,width,height);
+            if(!glIsEnabled(GL_STENCIL_TEST)||glGetInteger(GL_DEPTH_FUNC)!=GL_LESS) throw new AssertionError("GL state restoration");
+            if(glIsEnabled(GL_SCISSOR_TEST)!=expectScissor) throw new AssertionError("Scissor restoration");
+        }
+
+        float depth(Matrix4f projection,float distance) {
+            var clip=projection.transform(new Vector4f(0,0,-distance,1));
+            return zero?clip.z/clip.w:clip.z/clip.w*.5f+.5f;
+        }
+
+        void expect(String name,Vector4f expected,float expectedDepth) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER,target);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+            float[] actual=new float[4],d=new float[1]; int[] stencil=new int[1];
+            glReadPixels(width/2,height/2,1,1,GL_RGBA,GL_FLOAT,actual);
+            glReadPixels(width/2,height/2,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,d);
+            glReadPixels(width/2,height/2,1,1,GL_STENCIL_INDEX,GL_UNSIGNED_INT,stencil);
+            if(Math.abs(actual[0]-expected.x)>1e-5||Math.abs(actual[1]-expected.y)>1e-5||
+                    Math.abs(actual[2]-expected.z)>1e-5||Math.abs(actual[3]-expected.w)>1e-5||
+                    Math.abs(d[0]-expectedDepth)>2e-6||stencil[0]!=7)
+                throw new AssertionError(name+" zero="+zero+" reverse="+reverse+" colour="+Arrays.toString(actual)+
+                        " depth="+d[0]+" expected="+expectedDepth+" stencil="+stencil[0]);
+            error(name); checks++;
+        }
+
+        void deleteTargets() { glDeleteFramebuffers(new int[]{source,target}); glDeleteTextures(new int[]{sourceDepth,colour,terrain}); }
+        void expectSource(String name,float expected) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER,source); float[] actual=new float[1];
+            glReadPixels(width/2,height/2,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,actual);
+            if(Math.abs(actual[0]-expected)>2e-6) throw new AssertionError(name+" source depth="+actual[0]+" expected="+expected);
+            error(name);checks++;
+        }
+
+        void followingPixel(String name,float distance,boolean visible) {
+            int colourAfter=texture(GL_RGBA32F,width*2,height*2);
+            glNamedFramebufferTexture(source,GL_COLOR_ATTACHMENT0,colourAfter,0);
+            glNamedFramebufferDrawBuffer(source,GL_COLOR_ATTACHMENT0);
+            glClearNamedFramebufferfv(source,GL_COLOR,0,new float[]{0,0,0,0});
+            String vert="#version 450 core\nvoid main(){gl_Position=vec4(vec2(gl_VertexID&1,(gl_VertexID>>1)&1)*2-1,0,1);}";
+            String frag="#version 450 core\nlayout(location=0) out vec4 colour;uniform float d;void main(){colour=vec4(0,0,1,1);gl_FragDepth=d;}";
+            int program=glCreateProgram();
+            for(var entry:Map.of(GL_VERTEX_SHADER,vert,GL_FRAGMENT_SHADER,frag).entrySet()) {
+                int shader=glCreateShader(entry.getKey());glShaderSource(shader,entry.getValue());glCompileShader(shader);
+                if(glGetShaderi(shader,GL_COMPILE_STATUS)==0)throw new AssertionError(glGetShaderInfoLog(shader));
+                glAttachShader(program,shader);glDeleteShader(shader);
+            }
+            glLinkProgram(program);if(glGetProgrami(program,GL_LINK_STATUS)==0)throw new AssertionError(glGetProgramInfoLog(program));
+            int vao=glCreateVertexArrays();glBindFramebuffer(GL_FRAMEBUFFER,source);glViewport(0,0,width,height);
+            glDisable(GL_STENCIL_TEST);glDisable(GL_SCISSOR_TEST);glEnable(GL_DEPTH_TEST);glDepthFunc(properties.closerEqualDepthCompare());
+            glUseProgram(program);glUniform1f(glGetUniformLocation(program,"d"),depth(sourceProjection,distance));
+            glBindVertexArray(vao);glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+            float[] pixel=new float[4];glReadBuffer(GL_COLOR_ATTACHMENT0);glReadPixels(width/2,height/2,1,1,GL_RGBA,GL_FLOAT,pixel);
+            if((pixel[2]>.5f)!=visible)throw new AssertionError(name+" following pixel="+Arrays.toString(pixel));
+            glDeleteVertexArrays(vao);glDeleteProgram(program);glDeleteTextures(colourAfter);
+            glNamedFramebufferTexture(source,GL_COLOR_ATTACHMENT0,0,0);glNamedFramebufferDrawBuffer(source,GL_NONE);
+            error(name);checks++;
+        }
+
+        void finalColour() {
+            int output=texture(GL_RGBA32F,width*2,height*2);
+            glNamedFramebufferTexture(source,GL_COLOR_ATTACHMENT0,output,0);glNamedFramebufferDrawBuffer(source,GL_COLOR_ATTACHMENT0);
+            glClearNamedFramebufferfv(source,GL_COLOR,0,new float[]{0,0,0,0});
+            var blit=new FullscreenBlit(properties,"voxy:post/blit_texture_depth_cutout.frag",b->b.define("EMIT_COLOUR").define("OBJECT_DEPTH"));
+            glBindFramebuffer(GL_FRAMEBUFFER,source);glViewport(0,0,width,height);
+            glDisable(GL_STENCIL_TEST);glDisable(GL_SCISSOR_TEST);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);
+            blit.bind();
+            glUniformMatrix4fv(1,false,new Matrix4f(view.projection).invert().get(new float[16]));
+            glUniformMatrix4fv(2,false,sourceProjection.get(new float[16]));
+            glUniform1i(9,1);glUniform2f(10,zero?1:2,zero?0:-1);
+            glUniform1f(11,reverse?0:1);
+            glBindTextureUnit(0,terrain);glBindTextureUnit(3,colour);glBindTextureUnit(4,renderer.frameDepthTexture());
+            glBindSampler(4,0);
+            blit.blit();
+            float[] pixel=new float[4];glReadBuffer(GL_COLOR_ATTACHMENT0);glReadPixels(width/2,height/2,1,1,GL_RGBA,GL_FLOAT,pixel);
+            if(Math.abs(pixel[0]-1)>1e-5||Math.abs(pixel[3]-1)>1e-5)throw new AssertionError("production final mixed clip colour="+Arrays.toString(pixel));
+            blit.delete();glDeleteTextures(output);error("production final mixed clip");checks++;
+        }
+        public void close() { renderer.free(); mesh.free(); view.delete(); deleteTargets(); error("free"); }
+    }
+
+    private static int texture(int format,int width,int height) {
+        int texture=glCreateTextures(GL_TEXTURE_2D);
+        glTextureStorage2D(texture,1,format,width,height);
+        glTextureParameteri(texture,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTextureParameteri(texture,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        return texture;
+    }
+
+    private static void error(String name) {
+        int error=glGetError(); if(error!=GL_NO_ERROR) throw new AssertionError(name+" GL error 0x"+Integer.toHexString(error));
+    }
+
+    public static void main(String[] args) {
+        if(!glfwInit()) throw new AssertionError("GLFW");
+        glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE); glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,6);
+        long window=glfwCreateWindow(64,64,"Noxy object depth",0,0); if(window==0) throw new AssertionError("GL context");
+        glfwMakeContextCurrent(window); GL.createCapabilities(); com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
+        var clear=new Vector4f(0,0,0,0); var identity=new Matrix4f();
+        for(boolean zero:new boolean[]{false,true}) for(boolean reverse:new boolean[]{false,true}) {
+            try(var s=new Scene(zero,reverse,null)) {
+                s.reset(5,Float.POSITIVE_INFINITY,true);
+                s.draw(s.instance(3,RED,0,identity)); s.expect("source front replaces NEAR",RED,s.depth(s.view.projection,3));
+                s.expectSource("source bridge near",s.depth(s.sourceProjection,3));
+                s.followingPixel("following entity behind",4,false);
+                s.followingPixel("following entity front",2,true);
+                s.reset(5,Float.POSITIVE_INFINITY,true);
+                s.draw(s.instance(10,RED,0,identity)); s.expect("source occludes",clear,s.properties.inverseClearDepth());
+                s.reset(Float.POSITIVE_INFINITY,40,false);
+                s.draw(s.instance(10,RED,0,identity)); s.expect("mountain front",RED,s.depth(s.view.projection,10));
+                s.reset(Float.POSITIVE_INFINITY,40,false);
+                s.draw(s.instance(60,RED,0,identity)); s.expect("mountain behind",clear,s.depth(s.view.projection,40));
+                s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+                s.draw(s.instance(160,RED,0,new Matrix4f().scaling(20))); s.expect("outside source far",RED,s.depth(s.view.projection,160));
+                s.expectSource("source bridge far clipped",s.properties.clearDepth());
+                for(boolean nearFirst:new boolean[]{false,true}) {
+                    s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+                    var near=s.instance(5,GREEN,0,identity); var far=s.instance(10,RED,0,identity);
+                    if(nearFirst)s.draw(near,far);else s.draw(far,near);
+                    s.expect("object mutual occlusion "+nearFirst,GREEN,s.depth(s.view.projection,5));
+                }
+                int transparent=texture(GL_RGBA8,1,1); glTextureSubImage2D(transparent,0,0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,new int[]{0});
+                s.reset(Float.POSITIVE_INFINITY,40,false);
+                s.draw(s.instance(10,RED,transparent,identity)); s.expect("cutout leaves scene depth",clear,s.depth(s.view.projection,40));
+                glDeleteTextures(transparent);
+                s.reset(Float.POSITIVE_INFINITY,40,false);
+                s.draw(s.instance(10,RED,0,identity)); s.expect("before movement",RED,s.depth(s.view.projection,10));
+                s.reset(Float.POSITIVE_INFINITY,40,false);
+                glEnable(GL_SCISSOR_TEST);glScissor(0,0,1,1);s.expectScissor=true;
+                s.draw(s.instance(10,RED,0,new Matrix4f().translation(3,0,0)));
+                s.expect("next frame clears old coverage",clear,s.depth(s.view.projection,40));
+                s.resize(47,31); s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+                s.draw(s.instance(5,GREEN,0,identity)); s.expect("resize",GREEN,s.depth(s.view.projection,5));
+                s.reset(Float.POSITIVE_INFINITY,40,false); s.draw();
+                s.expect("no instances skips merge",clear,s.depth(s.view.projection,40));
+            }
+        }
+        String patch=ShaderLoader.parse("voxy:objects/object.frag")+"\nlayout(location=0) out vec4 patchedColour;\n"+
+                "void noxy_emitObjectFragment(NoxyObjectFragmentParameters p) { patchedColour=vec4(p.lightMap,p.customId==37u?1.0:0.0,p.sampledColour.a); }\n";
+        try(var s=new Scene(true,false,patch)) {
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(s.instance(5,RED,0,identity)); s.expect("material patch",new Vector4f(1,1,1,1),s.depth(s.view.projection,5));
+        }
+        try(var s=new Scene(false,false,null,true)) {
+            s.reset(5,Float.POSITIVE_INFINITY,true);
+            s.draw(s.instance(3,RED,0,identity));s.expect("Z01 projection N11 clip",RED,s.depth(s.view.projection,3));
+            s.expectSource("mixed clip bridge",s.depth(s.sourceProjection,3));
+            s.finalColour();
+        }
+        error("complete"); glfwDestroyWindow(window); glfwTerminate();
+        System.out.println("OBJECT_DEPTH_GPU_PASS checks="+checks+" clip conventions=2 reverse Z=2, source UV scale, NEAR replacement, LOD, beyond far, mutual occlusion, cutout, frame clear, resize/free, material patch, stencil preserved");
+    }
+}

@@ -1,0 +1,236 @@
+package me.cortex.voxy.client.core.rendering.objects;
+
+import me.cortex.voxy.client.core.AbstractRenderPipeline;
+import me.cortex.voxy.client.core.RenderProperties;
+import me.cortex.voxy.client.core.gl.GlTexture;
+import me.cortex.voxy.client.core.gl.shader.Shader;
+import me.cortex.voxy.client.core.gl.shader.ShaderLoader;
+import me.cortex.voxy.client.core.gl.shader.ShaderType;
+import me.cortex.voxy.client.core.rendering.Viewport;
+import me.cortex.voxy.client.core.rendering.post.FullscreenBlit;
+import me.cortex.voxy.client.core.rendering.util.DepthFramebuffer;
+import me.cortex.voxy.common.util.TrackedObject;
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Vector3f;
+import org.joml.Vector4fc;
+import org.lwjgl.system.MemoryStack;
+
+import java.util.ArrayList;
+import java.util.List;
+import static org.lwjgl.opengl.GL45C.*;
+
+/** Opaque/cutout objects share scene colour, but never the terrain's placeholder depth/stencil. */
+public final class DistantObjectRenderer extends TrackedObject {
+    /** texture=0 selects white. Mesh/texture ownership stays with the submitting scene. */
+    public record Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
+                           Vector4fc colour, int texture, float blockLight, float skyLight, int material) {}
+
+    private final RenderProperties properties;
+    private final Shader shader;
+    private final FullscreenBlit merge;
+    private final FullscreenBlit sourceBridge;
+    private final DepthFramebuffer objects = new DepthFramebuffer(GL_DEPTH_COMPONENT32F);
+    private final GlTexture white = new GlTexture().store(GL_RGBA8, 1, 1, 1);
+    private final int depthSampler;
+    private final ArrayList<Instance> visible = new ArrayList<>();
+    private List<Instance> instances = List.of();
+    private final Matrix4f relative = new Matrix4f();
+    private final Matrix4f mvp = new Matrix4f();
+    private final Matrix3f normal = new Matrix3f();
+    private final Vector3f scale = new Vector3f();
+    private int colourCount;
+    private boolean rendered;
+    private boolean bridgeSource = true;
+    private int sourceDepthFormat;
+    private int sourceClipDepthMode;
+    public int sourceDepthFormat() { return this.sourceDepthFormat; }
+    public int sourceClipDepthMode() { return this.sourceClipDepthMode; }
+
+    /** Zero when this frame had no submitted geometry; keeps stale coverage out of final composition. */
+    public int frameDepthTexture() { return this.rendered ? this.objects.getDepthTex().id : 0; }
+    public void beginFrame() { this.rendered = false; }
+
+    public DistantObjectRenderer(AbstractRenderPipeline pipeline) {
+        this(pipeline.properties, pipeline.taaFunction("objectTaaShift"),
+                pipeline.patchObjectShader(ShaderLoader.parse("voxy:objects/object.frag")));
+        this.bridgeSource = pipeline instanceof me.cortex.voxy.client.core.IrisVoxyRenderPipeline;
+    }
+
+    /** Also used by the native GPU regression with the exact production shaders. */
+    public DistantObjectRenderer(RenderProperties properties, String taa, String patchedFragment) {
+        this.properties = properties;
+        String vertex = ShaderLoader.parse("voxy:objects/object.vert");
+        if (taa != null) vertex += "\n" + taa;
+        this.shader = Shader.make().apply(properties::apply)
+                .defineIf("OBJECT_TAA", taa != null).defineIf("OBJECT_PATCH", patchedFragment != null)
+                .addSource(ShaderType.VERTEX, vertex)
+                .addSource(ShaderType.FRAGMENT, patchedFragment == null
+                        ? ShaderLoader.parse("voxy:objects/object.frag") : patchedFragment).compile();
+        this.merge = new FullscreenBlit(properties, "voxy:objects/merge_depth.frag");
+        String sourceDepthFragment = ShaderLoader.parse("voxy:objects/source_depth.frag") + (taa == null ? "" : "\n" + taa);
+        this.sourceBridge = new FullscreenBlit(properties, "voxy:objects/source_depth.frag",
+                b -> b.defineIf("OBJECT_TAA", taa != null).addSource(ShaderType.FRAGMENT, sourceDepthFragment));
+        this.depthSampler = glCreateSamplers();
+        glSamplerParameteri(this.depthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glSamplerParameteri(this.depthSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glSamplerParameteri(this.depthSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(this.depthSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        try (var stack = MemoryStack.stackPush()) {
+            glClearTexImage(this.white.id, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                    stack.bytes((byte)255, (byte)255, (byte)255, (byte)255));
+        }
+        glTextureParameteri(this.white.id, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTextureParameteri(this.white.id, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+
+    /** Called only on the client/render thread; the scene owns instance snapshots and resource lifetime. */
+    public void setInstances(List<Instance> instances) { this.instances = instances; }
+
+    public boolean hasInstances() { return !this.instances.isEmpty(); }
+
+    /** Both projections must correspond to the active OpenGL clip-control convention. */
+    public void render(Viewport<?> viewport, int sourceFramebuffer, int targetFramebuffer,
+                       int terrainDepth, int[] colourTargets, Matrix4fc sourceProjection,
+                       int sourceWidth, int sourceHeight) {
+        // Minecraft/Iris' source projection is a finite perspective matrix. Infer its far clear value
+        // from its own near-to-far direction, independently of this pass and the GL clear-state cache.
+        float sourceClear = sourceProjection.m32() < 0 ? 1.0f : 0.0f;
+        this.visible.clear();
+        for (var instance : this.instances) {
+            instance.local.getScale(this.scale);
+            float radius = instance.mesh.radius * Math.max(Math.abs(this.scale.x), Math.max(Math.abs(this.scale.y), Math.abs(this.scale.z)));
+            float x = (float)(instance.x - viewport.cameraX) + instance.local.m30();
+            float y = (float)(instance.y - viewport.cameraY) + instance.local.m31();
+            float z = (float)(instance.z - viewport.cameraZ) + instance.local.m32();
+            if (viewport.frustum.testSphere(x, y, z, radius)) this.visible.add(instance);
+        }
+        if (this.visible.isEmpty()) return;
+        this.rendered = true;
+
+        if (this.objects.resize(viewport.width, viewport.height)) {
+            glTextureParameteri(this.objects.getDepthTex().id, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTextureParameteri(this.objects.getDepthTex().id, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTextureParameteri(this.objects.getDepthTex().id, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTextureParameteri(this.objects.getDepthTex().id, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        for (int i = 0; i < Math.max(this.colourCount, colourTargets.length); i++) {
+            glNamedFramebufferTexture(this.objects.framebuffer.id, GL_COLOR_ATTACHMENT0 + i,
+                    i < colourTargets.length ? colourTargets[i] : 0, 0);
+        }
+        this.colourCount = colourTargets.length;
+        int sourceDepth = glGetNamedFramebufferAttachmentParameteri(sourceFramebuffer, GL_DEPTH_ATTACHMENT,
+                GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        if (this.sourceDepthFormat == 0) this.sourceDepthFormat = glGetTextureLevelParameteri(sourceDepth, 0, GL_TEXTURE_INTERNAL_FORMAT);
+        this.objects.framebuffer.verify();
+
+        boolean stencil = glIsEnabled(GL_STENCIL_TEST), cull = glIsEnabled(GL_CULL_FACE);
+        boolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+        boolean depthTest = glIsEnabled(GL_DEPTH_TEST);
+        boolean depthMask = glGetBoolean(GL_DEPTH_WRITEMASK);
+        int depthFunc = glGetInteger(GL_DEPTH_FUNC);
+        try (var stack = MemoryStack.stackPush()) {
+            var colourMask = stack.malloc(4);
+            glGetBooleanv(GL_COLOR_WRITEMASK, colourMask);
+            var blendStates = stack.malloc(colourTargets.length);
+            for (int i = 0; i < colourTargets.length; i++) {
+                blendStates.put(i, (byte)(glIsEnabledi(GL_BLEND, i) ? 1 : 0));
+                glDisablei(GL_BLEND, i);
+            }
+            var buffers = stack.mallocInt(colourTargets.length);
+            for (int i = 0; i < colourTargets.length; i++) buffers.put(i, GL_COLOR_ATTACHMENT0 + i);
+            glNamedFramebufferDrawBuffers(this.objects.framebuffer.id, buffers);
+            glDisable(GL_STENCIL_TEST);
+            glDisable(GL_SCISSOR_TEST);
+            glDisable(GL_CULL_FACE);
+            glColorMask(true, true, true, true);
+            glEnable(GL_DEPTH_TEST);
+            glDepthMask(true);
+            this.objects.clear(this.properties.clearDepth());
+            this.objects.bind();
+            glDepthFunc(this.properties.closerEqualDepthCompare());
+            this.shader.bind();
+            glBindTextureUnit(1, sourceDepth);
+            glBindTextureUnit(2, terrainDepth);
+            glBindSampler(1, this.depthSampler);
+            glBindSampler(2, this.depthSampler);
+            var matrix = stack.mallocFloat(16);
+            var normalMatrix = stack.mallocFloat(9);
+            glUniformMatrix4fv(8, false, new Matrix4f(viewport.projection).invert().get(matrix));
+            glUniformMatrix4fv(12, false, new Matrix4f(sourceProjection).invert().get(matrix));
+            glUniform2f(16, viewport.width, viewport.height);
+            glUniform2f(17, (float)sourceWidth / glGetTextureLevelParameteri(sourceDepth, 0, GL_TEXTURE_WIDTH),
+                    (float)sourceHeight / glGetTextureLevelParameteri(sourceDepth, 0, GL_TEXTURE_HEIGHT));
+            boolean zeroToOne = glGetInteger(GL_CLIP_DEPTH_MODE) == GL_ZERO_TO_ONE;
+            this.sourceClipDepthMode = zeroToOne ? GL_ZERO_TO_ONE : GL_NEGATIVE_ONE_TO_ONE;
+            glUniform2f(21, zeroToOne ? 1 : 2, zeroToOne ? 0 : -1);
+            glUniform1f(22, sourceClear);
+            for (var instance : this.visible) {
+                this.relative.translation((float)(instance.x - viewport.cameraX), (float)(instance.y - viewport.cameraY),
+                        (float)(instance.z - viewport.cameraZ)).mul(instance.local);
+                viewport.MVP.mul(this.relative, this.mvp);
+                glUniformMatrix4fv(0, false, this.mvp.get(matrix));
+                instance.local.normal(this.normal);
+                glUniformMatrix3fv(4, false, this.normal.get(normalMatrix));
+                glUniform4f(18, instance.colour.x(), instance.colour.y(), instance.colour.z(), instance.colour.w());
+                glUniform2f(19, instance.blockLight, instance.skyLight);
+                glUniform1ui(20, instance.material);
+                glBindTextureUnit(0, instance.texture == 0 ? this.white.id : instance.texture);
+                glBindSampler(0, 0);
+                glBindVertexArray(instance.mesh.vao);
+                glDrawArrays(GL_TRIANGLES, 0, instance.mesh.vertices);
+            }
+
+            glBindFramebuffer(GL_FRAMEBUFFER, targetFramebuffer);
+            glColorMask(false, false, false, false);
+            glDepthFunc(GL_ALWAYS);
+            this.merge.bind();
+            glBindTextureUnit(0, this.objects.getDepthTex().id);
+            glBindSampler(0, this.depthSampler);
+            this.merge.blit();
+
+            // Following vanilla entities must test against visible objects inside vanilla's clip range.
+            // This pass only samples objectDepth; sourceDepth is the draw attachment, never sampled here.
+            if (this.bridgeSource) {
+                glBindFramebuffer(GL_FRAMEBUFFER, sourceFramebuffer);
+                glViewport(0, 0, sourceWidth, sourceHeight);
+                glDepthFunc(sourceClear == 1.0f ? GL_LEQUAL : GL_GEQUAL);
+                this.sourceBridge.bind();
+                glUniformMatrix4fv(1, false, new Matrix4f(viewport.projection).invert().get(matrix));
+                glUniformMatrix4fv(5, false, sourceProjection.get(matrix));
+                glUniform2f(9, sourceWidth, sourceHeight);
+                glUniform2f(10, zeroToOne ? 1 : 2, zeroToOne ? 0 : -1);
+                this.sourceBridge.blit();
+                glViewport(0, 0, viewport.width, viewport.height);
+            }
+            glColorMask(colourMask.get(0) != 0, colourMask.get(1) != 0, colourMask.get(2) != 0, colourMask.get(3) != 0);
+            for (int i = 0; i < colourTargets.length; i++) {
+                if (blendStates.get(i) != 0) glEnablei(GL_BLEND, i);
+            }
+        } finally {
+            glBindFramebuffer(GL_FRAMEBUFFER, targetFramebuffer);
+            glBindVertexArray(0);
+            for (int i = 0; i < 3; i++) glBindSampler(i, 0);
+            if (stencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
+            if (scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+            if (cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+            if (depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+            glDepthMask(depthMask);
+            glDepthFunc(depthFunc);
+        }
+    }
+
+    @Override
+    public void free() {
+        super.free0();
+        this.instances = List.of();
+        this.visible.clear();
+        this.shader.free();
+        this.merge.delete();
+        this.sourceBridge.delete();
+        this.objects.free();
+        this.white.free();
+        glDeleteSamplers(this.depthSampler);
+    }
+}

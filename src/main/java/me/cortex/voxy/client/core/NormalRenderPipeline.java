@@ -32,6 +32,7 @@ import static org.lwjgl.opengl.GL11C.glEnable;
 import static org.lwjgl.opengl.GL14C.glBlendFuncSeparate;
 import static org.lwjgl.opengl.GL20C.glUniform4f;
 import static org.lwjgl.opengl.GL30C.*;
+import static org.lwjgl.opengl.GL33C.glBindSampler;
 import static org.lwjgl.opengl.GL43.GL_DEPTH_STENCIL_TEXTURE_MODE;
 import static org.lwjgl.opengl.GL45C.glBindTextureUnit;
 import static org.lwjgl.opengl.GL45C.glTextureParameterf;
@@ -50,7 +51,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
         super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, false);
         this.useEnvFog = VoxyConfig.CONFIG.useEnvironmentalFog;
         this.finalBlit = new FullscreenBlit(properties, "voxy:post/blit_texture_depth_cutout.frag",
-                a->a.defineIf("USE_ENV_FOG", this.useEnvFog).define("EMIT_COLOUR"));
+                a->a.defineIf("USE_ENV_FOG", this.useEnvFog).define("EMIT_COLOUR").define("OBJECT_DEPTH"));
 
 
         this.ssao = SSAO.createSSAO(properties, VoxyConfig.CONFIG.getSSAOMode());
@@ -89,11 +90,24 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
         GPUTiming.INSTANCE.marker("ao");
         this.ssao.computeSSAO(viewport, this.colourSSAOTex, this.colourTex, this.fb.getDepthTex(), sourceFrameBuffer);
         glBindFramebuffer(GL_FRAMEBUFFER, this.fbSSAO.id);
+        if (this.hasObjectInstances()) {
+            org.lwjgl.opengl.GL42C.glMemoryBarrier(org.lwjgl.opengl.GL42C.GL_FRAMEBUFFER_BARRIER_BIT);
+            this.renderObjects(viewport, sourceFrameBuffer, this.fbSSAO.id, this.colourSSAOTex.id);
+        }
     }
 
     @Override
     protected void finish(Viewport<?> viewport, int sourceFrameBuffer, int srcWidth, int srcHeight) {
         this.finalBlit.bind();
+        int objectDepth = this.objectFrameDepth();
+        glUniform1i(9, objectDepth != 0 ? 1 : 0);
+        if (objectDepth != 0) {
+            glBindTextureUnit(4, objectDepth);
+            glBindSampler(4, 0);
+            boolean zeroToOne = glGetInteger(org.lwjgl.opengl.GL45C.GL_CLIP_DEPTH_MODE) == org.lwjgl.opengl.GL45C.GL_ZERO_TO_ONE;
+            glUniform2f(10, zeroToOne ? 1 : 2, zeroToOne ? 0 : -1);
+            glUniform1f(11, viewport.vanillaProjection.m32() < 0 ? 1 : 0);
+        }
         var vrs = IGetVoxyRenderSystem.getNullable();
         float fogStart = vrs != null ? vrs.getCapturedFogStart() : RenderSystem.getShaderFogStart();
         float fogEnd   = vrs != null ? vrs.getCapturedFogEnd()   : RenderSystem.getShaderFogEnd();

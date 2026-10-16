@@ -159,6 +159,8 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
         glTextureBarrier();
 
+        if (this.hasObjectInstances()) this.renderObjects(viewport, sourceFrameBuffer, this.fb.framebuffer.id, this.data.opaqueDrawTargets);
+
         int msk = GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT;
         if (true) {//TODO: make shader specified
             if (false) {//TODO: only do this if shader specifies
@@ -257,6 +259,17 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         }
 
         return builder.append("\n\n");
+    }
+
+    @Override
+    public boolean supportsObjects() { return this.data.objectFragPatch() != null; }
+
+    @Override
+    protected void bindObjectUniforms() { this.doBindings(); }
+
+    @Override
+    public String patchObjectShader(String input) {
+        return this.buildGenericShaderHeader(null, input).append(this.data.objectFragPatch()).toString();
     }
 
 

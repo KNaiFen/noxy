@@ -3,6 +3,12 @@
 layout(binding = 0) uniform sampler2D depthTex;
 layout(location = 1) uniform mat4 invProjMat;
 layout(location = 2) uniform mat4 projMat;
+#ifdef OBJECT_DEPTH
+layout(binding = 4) uniform sampler2D objectDepthTex;
+layout(location = 9) uniform bool objectDepthActive;
+layout(location = 10) uniform vec2 objectDepthToNdc;
+layout(location = 11) uniform float objectSourceClear;
+#endif
 
 #ifdef EMIT_COLOUR
 layout(binding = 3) uniform sampler2D colourTex;
@@ -66,10 +72,27 @@ void main() {
     }
 
     vec3 point = rev3d(vec3(UV.xy, depth));
+#ifdef OBJECT_DEPTH
+    float objectDepth = objectDepthActive ? texture(objectDepthTex, UV.xy).r : FAR;
+    bool objectSurface = objectDepth != FAR && abs(objectDepth - depth) <= 2.0 / 16777215.0;
+    if (objectSurface) {
+        vec4 view = invProjMat * vec4(UV.xy * 2.0 - 1.0, depth * objectDepthToNdc.x + objectDepthToNdc.y, 1.0);
+        point = view.xyz / view.w;
+    }
+#endif
     depth = projDepth(point);
     //TODO: HERE make an option/define to emit the output depth as something other then the input (i.e. if voxy is reverse z and vanilla isnt, transform and emit as not reverrse z)
     depth = REDUCTION2(FAR+CLOSER_SIGN*(2.0f/((1<<24)-1)), depth);
     depth = NDC2SCREEN_DEPTH(depth);
+#ifdef OBJECT_DEPTH
+    if (objectSurface) {
+        depth = (projDepth(point) - objectDepthToNdc.y) / objectDepthToNdc.x;
+        // The source bridge may already contain this surface; bias one D24 step toward the camera.
+        depth = objectSourceClear == 1.0
+            ? max(0.0, min(depth, 1.0 - 2.0 / 16777215.0) - 1.0 / 16777215.0)
+            : min(1.0, max(depth, 2.0 / 16777215.0) + 1.0 / 16777215.0);
+    }
+#endif
 
     depth = gl_DepthRange.diff * depth + gl_DepthRange.near;//TODO: dont think this is right at all so should fix this
 

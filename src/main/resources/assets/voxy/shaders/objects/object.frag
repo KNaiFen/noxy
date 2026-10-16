@@ -1,0 +1,55 @@
+#version 450 core
+layout(binding = 0) uniform sampler2D objectTexture;
+layout(binding = 1) uniform sampler2D sourceDepth;
+layout(binding = 2) uniform sampler2D terrainDepth;
+layout(location = 8) uniform mat4 inverseObjectProjection;
+layout(location = 12) uniform mat4 inverseSourceProjection;
+layout(location = 16) uniform vec2 objectSize;
+layout(location = 17) uniform vec2 sourceUvScale;
+layout(location = 18) uniform vec4 objectColour;
+layout(location = 19) uniform vec2 objectLight;
+layout(location = 20) uniform uint objectMaterial;
+layout(location = 21) uniform vec2 depthToNdc;
+layout(location = 22) uniform float sourceClearDepth;
+layout(location = 0) in vec3 worldNormal;
+layout(location = 1) in vec2 objectUv;
+layout(location = 2) in flat vec2 objectJitter;
+#import <voxy:util/depthutils.glsl>
+
+#ifdef OBJECT_PATCH
+struct NoxyObjectFragmentParameters {
+    vec4 sampledColour;
+    vec3 normal;
+    vec2 lightMap;
+    uint customId;
+};
+void noxy_emitObjectFragment(NoxyObjectFragmentParameters parameters);
+#else
+layout(location = 0) out vec4 outColour;
+#endif
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / objectSize;
+    float nearDepth = texture(sourceDepth, uv * sourceUvScale).r;
+    if (nearDepth != sourceClearDepth) {
+        vec2 ndc = uv * 2.0 - 1.0 - objectJitter;
+        vec4 scene = inverseSourceProjection * vec4(ndc, nearDepth * depthToNdc.x + depthToNdc.y, 1.0);
+        vec4 object = inverseObjectProjection * vec4(ndc, gl_FragCoord.z * depthToNdc.x + depthToNdc.y, 1.0);
+        if (object.z / object.w < scene.z / scene.w) discard;
+    } else {
+        float farDepth = texelFetch(terrainDepth, ivec2(gl_FragCoord.xy), 0).r;
+        if (!DEPTH_SCALAR_COMPARE_EQUAL(gl_FragCoord.z, farDepth)) discard;
+    }
+    vec4 colour = texture(objectTexture, objectUv) * objectColour;
+    if (colour.a <= 0.1) discard;
+    colour.a = 1.0;
+    vec3 normal = normalize(worldNormal);
+    if (!gl_FrontFacing) normal = -normal;
+#ifdef OBJECT_PATCH
+    noxy_emitObjectFragment(NoxyObjectFragmentParameters(colour, normal, objectLight, objectMaterial));
+#else
+    float shade = 0.6 + 0.4 * max(normal.y, 0.0);
+    float light = max(0.15, max(objectLight.x, objectLight.y));
+    outColour = vec4(colour.rgb * shade * light, 1.0);
+#endif
+}

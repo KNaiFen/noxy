@@ -47,6 +47,7 @@ public class IrisVoxyRenderPipelineData {
     public final int[] translucentDrawTargets;
     private final String opaquePatch;
     private final String translucentPatch;
+    private final String objectPatch;
     private final StructLayout uniforms;
     private final Runnable blendingSetup;
     private final ImageSet imageSet;
@@ -64,6 +65,7 @@ public class IrisVoxyRenderPipelineData {
         this.translucentDrawTargets = translucentDrawTargets;
         this.opaquePatch = patch.getPatchOpaqueSource();
         this.translucentPatch = patch.getPatchTranslucentSource();
+        this.objectPatch = patch.getPatchObjectSource();
         this.uniforms = uniformSet;
         this.blendingSetup = blendingSetup;
         this.imageSet = imageSet;
@@ -96,6 +98,7 @@ public class IrisVoxyRenderPipelineData {
     public String translucentFragPatch() {
         return this.translucentPatch;
     }
+    public String objectFragPatch() { return this.objectPatch; }
 
 
     public static IrisVoxyRenderPipelineData buildPipeline(IrisRenderingPipeline ipipe, IrisShaderPatch patch, CustomUniforms cu, ShaderStorageBufferHolder ssboHolder) {

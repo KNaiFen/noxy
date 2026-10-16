@@ -9,6 +9,7 @@ import me.cortex.voxy.client.core.rendering.hierachical.AsyncNodeManager;
 import me.cortex.voxy.client.core.rendering.hierachical.HierarchicalOcclusionTraverser;
 import me.cortex.voxy.client.core.rendering.hierachical.NodeCleaner;
 import me.cortex.voxy.client.core.rendering.post.FullscreenBlit;
+import me.cortex.voxy.client.core.rendering.objects.DistantObjectRenderer;
 import me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer;
 import me.cortex.voxy.client.core.rendering.util.DepthFramebuffer;
 import me.cortex.voxy.client.core.rendering.util.DownloadStream;
@@ -53,6 +54,8 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
     private final HierarchicalOcclusionTraverser traversal;
 
     protected AbstractSectionRenderer<?,?> sectionRenderer;
+    private DistantObjectRenderer objectRenderer;
+    protected int objectSourceWidth, objectSourceHeight;
 
     private final FullscreenBlit depthStencilSetup;
 
@@ -98,6 +101,9 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
     }
 
     public void runPipeline(Viewport<?> viewport, int sourceFrameBuffer, int srcWidth, int srcHeight) {
+        if (this.objectRenderer != null) this.objectRenderer.beginFrame();
+        this.objectSourceWidth = srcWidth;
+        this.objectSourceHeight = srcHeight;
         int depthTexture = this.setup(viewport, sourceFrameBuffer, srcWidth, srcHeight);
 
         var rs = ((AbstractSectionRenderer)this.sectionRenderer);
@@ -219,6 +225,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
 
     @Override
     protected void free0() {
+        if (this.objectRenderer != null) this.objectRenderer.free();
         this.fb.free();
         this.sectionRenderer.free();
         this.depthStencilSetup.delete();
@@ -230,6 +237,25 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         this.traversal.addDebug(debug);
         RenderStatistics.addDebug(debug);
     }
+
+    /** Lazily allocated; consumers must reacquire after renderer/resource reload. */
+    public DistantObjectRenderer getObjectRenderer() {
+        if (!this.supportsObjects()) throw new IllegalStateException("Shader pack has no Noxy object material patch");
+        if (this.objectRenderer == null) this.objectRenderer = new DistantObjectRenderer(this);
+        return this.objectRenderer;
+    }
+
+    public boolean supportsObjects() { return true; }
+    public String patchObjectShader(String input) { return null; }
+    protected boolean hasObjectInstances() { return this.objectRenderer != null && this.objectRenderer.hasInstances(); }
+    protected int objectFrameDepth() { return this.objectRenderer == null ? 0 : this.objectRenderer.frameDepthTexture(); }
+
+    protected void renderObjects(Viewport<?> viewport, int sourceFramebuffer, int targetFramebuffer, int... colours) {
+        this.bindObjectUniforms();
+        this.objectRenderer.render(viewport, sourceFramebuffer, targetFramebuffer, this.fb.getDepthTex().id,
+                colours, viewport.vanillaProjection, this.objectSourceWidth, this.objectSourceHeight);
+    }
+    protected void bindObjectUniforms() {}
 
     //Binds the framebuffer and any other bindings needed for rendering
     public abstract void setupAndBindOpaque(Viewport<?> viewport);

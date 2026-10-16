@@ -170,6 +170,7 @@ public class IrisShaderPatch {
         public Object2ObjectLinkedOpenHashMap<String, String> samplers;
         public String opaquePatchData;
         public String translucentPatchData;
+        public String objectPatchData;
         @JsonAdapter(SSBODeserializer.class)
         public Int2ObjectOpenHashMap<String> ssbos;
         @JsonAdapter(BlendStateDeserializer.class)
@@ -244,6 +245,7 @@ public class IrisShaderPatch {
     public String getPatchTranslucentSource() {
         return this.patchData.translucentPatchData;
     }
+    public String getPatchObjectSource() { return this.patchData.objectPatchData; }
     public String getTAAShift() {
         return this.patchData.taaOffset;// == null?"{return vec2(0.0);}":this.patchData.taaOffset;
     }
@@ -368,6 +370,7 @@ public class IrisShaderPatch {
                     Logger.info("External translucent shader patch applied");
                     patchData.translucentPatchData = translucent;
                 }
+                patchData.objectPatchData = sourceProvider.apply(directory.resolve("voxy_object.glsl"));
                 //This might be ok? not.. sure if is nice or not
                 var taa = sourceProvider.apply(directory.resolve("voxy_taa.glsl"));
                 if (taa != null) {

@@ -75,6 +75,7 @@ public class VoxyRenderSystem {
     private final ViewportSelector<?> viewportSelector;
 
     private final AbstractRenderPipeline pipeline;
+    public AbstractRenderPipeline getPipeline() { return this.pipeline; }
     private final RenderProperties properties;
 
     // Fog parameters captured before modification by MixinFogRenderer, for Voxy's own fog pass
