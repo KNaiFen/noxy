@@ -6,6 +6,7 @@ import me.cortex.voxy.client.mixin.sodium.AccessorSodiumWorldRenderer;
 import me.cortex.voxy.client.mixin.sodium.AccessorRenderSectionManager;
 import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
+import me.cortex.voxy.common.Logger;
 import org.joml.Vector4f;
 import org.joml.Vector3i;
 import java.nio.IntBuffer;
@@ -121,6 +122,14 @@ public final class LodShadowRenderer {
     private final int nearPadding;
     private final Vector2f voxelSizes;
     private final Vector3f lastLight = new Vector3f();
+    // Only refresh inputs survive a frame boundary; traversal lists are consumed immediately.
+    private final Matrix4f refreshLightView = new Matrix4f();
+    private final Vector3d refreshOrigin = new Vector3d();
+    private final Vector4f refreshBands = new Vector4f();
+    private float refreshDistance, refreshNearRadius, refreshNativeRadius, refreshOrdinaryRadius, refreshHalfHeight, refreshCenterY;
+    private String refreshReason;
+    private long nextDiagnostic;
+    private boolean diagnosticRefresh;
     private int frame;
     private boolean valid;
     private int generation;
@@ -133,10 +142,10 @@ public final class LodShadowRenderer {
     private final Vector3d cameraOrigin = new Vector3d();
     private final Vector3d previousCameraOrigin = new Vector3d();
     private final int[] timerQueries = NoxyRenderConfig.CONFIG.shadowGpuTiming
-            ? new int[]{glGenQueries(), glGenQueries()} : new int[0];
-    private final boolean[] timerPending = new boolean[2];
-    private int timerIndex;
-    private double updateMillis;
+            ? new int[]{glGenQueries(), glGenQueries(), glGenQueries(), glGenQueries()} : new int[0];
+    private final boolean[] timerPending = new boolean[4];
+    private final int[] timerIndex = new int[2];
+    private final double[] stageMillis = new double[2];
 
     public LodShadowRenderer(ShadowOptions options) {
         this.requestedDistance = options.lodShadowDistance;
@@ -164,20 +173,18 @@ public final class LodShadowRenderer {
         this.previousCameraValid = this.cameraValid;
         this.cameraValid = false;
         this.historyReset = false;
-        if (this.cascades[0].pending) {
+        if (this.cascades[0].pending && this.cascades[1].pending && this.supplemental.pending) {
             this.generation = (this.generation + 1) & 63;
             this.historyReset = this.pendingHistoryReset;
-        }
-        for (var cascade : this.cascades) {
-            if (!cascade.pending) continue;
-            cascade.readIndex ^= 1;
-            cascade.publishedMatrix.set(cascade.matrix);
-            cascade.publishedParameters.set(cascade.parameters);
-            cascade.publishedOrigin.set(cascade.origin);
-            cascade.publishedBands.set(cascade.bands);
-            cascade.pending = false;
-        }
-        if (this.supplemental.pending) {
+            this.pendingHistoryReset = false;
+            for (var cascade : this.cascades) {
+                cascade.readIndex ^= 1;
+                cascade.publishedMatrix.set(cascade.matrix);
+                cascade.publishedParameters.set(cascade.parameters);
+                cascade.publishedOrigin.set(cascade.origin);
+                cascade.publishedBands.set(cascade.bands);
+                cascade.pending = false;
+            }
             this.supplemental.readIndex ^= 1;
             this.supplemental.pending = false;
         }
@@ -225,7 +232,10 @@ public final class LodShadowRenderer {
         this.cameraMatrix.set(camera.MVP);
         this.cameraOrigin.set(camera.cameraX, camera.cameraY, camera.cameraZ);
         this.cameraValid = true;
-        if (ShadowRenderer.MODELVIEW == null || !Minecraft.getInstance().level.dimensionType().hasSkyLight()) return;
+        if (ShadowRenderer.MODELVIEW == null || !Minecraft.getInstance().level.dimensionType().hasSkyLight()) {
+            this.cancelRefresh();
+            return;
+        }
         float distance = VoxyConfig.CONFIG.sectionRenderDistance * 512;
         if (this.requestedDistance > 0) distance = Math.min(this.requestedDistance, distance);
         Matrix4f lightView = new Matrix4f(ShadowRenderer.MODELVIEW).setTranslation(0, 0, 0);
@@ -233,17 +243,39 @@ public final class LodShadowRenderer {
         float nativeRadius = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16;
         float nearRadius = Math.min(distance, nativeRadius + this.nearPadding);
         float firstBand = nativeRadius + 32;
-        this.viewport.bands.set(firstBand, Math.max(512, firstBand * 2),
+        var bands = new Vector4f(firstBand, Math.max(512, firstBand * 2),
                 Math.max(2048, firstBand * 4), Math.max(8192, firstBand * 8)).mul(this.quality);
         double movement = this.cascades[0].publishedOrigin.distance(camera.cameraX, camera.cameraY, camera.cameraZ);
-        boolean update = !this.valid || ++this.frame % this.interval == 0 || movement >= 8 ||
-                this.lastLight.dot(light) <= 0.9999f || distance != this.cascades[0].publishedParameters.y ||
-                this.viewport.bands.x != this.cascades[0].publishedBands.x;
-        if (!update) return;
-        this.pendingHistoryReset = !this.valid || this.lastLight.dot(light) < 0.995f ||
-                distance != this.cascades[0].publishedParameters.y ||
-                this.viewport.bands.x != this.cascades[0].publishedBands.x;
-        this.uploadBuiltSections(camera, nativeRadius);
+        boolean intervalDue = ++this.frame % this.interval == 0;
+        boolean pending = this.cascades[0].pending;
+        float lightDot = this.lastLight.dot(light);
+        boolean jump = pending && (lightDot < 0.995f ||
+                this.refreshOrigin.distance(camera.cameraX, camera.cameraY, camera.cameraZ) >= 64 ||
+                distance != this.refreshDistance || nearRadius != this.refreshNearRadius || bands.x != this.refreshBands.x);
+        if (jump) this.cancelRefresh();
+        if (!this.cascades[0].pending) {
+            String reason = !this.valid ? "initial" : jump ? "jump" : distance != this.cascades[0].publishedParameters.y ||
+                    nearRadius != this.cascades[1].publishedParameters.y || bands.x != this.cascades[0].publishedBands.x ? "range" :
+                    lightDot <= 0.9999f ? "light" : movement >= 8 ? "movement" : intervalDue ? "interval" : null;
+            if (reason == null) return;
+            this.pendingHistoryReset |= !this.valid || jump || lightDot < 0.995f || movement >= 64 || reason.equals("range");
+            this.refreshLightView.set(lightView);
+            this.refreshOrigin.set(camera.cameraX, camera.cameraY, camera.cameraZ);
+            this.refreshBands.set(bands);
+            this.refreshDistance = distance;
+            this.refreshNearRadius = nearRadius;
+            this.refreshNativeRadius = nativeRadius;
+            this.refreshOrdinaryRadius = Math.max(0, Math.min(nativeRadius, ShadowRenderer.renderDistance * 16) - 16);
+            var level = Minecraft.getInstance().level;
+            this.refreshHalfHeight = (level.getMaxBuildHeight() - level.getMinBuildHeight()) * 0.5f;
+            this.refreshCenterY = (float)((level.getMaxBuildHeight() + level.getMinBuildHeight()) * 0.5 - camera.cameraY);
+            this.refreshReason = reason;
+            this.lastLight.set(light);
+            long now = System.nanoTime();
+            this.diagnosticRefresh = NoxyRenderConfig.CONFIG.rebuildDiagnostics && now >= this.nextDiagnostic;
+            if (this.diagnosticRefresh) this.nextDiagnostic = now + 1_000_000_000L;
+        }
+        this.viewport.bands.set(this.refreshBands);
 
         int oldFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
         int[] oldViewport = new int[4];
@@ -254,21 +286,31 @@ public final class LodShadowRenderer {
         glDisable(GL_BLEND);
         glDisable(GL_CULL_FACE);
 
-        int query = this.timerQueries.length == 0 ? 0 : this.timerQueries[this.timerIndex];
-        if (query != 0 && this.timerPending[this.timerIndex] && glGetQueryObjecti(query, GL_QUERY_RESULT_AVAILABLE) != 0) {
-            this.updateMillis = glGetQueryObjectui64(query, GL_QUERY_RESULT) * 1e-6;
-            this.timerPending[this.timerIndex] = false;
-        }
-        boolean measure = query != 0 && !this.timerPending[this.timerIndex];
-        if (measure) glBeginQuery(GL_TIME_ELAPSED, query);
-
-        this.renderCascade(0, distance, distance, lightView, camera, traversal, geometry, models);
-        this.renderCascade(1, distance, nearRadius, lightView, camera, traversal, geometry, models);
-        this.lastLight.set(light);
-        if (measure) {
-            glEndQuery(GL_TIME_ELAPSED);
-            this.timerPending[this.timerIndex] = true;
-            this.timerIndex ^= 1;
+        int firstStage = this.cascades[0].pending ? 1 : 0;
+        for (int stage = firstStage; stage < 2; stage++) {
+            // The near mask tracks live ordinary meshes, but uses this generation's fixed origin.
+            this.viewport.setCamera(this.refreshOrigin.x, this.refreshOrigin.y, this.refreshOrigin.z);
+            this.uploadBuiltSections(this.viewport, this.refreshNativeRadius, this.refreshOrdinaryRadius);
+            int slot = stage * 2 + this.timerIndex[stage];
+            int query = this.timerQueries.length == 0 ? 0 : this.timerQueries[slot];
+            if (query != 0 && this.timerPending[slot] && glGetQueryObjecti(query, GL_QUERY_RESULT_AVAILABLE) != 0) {
+                this.stageMillis[stage] = glGetQueryObjectui64(query, GL_QUERY_RESULT) * 1e-6;
+                this.timerPending[slot] = false;
+            }
+            boolean measure = query != 0 && !this.timerPending[slot];
+            if (measure) glBeginQuery(GL_TIME_ELAPSED, query);
+            this.renderCascade(stage, this.refreshDistance, stage == 0 ? this.refreshDistance : this.refreshNearRadius,
+                    this.refreshLightView, this.viewport, traversal, geometry, models);
+            if (measure) {
+                glEndQuery(GL_TIME_ELAPSED);
+                this.timerPending[slot] = true;
+                this.timerIndex[stage] ^= 1;
+            }
+            if (this.diagnosticRefresh) {
+                Logger.info("[rebuild] shadow reason=" + this.refreshReason + " stage=" + (stage == 0 ? "far" : "near") +
+                        " reset=" + this.pendingHistoryReset + " spread=" + NoxyRenderConfig.CONFIG.spreadShadowUpdates);
+            }
+            if (NoxyRenderConfig.CONFIG.spreadShadowUpdates) break;
         }
         glBindVertexArray(0);
         glBindFramebuffer(GL_FRAMEBUFFER, oldFramebuffer);
@@ -277,13 +319,18 @@ public final class LodShadowRenderer {
         if (scissor) glEnable(GL_SCISSOR_TEST);
     }
 
+    private void cancelRefresh() {
+        if (this.cascades[0].pending) this.pendingHistoryReset = true;
+        for (var cascade : this.cascades) cascade.pending = false;
+        this.supplemental.pending = false;
+    }
+
     private void renderCascade(int index, float distance, float radius, Matrix4f lightView, Viewport<?> camera,
                                HierarchicalOcclusionTraverser traversal, BasicSectionGeometryData geometry, ModelStore models) {
         var cascade = this.cascades[index];
         int resolution = cascade.resolution;
-        var level = Minecraft.getInstance().level;
-        float halfHeight = (level.getMaxBuildHeight() - level.getMinBuildHeight()) * 0.5f;
-        float centerY = (float) ((level.getMaxBuildHeight() + level.getMinBuildHeight()) * 0.5 - camera.cameraY);
+        float halfHeight = this.refreshHalfHeight;
+        float centerY = this.refreshCenterY;
         // Tight XY receiver bounds, but full light-space depth: an upstream mountain can be
         // thousands of blocks away and still cast into the near receiver cylinder.
         // A bounding sphere has constant light-space extents as the sun rotates.
@@ -372,7 +419,7 @@ public final class LodShadowRenderer {
         cascade.pending = true;
     }
 
-    private void uploadBuiltSections(Viewport<?> camera, float nativeRadius) {
+    private void uploadBuiltSections(Viewport<?> camera, float nativeRadius, float ordinaryRadius) {
         var mc = Minecraft.getInstance();
         int radius = (int)nativeRadius / 16 + 2;
         int width = radius * 2 + 1;
@@ -383,7 +430,6 @@ public final class LodShadowRenderer {
         int minX = ((int)Math.floor(camera.cameraX) >> 4) - radius;
         int minZ = ((int)Math.floor(camera.cameraZ) >> 4) - radius;
         long revision = ((IGetVoxyRenderSystem)mc.levelRenderer).voxy$getRenderSystem().chunkBoundRenderer.getSectionRevision();
-        float ordinaryRadius = Math.max(0, Math.min(nativeRadius, ShadowRenderer.renderDistance * 16) - 16);
         // The accepted near meshes change only through the existing section-info
         // notifications. Camera motion within the same section leaves this mask intact.
         if (this.builtBits != null && this.builtRevision == revision && this.builtMinX == minX
@@ -424,7 +470,7 @@ public final class LodShadowRenderer {
 
     public void addDebug(List<String> lines) {
         lines.add(String.format(java.util.Locale.ROOT, "LOD shadows: far %dpx / near 2 x %dpx / %.0f blocks / near %.0f / every %df", this.cascades[0].resolution, this.cascades[1].resolution, this.cascades[0].publishedParameters.y, this.cascades[1].publishedParameters.y, this.interval)
-                + (this.timerQueries.length == 0 ? "" : String.format(java.util.Locale.ROOT, " / %.2fms update", this.updateMillis)));
+                + (this.timerQueries.length == 0 ? "" : String.format(java.util.Locale.ROOT, " / %.2fms update (far %.2f / near %.2f)", this.stageMillis[0] + this.stageMillis[1], this.stageMillis[0], this.stageMillis[1])));
         lines.add(String.format(java.util.Locale.ROOT, "Shadow texels: far %.2f / near %.2f blocks; geometry %.1fx; max voxels far %.0f / near %.0f", this.cascades[0].publishedParameters.x, this.cascades[1].publishedParameters.x, this.quality, this.voxelSizes.x, this.voxelSizes.y));
         lines.add("Shadow voxel bands: " + this.cascades[1].publishedBands + "; ordinary radius " + this.ordinaryRadius + "; built sections " + this.builtSectionCount);
     }
