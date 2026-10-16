@@ -29,7 +29,11 @@ public final class DistantObjectRenderer extends TrackedObject {
      * Change its key on teleports, ownership or appearance changes; zero opts out of motion history. */
     public record Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
                            Vector4fc colour, int texture, float blockLight, float skyLight, int material, long historyKey,
-                           Matrix4fc[] parts) {
+                           Matrix4fc[] parts, float[] partUvOffsets) {
+        public Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
+                        Vector4fc colour, int texture, float blockLight, float skyLight, int material, long historyKey, Matrix4fc[] parts) {
+            this(mesh, x, y, z, local, colour, texture, blockLight, skyLight, material, historyKey, parts, null);
+        }
         public Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
                         Vector4fc colour, int texture, float blockLight, float skyLight, int material, long historyKey) {
             this(mesh, x, y, z, local, colour, texture, blockLight, skyLight, material, historyKey, null);
@@ -137,6 +141,8 @@ public final class DistantObjectRenderer extends TrackedObject {
         for (var instance : instances) {
             if (instance.mesh.parts != (instance.parts == null ? 0 : instance.parts.length))
                 throw new IllegalArgumentException("Object instance palette length differs from mesh part count");
+            if (instance.partUvOffsets != null && instance.partUvOffsets.length != instance.mesh.parts * 2)
+                throw new IllegalArgumentException("Object UV offsets differ from mesh part count");
         }
         this.instances = instances;
     }
@@ -223,6 +229,7 @@ public final class DistantObjectRenderer extends TrackedObject {
             var normalMatrix = stack.mallocFloat(9);
             var partMatrices = stack.mallocFloat(16 * 16);
             var partNormals = stack.mallocFloat(16 * 9);
+            var uvOffsets = stack.callocFloat(16 * 2);
             var previousMatrices = this.motionEnabled ? stack.mallocFloat(16 * 16) : null;
             glUniformMatrix4fv(8, false, new Matrix4f(viewport.projection).invert().get(matrix));
             glUniformMatrix4fv(12, false, new Matrix4f(sourceProjection).invert().get(matrix));
@@ -263,6 +270,9 @@ public final class DistantObjectRenderer extends TrackedObject {
                     glUniformMatrix4fv(32, false, partMatrices);
                     glUniformMatrix3fv(96, false, partNormals);
                     if (this.motionEnabled) glUniformMatrix4fv(144, false, previousMatrices);
+                    uvOffsets.clear().limit(partCount * 2);
+                    for (int i = 0; i < partCount * 2; i++) uvOffsets.put(i, instance.partUvOffsets == null ? 0 : instance.partUvOffsets[i]);
+                    glUniform2fv(208, uvOffsets);
                 }
                 glUniform4f(18, instance.colour.x(), instance.colour.y(), instance.colour.z(), instance.colour.w());
                 glUniform2f(19, instance.blockLight, instance.skyLight);

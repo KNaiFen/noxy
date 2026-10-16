@@ -8,6 +8,7 @@ layout(location = 4) uniform mat3 objectNormal;
 layout(location = 29) uniform int objectPartCount;
 layout(location = 32) uniform mat4 objectPartMvp[16];
 layout(location = 96) uniform mat3 objectPartNormal[16];
+layout(location = 208) uniform vec2 objectPartUvOffset[16];
 #ifdef OBJECT_MOTION
 layout(location = 24) uniform mat4 previousObjectMvp;
 layout(location = 28) uniform int objectHistoryValid;
@@ -27,7 +28,7 @@ void main() {
     objectJitter = objectTaaShift();
     gl_Position.xy += objectJitter * gl_Position.w;
     worldNormal = (objectPartCount == 0 ? objectNormal : objectPartNormal[part]) * normal;
-    objectUv = uv;
+    objectUv = uv + (objectPartCount == 0 ? vec2(0.0) : objectPartUvOffset[part]);
 #ifdef OBJECT_MOTION
     previousObjectClip = (objectPartCount == 0 ? previousObjectMvp : previousPartMvp[part]) * vec4(position, 1.0);
     historyValid = objectHistoryValid;
