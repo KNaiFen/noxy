@@ -17,6 +17,12 @@ public class UploadStreamCheck {
         var stream = new UploadStream(4096);
         var target = new GlBuffer(256);
         var address = UploadStream.class.getDeclaredField("caddr"); address.setAccessible(true);
+        if (!stream.canUpload(4096)) throw new AssertionError("Empty stream admission");
+        stream.rawUploadAddress(4096);
+        stream.commit();
+        if (stream.canUpload(64)) throw new AssertionError("In-flight allocation admitted twice");
+        stream.tick(); glFinish(); stream.tick();
+        if (!stream.canUpload(4096)) throw new AssertionError("Completed frame not reclaimed");
         for (int frame = 0; frame < 128; frame++) {
             long first = stream.rawUploadAddress(64);
             MemoryUtil.memSet(stream.getBaseAddress() + first, frame, 64);

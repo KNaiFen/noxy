@@ -61,6 +61,16 @@ public class UploadStream {
         return this.uploadBuffer.addr() + this.rawUploadAddress(size);
     }
 
+    /** Render-thread admission check for a complete transaction; never waits on the GPU. */
+    public boolean canUpload(long bytes) {
+        if (bytes == 0) return true;
+        if (bytes > this.uploadBuffer.size()) throw new IllegalArgumentException("Upload transaction exceeds stream capacity: " + bytes);
+        long address = this.allocationArena.alloc((int) alignUp(bytes, BASE_ALLOCATION_ALIGNEMENT));
+        if (address == SIZE_LIMIT) return false;
+        this.allocationArena.free(address);
+        return true;
+    }
+
     public long rawUploadAddress(int size) {
         if (size < 0) {
             throw new IllegalStateException("Negative size");
