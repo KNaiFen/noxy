@@ -31,9 +31,21 @@ public abstract class MixinLevelRenderer implements IGetVoxyRenderSystem {
 
     @Inject(method = "allChanged()V", at = @At("RETURN"), order = 900)//We want to inject before sodium
     private void voxy$reloadVoxyRenderer(CallbackInfo ci) {
+        if (this.renderer != null && me.cortex.voxy.client.compat.SeasonalSnow.isSeasonRefresh()
+                && me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.incrementalSeasonUpdates) {
+            this.renderer.refreshSeason();
+            return;
+        }
+        long start = System.nanoTime();
+        if (me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.rebuildDiagnostics) {
+            Logger.info("Noxy full renderer refresh: " + StackWalker.getInstance().walk(frames -> frames.limit(8).toList()));
+        }
         this.voxy$shutdownRenderer();
         if (this.level != null) {
             this.voxy$createRenderer();
+        }
+        if (me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.rebuildDiagnostics) {
+            Logger.info("Noxy full renderer refresh completed in " + (System.nanoTime() - start) / 1_000_000.0 + " ms");
         }
     }
 

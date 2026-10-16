@@ -30,6 +30,8 @@ import java.lang.invoke.VarHandle;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.StampedLock;
 
@@ -74,6 +76,14 @@ public class AsyncNodeManager {
     private final GeometryCache geometryCache = new GeometryCache(1L<<32);
 
     private final AtomicInteger workCounter = new AtomicInteger();
+    private final AtomicLong pendingGeometryBytes = new AtomicLong();
+    private final java.util.concurrent.atomic.AtomicBoolean appearanceRefresh = new java.util.concurrent.atomic.AtomicBoolean();
+    private volatile boolean refreshingAppearance;
+
+    public void refreshAppearance() {
+        this.appearanceRefresh.set(true);
+        LockSupport.unpark(this.thread);
+    }
 
     @SuppressWarnings("FieldMayBeFinal")
     private volatile SyncResults results = null, resultCache1 = new SyncResults(), resultCache2 = new SyncResults();
@@ -83,8 +93,6 @@ public class AsyncNodeManager {
     private final IntOpenHashSet tlnIdChange = new IntOpenHashSet();//"Encoded" add/remove id, first bit indicates if its add or remove, 1 is add
     //Top bit indicates clear or reset
     private final IntOpenHashSet cleanerIdResetClear = new IntOpenHashSet();//Tells the cleaner if it needs to clear the id to 0, or reset the id to the current frame
-
-    private boolean needsWaitForSync = false;
 
     public AsyncNodeManager(int maxNodeCount, IGeometryData geometryData, RenderGenerationService renderService) {
         //Note the current implmentation of ISectionWatcher is threadsafe
@@ -127,6 +135,7 @@ public class AsyncNodeManager {
             }
         }, renderService::enqueueTask, this::submitChildChange);
         renderService.setResultConsumer(this::submitGeometryResult, true);
+        renderService.setPendingUploadBytes(this.pendingGeometryBytes::get);
 
         this.manager = new NodeManager(maxNodeCount, this.geometryManager, this.router);
 
@@ -192,17 +201,27 @@ public class AsyncNodeManager {
             .compile();
 
     private void run() {
-        if (this.workCounter.get() <= 0) {
+        // A published transaction owns its geometry addresses until the render thread
+        // has submitted it. Do not merge further changes into an unbounded frame.
+        while (RESULT_HANDLE.getVolatile(this) != null && this.running) {
+            LockSupport.park();
+        }
+        if (!this.running) return;
+        if (this.appearanceRefresh.get()) {
+            this.refreshingAppearance = true;
+            this.appearanceRefresh.set(false);
+            this.manager.beginAppearanceRefresh();
+        }
+        if (this.workCounter.get() <= 0 && !this.refreshingAppearance) {
             //TODO: here, instead of parking, we can do more work on other sub-tasks such as filtering the mesh build queue
             LockSupport.park();
-            if (this.workCounter.get() <= 0 || !this.running) {//No work
+            if ((this.workCounter.get() <= 0 && !this.appearanceRefresh.get()) || !this.running) {//No work
                 return;
             }
-            //This is a funny thing, wait a bit, this allows for better batching, but this thread is independent of everything else so waiting a bit should be mostly ok
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
+            if (this.appearanceRefresh.get()) {
+                this.refreshingAppearance = true;
+                this.appearanceRefresh.set(false);
+                this.manager.beginAppearanceRefresh();
             }
         }
 
@@ -212,6 +231,11 @@ public class AsyncNodeManager {
 
 
         int workDone = 0;
+        boolean appearanceWork = this.refreshingAppearance;
+        boolean moreAppearance = false;
+        if (this.refreshingAppearance) {
+            moreAppearance = this.manager.refreshAppearanceBatch(256);
+        }
 
         {
             LongOpenHashSet add = null;
@@ -248,14 +272,14 @@ public class AsyncNodeManager {
             workDone += work;
         }
 
-        do {
+        for (int remaining = 256; remaining > 0; remaining--) {
             var job = this.childUpdateQueue.poll();
             if (job == null)
                 break;
             workDone++;
             this.manager.processChildChange(job.key, me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(job,false));
             job.release();
-        } while (true);
+        }
 
 
         //Limit uploading as well as by geometry capacity being available
@@ -263,19 +287,24 @@ public class AsyncNodeManager {
 
         //Limit to X geometry for each loop run to try smooth things more
         long estimatedGeometryUploadAmount = 0;
-        for (int limit = 0; limit < 300 && ((this.geometryCapacity-this.geometryManager.getGeometryUsedBytes())>50_000_000L) && estimatedGeometryUploadAmount<1_000L<<10; limit++) {
+        long consumedGeometryBytes = 0;
+        long uploadBudget = (long) NoxyRenderConfig.CONFIG.geometryUploadBudgetKiB << 10;
+        for (int limit = 0; limit < 300 && ((this.geometryCapacity-this.geometryManager.getGeometryUsedBytes())>50_000_000L); limit++) {
+            var next = this.geometryUpdateQueue.peek();
+            if (next == null) break;
+            long bytes = next.geometryBuffer == null ? 0 : next.geometryBuffer.size;
+            if (limit > 0 && estimatedGeometryUploadAmount + bytes > uploadBudget) break;
             var job = this.geometryUpdateQueue.poll();
             if (job == null)
                 break;
             workDone++;
+            consumedGeometryBytes += bytes;
+            estimatedGeometryUploadAmount += bytes;
             try { this.manager.processGeometryResult(job); }
             finally { job.buildConsumed(); }
-            if (job.geometryBuffer!=null) {
-                estimatedGeometryUploadAmount += job.geometryBuffer.size;
-            }
         }
 
-        while (true) {//Process all request batches
+        for (int batches = 0; batches < 4; batches++) {
             var job = this.requestBatchQueue.poll();
             if (job == null)
                 break;
@@ -334,131 +363,30 @@ public class AsyncNodeManager {
             }
         }
 
-        if (workDone == 0) {//Nothing happened, which is odd, but just return
+        if (workDone == 0 && !appearanceWork) {//Nothing happened
             //Should probably log that nothing happened, at least once
             return;
         }
-        //=====================
-        //process output events and atomically sync to results
+        // Publish geometry and all references as one transaction; the next run
+        // waits for consumption instead of merging more work into this frame.
+        var results = this.getMakeResultObject();
+        results.tlnDelta.addAll(this.tlnIdChange);
+        this.tlnIdChange.clear();
 
-        //Events into manager
-        //manager.insertTopLevelNode();
-        //manager.removeTopLevelNode();
-
-        //manager.removeNodeGeometry();
-
-        //manager.processRequest();
-        //manager.processChildChange();
-        //manager.processGeometryResult();
-
-
-        //Outputs from manager
-        //manager.setClear();
-        //manager.setTLNCallbacks();
-
-        //manager.writeChanges()
-
-
-        //Run in a loop, process all the input events, collect the output events merge with previous and publish
-        // note: inner event processing is a loop, is.. should be synced to attomic/volatile variable that is being watched
-        // when frametime comes around, want to exit out as quick as possible, or make the event publishing
-        // "effectivly immediately", that is, atomicly swap out the render side event updates
-
-        //like
-        // var current = <new events>
-        // var old = getAndSet(this.events, null);
-        // if (old != null) {current = merge(old, current);}
-        // getAndSet(this.events, current);
-        // if (old == null) {cleanAllEventsUpToThisPoint();}//(i.e. clear any buffers or maps containing data revolving around uncommited render thread data events)
-
-        // this creates a lock free event update loop, allowing the render thread to never stall on waiting
-
-        //TODO: NOTE: THIS MUST BE A SINGLE OBJECT THAT IS EXCHANGED
-        // for it to be effectivly synchonized all outgoing events/effects _MUST_ happen at the same time
-        // for this to be lock free an entire object containing ALL the events that must be synced must be exchanged
-
-
-        //TODO: also note! this can be done for the processing of rendered out block models!!
-        // (it might be able to also be put in this thread, maybe? but is proabably worth putting in own thread for latency reasons)
-        if (this.needsWaitForSync) {
-            while (RESULT_HANDLE.get(this) != null && this.running) {
-                try {
-                    Thread.sleep(10);
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
+        if (!this.geometryManager.getUploads().isEmpty()) {
+            var iter = this.geometryManager.getUploads().int2ObjectEntrySet().fastIterator();
+            while (iter.hasNext()) {
+                var val = iter.next();
+                results.geometryUpload.upload(val.getIntKey(), val.getValue());
+                val.getValue().free();
             }
+            this.geometryManager.getUploads().clear();
         }
 
+        this.geometryManager.getHeapRemovals().clear();
+        results.cleanerOperations.addAll(this.cleanerIdResetClear); this.cleanerIdResetClear.clear();
 
-        var prev = (SyncResults) RESULT_HANDLE.getAndSet(this, null);
-        SyncResults results = null;
-        if (prev == null) {
-            this.needsWaitForSync = false;
-            results = this.getMakeResultObject();
-            //Clear old data (if it exists), create a new result set
-            results.tlnDelta.addAll(this.tlnIdChange);
-            this.tlnIdChange.clear();
-
-            if (!this.geometryManager.getUploads().isEmpty()){//Put in new data into sync set
-                var iter = this.geometryManager.getUploads().int2ObjectEntrySet().fastIterator();
-                while (iter.hasNext()) {
-                    var val = iter.next();
-                    results.geometryUpload.upload(val.getIntKey(), val.getValue());
-                    val.getValue().free();
-                }
-                this.geometryManager.getUploads().clear();
-            }
-
-            this.geometryManager.getHeapRemovals().clear();//We dont do removals on new data (as there is "none")
-            results.cleanerOperations.addAll(this.cleanerIdResetClear); this.cleanerIdResetClear.clear();
-        } else {
-            results = prev;
-            // merge with the previous result set
-
-            if (!this.tlnIdChange.isEmpty()) {//Merge top level node id changes
-                var iter = this.tlnIdChange.intIterator();
-                while (iter.hasNext()) {
-                    int val = iter.nextInt();
-                    if (!results.tlnDelta.remove(val ^ (1 << 31))) {//Remove opposite
-                        results.tlnDelta.add(val);//Add this if not added
-                    }
-                }
-                this.tlnIdChange.clear();
-            }
-
-            if (!this.cleanerIdResetClear.isEmpty()) {//Merge top level node id changes
-                var iter = this.cleanerIdResetClear.intIterator();
-                while (iter.hasNext()) {
-                    int val = iter.nextInt();
-                    results.cleanerOperations.remove(val^(1<<31));//Remove opposite
-                    results.cleanerOperations.add(val);//Add this
-                }
-                this.cleanerIdResetClear.clear();
-            }
-
-            if (!this.geometryManager.getHeapRemovals().isEmpty()) {//Remove and free all the removed geometry uploads
-                var rem = this.geometryManager.getHeapRemovals();
-                var iter = rem.intIterator();
-                while (iter.hasNext()) {
-                    results.geometryUpload.remove(iter.nextInt());
-                }
-                rem.clear();
-            }
-
-            if (!this.geometryManager.getUploads().isEmpty()) {//Add all the new uploads to the result set
-                var add = this.geometryManager.getUploads();
-                var iter = add.int2ObjectEntrySet().fastIterator();
-                while (iter.hasNext()) {
-                    var val = iter.next();
-                    results.geometryUpload.upload(val.getIntKey(), val.getValue());
-                    val.getValue().free();
-                }
-                add.clear();
-            }
-        }
-
-        {//This is the same regardless of if is a merge or new result
+        {
             //Geometry id metadata updates
             if (!this.geometryManager.getUpdateIds().isEmpty()) {
                 var ids = this.geometryManager.getUpdateIds();
@@ -493,17 +421,14 @@ public class AsyncNodeManager {
         }
 
         results.geometrySectionCount = this.geometryManager.getSectionCount();
+        results.consumedGeometryBytes = consumedGeometryBytes;
         results.usedGeometry = this.geometryManager.getGeometryUsedBytes();
         results.currentMaxNodeId = this.manager.getCurrentMaxNodeId();
-
-        this.needsWaitForSync |= results.geometryUpload.currentElemCopyAmount*8L > 2L<<20;//2mb limit per frame
-        this.needsWaitForSync |= results.cleanerOperations.size() > 1024;
-        this.needsWaitForSync |= results.scatterWriteLocationMap.size() > 4096;
-        this.needsWaitForSync |= results.tlnDelta.size() > 10;
 
         if (!RESULT_HANDLE.compareAndSet(this, null, results)) {
             throw new IllegalArgumentException("Should always have null");
         }
+        this.refreshingAppearance = moreAppearance;
 
         if (VERIFY_NODE_MANAGER) {
             this.manager.verifyIntegrity();
@@ -516,6 +441,8 @@ public class AsyncNodeManager {
         if (this.uncaughtException != null) {
             throw new RuntimeException(this.uncaughtException);//Propagate internal exception
         }
+        var published = (SyncResults) RESULT_HANDLE.getVolatile(this);
+        if (published == null || !UploadStream.INSTANCE.canUpload(published.uploadBytes())) return;
         var results = (SyncResults)RESULT_HANDLE.getAndSet(this, null);//Acquire the results
         if (results == null) {//There are no new results to process, return
             return;
@@ -600,6 +527,7 @@ public class AsyncNodeManager {
         this.currentMaxNodeId = results.currentMaxNodeId;
         this.usedGeometryAmount = results.usedGeometry;
 
+        this.pendingGeometryBytes.addAndGet(-results.consumedGeometryBytes);
         //Insert the result set into the cache
         if (!RESULT_CACHE_1_HANDLE.compareAndSet(this, null, results)) {
             //Failed to insert into result set 1, insert it into result set 2
@@ -607,6 +535,7 @@ public class AsyncNodeManager {
                 throw new IllegalStateException("Could not insert result into cache");
             }
         }
+        LockSupport.unpark(this.thread);
     }
 
 
@@ -676,6 +605,7 @@ public class AsyncNodeManager {
             geometry.buildConsumed();
             return;
         }
+        this.pendingGeometryBytes.addAndGet(geometry.geometryBuffer == null ? 0 : geometry.geometryBuffer.size);
         this.geometryUpdateQueue.add(geometry);
         this.addWork();
     }
@@ -794,7 +724,8 @@ public class AsyncNodeManager {
     }
 
     public boolean hasWork() {
-        return this.workCounter.get()!=0 || RESULT_HANDLE.get(this) != null;
+        return this.workCounter.get()!=0 || RESULT_HANDLE.getVolatile(this) != null
+                || this.appearanceRefresh.get() || this.refreshingAppearance;
     }
 
     public void worldEvent(WorldSection section, int flags, int neighborMask) {
@@ -830,6 +761,7 @@ public class AsyncNodeManager {
         //Deltas for geometry store
         private int geometrySectionCount;
         private long usedGeometry;
+        private long consumedGeometryBytes;
         private final ComputeMemoryCopy geometryUpload = new ComputeMemoryCopy();
 
         //Gpu geometry downloads
@@ -845,6 +777,7 @@ public class AsyncNodeManager {
         private final IntOpenHashSet cleanerOperations = new IntOpenHashSet();
 
         public void reset() {
+            this.consumedGeometryBytes = 0;
             this.cleanerOperations.clear();
             this.scatterWriteLocationMap.clear();
             this.currentMaxNodeId = 0;
@@ -852,6 +785,13 @@ public class AsyncNodeManager {
             this.geometrySectionCount = 0;
             this.usedGeometry = 0;
             this.geometryUpload.reset();
+        }
+
+        long uploadBytes() {
+            long geometry = UploadStream.alignUp(this.geometryUpload.arena.getSize() * 8, UploadStream.BASE_ALLOCATION_ALIGNEMENT);
+            long headers = UploadStream.alignUp(this.geometryUpload.dataUploadPoints.size() * 16L, UploadStream.BASE_ALLOCATION_ALIGNEMENT);
+            long scatter = UploadStream.alignUp(((this.scatterWriteLocationMap.size() + 3L) / 4) * 80, UploadStream.BASE_ALLOCATION_ALIGNEMENT);
+            return geometry + headers + scatter + UploadStream.alignUp(this.cleanerOperations.size() * 8L, UploadStream.BASE_ALLOCATION_ALIGNEMENT);
         }
 
         //Get or create a scatter write address for the given location

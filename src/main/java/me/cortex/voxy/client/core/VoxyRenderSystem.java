@@ -103,8 +103,6 @@ public class VoxyRenderSystem {
         world.acquireRef();
         Logger.info("Creating Voxy render system");
 
-        System.gc();
-
         if (Minecraft.getInstance().options.renderDistance().get()<3) {
             String msg = "Voxy: Having a vanilla render distance of 2 can cause rare culling near the edge of your screen issues, please use 3 or more";
             Logger.warn(msg);
@@ -323,7 +321,7 @@ public class VoxyRenderSystem {
             while (this.renderDistanceTracker.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());//While FF is active, run until everything is processed
             TimingStatistics.H.start();
             //Done here as is allows less gl state resetup
-            do { this.modelService.tick(900_000); } while (VoxyClient.isFrexActive() && !this.modelService.areQueuesEmpty());
+            do { this.modelService.tick(me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.modelUploadBudgetMicros * 1000L); } while (VoxyClient.isFrexActive() && !this.modelService.areQueuesEmpty());
             TimingStatistics.H.stop();
         }
         GPUTiming.INSTANCE.marker();
@@ -556,6 +554,14 @@ public class VoxyRenderSystem {
         //Release hold on the world
         this.worldIn.releaseRef();
         Logger.info("Render shutdown completed");
+    }
+
+    public void refreshSeason() {
+        this.modelService.refreshSeason(me.cortex.voxy.client.compat.SeasonalSnow.capture(this.worldIn.getMapper()));
+        this.nodeManager.refreshAppearance();
+        if (me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.rebuildDiagnostics) {
+            Logger.info("Noxy seasonal refresh queued; preserving active meshes");
+        }
     }
 
     public WorldEngine getEngine() {

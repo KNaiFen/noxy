@@ -150,6 +150,35 @@ public class NodeManager {
     private final Long2IntOpenHashMap activeSectionMap = new Long2IntOpenHashMap();
     private final NodeStore nodeData;
     public final int maxNodeCount;
+    private int appearanceRefreshCursor = -1;
+
+    /** Called on the node owner thread; no active-map snapshot or render-thread traversal. */
+    public void beginAppearanceRefresh() { this.appearanceRefreshCursor = 0; }
+
+    public boolean refreshAppearanceBatch(int examinedNodes) {
+        if (this.appearanceRefreshCursor < 0) return false;
+        int end = Math.min(this.nodeData.getEndNodeId() + 1, this.appearanceRefreshCursor + examinedNodes);
+        while (this.appearanceRefreshCursor < end) {
+            int id = this.appearanceRefreshCursor++;
+            if (!this.nodeData.nodeExists(id)) continue;
+            long pos = this.nodeData.nodePosition(id);
+            if (this.nodeData.isNodeRequestInFlight(id)) {
+                var request = this.childRequests.get(this.nodeData.getNodeRequest(id));
+                for (int child = 0; child < 8; child++) {
+                    if (!request.invalidateOldMesh(child)) continue;
+                    long childPos = makeChildPos(pos, child);
+                    this.watcher.unwatch(childPos, UPDATE_TYPE_BLOCK_BIT);
+                    this.watcher.watch(childPos, UPDATE_TYPE_BLOCK_BIT);
+                }
+            }
+            if ((this.watcher.get(pos) & UPDATE_TYPE_BLOCK_BIT) == 0) continue;
+            // Reusing the watcher callback coalesces with running builds and keeps old geometry visible.
+            this.watcher.unwatch(pos, UPDATE_TYPE_BLOCK_BIT);
+            this.watcher.watch(pos, UPDATE_TYPE_BLOCK_BIT);
+        }
+        if (this.appearanceRefreshCursor > this.nodeData.getEndNodeId()) this.appearanceRefreshCursor = -1;
+        return this.appearanceRefreshCursor >= 0;
+    }
     private final IntOpenHashSet topLevelNodeIds = new IntOpenHashSet();
     private final LongOpenHashSet topLevelNodes = new LongOpenHashSet();
     private int activeNodeRequestCount;
@@ -268,6 +297,7 @@ public class NodeManager {
             if ((nodeId&REQUEST_TYPE_MSK)==REQUEST_TYPE_SINGLE) {
                 var request = this.singleRequests.get(nodeId&NODE_ID_MSK);
                 request.setMesh(this.uploadReplaceSection(request.getMesh(), sectionResult));
+                request.stampMesh(sectionResult);
 
                 //sectionResult has a cheeky childExistence field that we can use to set the request too, this is just
                 // because processChildChange is only ever invoked when child existence changes, so we still need to
@@ -284,6 +314,7 @@ public class NodeManager {
                 var request = this.childRequests.get(nodeId&NODE_ID_MSK);
                 int childId = getChildIdx(pos);
                 request.setChildMesh(childId, this.uploadReplaceSection(request.getChildMesh(childId), sectionResult));
+                request.stampMesh(childId, sectionResult);
                 if (!request.hasChildChildExistence(childId)) {
                     request.setChildChildExistence(childId, sectionResult.childExistence);
                 }
@@ -385,6 +416,10 @@ public class NodeManager {
             if ((nodeId&REQUEST_TYPE_MSK)==REQUEST_TYPE_SINGLE) {
                 var request = this.singleRequests.get(nodeId&NODE_ID_MSK);
                 request.setChildExistence(childExistence);
+                if (request.invalidateOldMesh()) {
+                    this.watcher.unwatch(pos, UPDATE_TYPE_BLOCK_BIT);
+                    this.watcher.watch(pos, UPDATE_TYPE_BLOCK_BIT);
+                }
                 if (request.isSatisfied()) {
                     this.singleRequests.release(nodeId&NODE_ID_MSK);
                     this.finishRequest(request);
@@ -885,11 +920,10 @@ public class NodeManager {
                     throw new IllegalStateException();
 
                 this.singleRequests.release(nodeId);
-                if (req.hasMeshSet()) {
-                    int meshId = req.getMesh();
-                    if (meshId != EMPTY_GEOMETRY_ID && meshId != NULL_GEOMETRY_ID)
-                        this.removeGeometryCached(pos, meshId);
-                }
+                // An invalidated appearance clears readiness but still owns its previous allocation.
+                int meshId = req.getMesh();
+                if (meshId != EMPTY_GEOMETRY_ID && meshId != NULL_GEOMETRY_ID)
+                    this.removeGeometryCached(pos, meshId);
 
             } else {
                 nodeId &= NODE_ID_MSK;
@@ -927,6 +961,13 @@ public class NodeManager {
     }
 
     private void finishRequest(int requestId, NodeChildRequest request) {
+        for (int child = 0; child < 8; child++) {
+            if (!request.invalidateOldMesh(child)) continue;
+            long pos = makeChildPos(request.getPosition(), child);
+            this.watcher.unwatch(pos, UPDATE_TYPE_BLOCK_BIT);
+            this.watcher.watch(pos, UPDATE_TYPE_BLOCK_BIT);
+        }
+        if (!request.isSatisfied()) return;
         int parentNodeId = this.activeSectionMap.get(request.getPosition());
         if (parentNodeId == -1 || (parentNodeId&NODE_TYPE_MSK)==NODE_TYPE_REQUEST) {
             throw new IllegalStateException("CRITICAL BAD STATE!!! finishRequest tried to finish for a node that no longer exists in the map or has become a request type somehow?!!?!!" + WorldEngine.pprintPos(request.getPosition()) + " " + parentNodeId);

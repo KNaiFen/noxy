@@ -12,6 +12,18 @@ public final class BuiltSection {
     private long generation;
     private long[] neighborGenerations;
     private int neighborMask;
+    private me.cortex.voxy.client.core.model.ModelFactory appearanceFactory;
+    private long appearanceGeneration;
+    public record AppearanceStamp(me.cortex.voxy.client.core.model.ModelFactory factory, long generation) {
+        public boolean isCurrent() { return this.factory.appearance().generation() == this.generation; }
+    }
+    public AppearanceStamp appearanceStamp() {
+        return this.appearanceFactory == null ? null : new AppearanceStamp(this.appearanceFactory, this.appearanceGeneration);
+    }
+    public void stampAppearance(me.cortex.voxy.client.core.model.ModelFactory factory, long generation) {
+        this.appearanceFactory = factory;
+        this.appearanceGeneration = generation;
+    }
     private java.util.function.LongConsumer buildCompletion;
     public void onBuildConsumed(java.util.function.LongConsumer completion) { this.buildCompletion = completion; }
     /** Release the per-position build slot after the node manager has accepted or rejected this result. */
@@ -27,6 +39,7 @@ public final class BuiltSection {
     public void stampNeighbors(long[] generations) { this.stampNeighbors(generations, 63); }
     public void stampNeighbors(long[] generations, int mask) { this.neighborGenerations = generations; this.neighborMask = mask; }
     public boolean isCurrent() {
+        if (this.appearanceFactory != null && this.appearanceFactory.appearance().generation() != this.appearanceGeneration) return false;
         if (coverage == null) return true;
         if (latestGeneration() != generation || (generation & 1) != 0) return false;
         if (neighborGenerations != null) {
@@ -79,6 +92,8 @@ public final class BuiltSection {
         // Captured generations are immutable, including when a mesh enters the geometry cache.
         copy.neighborGenerations = this.neighborGenerations;
         copy.neighborMask = this.neighborMask;
+        copy.appearanceFactory = this.appearanceFactory;
+        copy.appearanceGeneration = this.appearanceGeneration;
         return copy;
     }
 

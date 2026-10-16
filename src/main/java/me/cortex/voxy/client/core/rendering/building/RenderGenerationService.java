@@ -70,6 +70,11 @@ public class RenderGenerationService {
     private final Service service;
     private final Set<BuildTask> parkedTasks = new HashSet<>();
     private boolean stopping;
+    private java.util.function.LongSupplier pendingUploadBytes = () -> 0;
+
+    public void setPendingUploadBytes(java.util.function.LongSupplier supplier) {
+        this.pendingUploadBytes = supplier;
+    }
 
 
     /*
@@ -89,7 +94,9 @@ public class RenderGenerationService {
             return new Pair<>(() -> {
                 this.processJob(factory, seenMissed);
             }, factory::free);
-        }, 10, "Section mesh generation service");
+        }, 10, "Section mesh generation service", () ->
+                this.pendingUploadBytes.getAsLong() < ((long) NoxyRenderConfig.CONFIG.meshQueueLimitMiB << 20));
+        this.service.setConcurrencyLimit(() -> NoxyRenderConfig.CONFIG.meshBuildConcurrency);
     }
 
     public void setResultConsumer(Consumer<BuiltSection> consumer) {
@@ -147,6 +154,8 @@ public class RenderGenerationService {
         long runningStamp=this.taskMapLock.writeLock();
         task.running=true;
         this.taskMapLock.unlockWrite(runningStamp);
+        var appearance = this.modelBakery.factory.appearance();
+        factory.setSeasonalSnow(appearance.snow());
 
         // A null lookup is a snapshot too: never stamp it with a later write's generation.
         var coverage = task.section == null ? this.world.getCoverage() : null;
@@ -163,6 +172,7 @@ public class RenderGenerationService {
         if (section == null) {
             var empty=BuiltSection.empty(task.position);
             empty.stamp(coverage, lookupGeneration);
+            empty.stampAppearance(this.modelBakery.factory, appearance.generation());
             this.publishResult(task, empty);
             return;
         }
@@ -246,6 +256,7 @@ public class RenderGenerationService {
         }
         section.release();
 
+        mesh.stampAppearance(this.modelBakery.factory, appearance.generation());
         this.publishResult(task, mesh);
     }
 

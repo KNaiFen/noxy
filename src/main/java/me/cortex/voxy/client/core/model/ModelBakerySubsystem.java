@@ -69,7 +69,7 @@ public class ModelBakerySubsystem {
     public void requestBlockBake(int blockId) {
         int sourceId = blockId & (ModelFactory.SNOW_VARIANT - 1);
         if (blockId < 0 || blockId >= (ModelFactory.SNOW_VARIANT << 1)
-                || (blockId >= ModelFactory.SNOW_VARIANT && (this.factory.seasonalSnow == null || !this.factory.seasonalSnow.snowEnabled))
+                || (blockId >= ModelFactory.SNOW_VARIANT && this.factory.seasonalSnow == null)
                 || this.mapper.getBlockStateCount() <= sourceId) {
             Logger.error("Error, got bakeing request for out of range state id. StateId: " + blockId + " max id: " + this.mapper.getBlockStateCount(), new Exception());
             return;
@@ -88,6 +88,11 @@ public class ModelBakerySubsystem {
 
     public void addBiome(Mapper.BiomeEntry biomeEntry) {
         this.factory.addBiome(biomeEntry);
+        LockSupport.unpark(this.processingThread);
+    }
+
+    public void refreshSeason(me.cortex.voxy.client.compat.SeasonalSnow snapshot) {
+        this.factory.refreshSeason(snapshot);
         LockSupport.unpark(this.processingThread);
     }
 

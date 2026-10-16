@@ -36,12 +36,17 @@ public class EmptyMeshRaceCheck {
         long position=CoverageStore.node(4,0,0,0),before=coverage.meshGeneration(position);
         var world=(AbsentWorld)U.allocateInstance(AbsentWorld.class);world.setCoverage(coverage);
         world.lookedUp=new CountDownLatch(1);world.resume=new CountDownLatch(1);
-        var service=new RenderGenerationService(world,null,new ServiceManager(i->{}),false);
+        var models=(me.cortex.voxy.client.core.model.ModelFactory)U.allocateInstance(me.cortex.voxy.client.core.model.ModelFactory.class);
+        field(models.getClass(),"appearance").set(models,new me.cortex.voxy.client.core.model.ModelFactory.Appearance(0,null));
+        var bakery=(me.cortex.voxy.client.core.model.ModelBakerySubsystem)U.allocateInstance(me.cortex.voxy.client.core.model.ModelBakerySubsystem.class);
+        field(bakery.getClass(),"factory").set(bakery,models);
+        var service=new RenderGenerationService(world,bakery,new ServiceManager(i->{}),false);
         var received=new AtomicReference<BuiltSection>();service.setResultConsumer(received::set);service.enqueueTask(position);
         var backing=(Service)field(RenderGenerationService.class,"service").get(service);if(!backing.steal())throw new AssertionError("permit");
         var method=RenderGenerationService.class.getDeclaredMethod("processJob",RenderDataFactory.class,IntOpenHashSet.class);method.setAccessible(true);
         var executor=Executors.newSingleThreadExecutor();
-        var running=executor.submit(()->{try{method.invoke(service,null,new IntOpenHashSet());}catch(Exception e){throw new RuntimeException(e);}});
+        var factory=(RenderDataFactory)U.allocateInstance(RenderDataFactory.class);
+        var running=executor.submit(()->{try{method.invoke(service,factory,new IntOpenHashSet());}catch(Exception e){throw new RuntimeException(e);}});
         try {
             if(!world.lookedUp.await(10,TimeUnit.SECONDS))throw new AssertionError("lookup timeout");
             coverage.meshBegin(0,0,0,1);coverage.meshEnd(0,0,0,1);

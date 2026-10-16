@@ -10,8 +10,17 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
-/** Immutable climate for one renderer lifetime; never reads the distant ClientLevel. */
+/** Immutable captured climate; never reads the distant ClientLevel while meshing. */
 public final class SeasonalSnow {
+    private static boolean seasonRefresh;
+
+    public static boolean isSeasonRefresh() { return seasonRefresh; }
+
+    public static void runSeasonRefresh(Runnable refresh) {
+        boolean previous = seasonRefresh;
+        seasonRefresh = true;
+        try { refresh.run(); } finally { seasonRefresh = previous; }
+    }
     public record Climate(Biome biome, boolean snow, float temperatureAdjustment, int birchColour,
                           int grassColour, int foliageColour) {
         public boolean coldAt(BlockPos pos) {

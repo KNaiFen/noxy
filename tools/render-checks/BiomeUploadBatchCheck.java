@@ -47,6 +47,7 @@ public class BiomeUploadBatchCheck {
         var blockColors=new BlockColors();field(Minecraft.class,"blockColors").set(mc,blockColors);
         var singleton=field(Minecraft.class,"instance");u.putObject(u.staticFieldBase(singleton),u.staticFieldOffset(singleton),mc);
         var factory=(ModelFactory)u.allocateInstance(ModelFactory.class);
+        set(factory,"appearance",new ModelFactory.Appearance(0,null));
         var queue=new ConcurrentLinkedDeque<>();set(factory,"uploadResults",queue);set(factory,"biomeQueue",new ConcurrentLinkedDeque<Mapper.BiomeEntry>());set(factory,"uploadedBatches",new ConcurrentLinkedDeque<>());
         set(factory,"bakeQueue",new ConcurrentLinkedDeque<>());set(factory,"blockStatesInFlight",new IntOpenHashSet());
         set(factory,"biomes",new ArrayList<Biome>());set(factory,"modelsRequiringBiomeColours",new ArrayList<>());

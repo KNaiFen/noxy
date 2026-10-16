@@ -32,6 +32,7 @@ public class MeshWaitCheck {
         var loader = MeshWaitCheck.class.getClassLoader();
         Class<?> model=loader.loadClass("me.cortex.voxy.client.core.model.ModelFactory");
         Object factory=U.allocateInstance(model);
+        field(model,"appearance").set(factory,new me.cortex.voxy.client.core.model.ModelFactory.Appearance(0,null));
         int[] ids=new int[32],fluids=new int[32];Arrays.fill(ids,-1);Arrays.fill(fluids,-1);
         field(model,"idMappings").set(factory,ids);field(model,"fluidStateLUT").set(factory,fluids);
         field(model,"renderMappings").set(factory,ids);

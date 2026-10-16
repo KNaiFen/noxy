@@ -69,7 +69,6 @@ public class SeasonalSnowCheck {
         var summer = snapshot(biome, true, true, 0);
         var denied = snapshot(biome, true, false, -.8F);
         var disabled = snapshot(biome, false, true, -.8F);
-        var seasonField = field(ModelFactory.class, "seasonalSnow");
         if (!winter.climate(0).coldAt(new BlockPos(-32, 65, -32)) || summer.climate(0).coldAt(new BlockPos(0, 65, 0)))
             throw new AssertionError("Climate temperature");
         if (winter.birchColour(biome) != 0x123456) throw new AssertionError("Snapshot birch colour");
@@ -83,15 +82,15 @@ public class SeasonalSnowCheck {
             int idx = WorldSection.getIndex(15, y, 15);
             raw[idx] = Mapper.composeMappingId((byte)15, block, 0) | (level == 0 ? 0 : 85);
             long[] stored = raw.clone();
-            seasonField.set(models, null); long[] plain = mesh(factory, section);
-            seasonField.set(models, winter); long[] snow = mesh(factory, section);
+            factory.setSeasonalSnow(null); long[] plain = mesh(factory, section);
+            factory.setSeasonalSnow(winter); long[] snow = mesh(factory, section);
             compare(plain, snow); if (snowy(snow) != 1) throw new AssertionError("Missing top " + level + "/" + y + "/" + block);
             if (!Arrays.equals(stored, raw)) throw new AssertionError("Persistent voxel changed");
             for (var noSnow : new SeasonalSnow[]{summer, denied, disabled}) {
-                seasonField.set(models, noSnow);
+                factory.setSeasonalSnow(noSnow);
                 if (!Arrays.equals(plain, mesh(factory, section))) throw new AssertionError("Season/config/biome disable");
             }
-            seasonField.set(models, winter);
+            factory.setSeasonalSnow(winter);
             long[] aboveArray = y == 31 ? world.neighbor._unsafeGetRawDataArray() : raw;
             int aboveIndex = y == 31 ? idx & 1023 : idx + 1024;
             for (int light : new int[]{0, 14, 0xAF}) {
@@ -125,7 +124,7 @@ public class SeasonalSnowCheck {
         }
         long[][] times = new long[2][9]; int[] counts = new int[2];
         for (int round = -6; round < 9; round++) for (int mode = 0; mode < 2; mode++) {
-            seasonField.set(models, mode == 0 ? null : winter); long start = System.nanoTime();
+            factory.setSeasonalSnow(mode == 0 ? null : winter); long start = System.nanoTime();
             for (int i = 0; i < 150; i++) {
                 var mesh = factory.generateMesh(section); counts[mode] = (int)mesh.geometryBuffer.size / 8; mesh.free();
             }

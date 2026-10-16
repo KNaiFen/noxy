@@ -70,7 +70,17 @@ import static org.lwjgl.opengl.GL11.*;
 public class ModelFactory {
     // Request namespace only: never encoded in a Mapper voxel or written to storage.
     public static final int SNOW_VARIANT = 1 << 20;
-    public final SeasonalSnow seasonalSnow;
+    public volatile SeasonalSnow seasonalSnow;
+    public record Appearance(long generation, SeasonalSnow snow) {}
+    private volatile Appearance appearance;
+    private long colourGeneration;
+
+    public Appearance appearance() { return this.appearance; }
+
+    public synchronized void refreshSeason(SeasonalSnow snapshot) {
+        for (var biome : this.mapper.getBiomeEntries()) snapshot.addBiome(biome);
+        this.appearance = new Appearance(this.appearance.generation() + 1, snapshot);
+    }
     private final boolean[] snowCapable;
     private int[] snowTexture;
     public static final int MODEL_TEXTURE_SIZE = 16;
@@ -155,7 +165,8 @@ public class ModelFactory {
         this.mapper = mapper;
         this.storage = storage;
         this.seasonalSnow = SeasonalSnow.capture(mapper);
-        boolean snow = this.seasonalSnow != null && this.seasonalSnow.snowEnabled;
+        this.appearance = new Appearance(0, this.seasonalSnow);
+        boolean snow = this.seasonalSnow != null;
         this.snowCapable = snow ? new boolean[1 << 20] : null;
         this.bakery2 = new SoftwareModelTextureBakery();
         this.bakery2.setupTexture();
@@ -341,8 +352,10 @@ public class ModelFactory {
     }
 
     private final ConcurrentLinkedDeque<Mapper.BiomeEntry> biomeQueue = new ConcurrentLinkedDeque<>();
-    public void addBiome(Mapper.BiomeEntry biome) {
+    public synchronized void addBiome(Mapper.BiomeEntry biome) {
         if (this.seasonalSnow != null) this.seasonalSnow.addBiome(biome);
+        var snapshot = this.appearance.snow();
+        if (snapshot != null && snapshot != this.seasonalSnow) snapshot.addBiome(biome);
         this.biomeQueue.add(biome);
     }
 
@@ -374,6 +387,12 @@ public class ModelFactory {
     }
 
     public boolean processAllThings() {
+        var appearance = this.appearance;
+        boolean seasonChanged = appearance.generation() != this.colourGeneration;
+        if (seasonChanged) {
+            this.seasonalSnow = appearance.snow();
+            this.colourGeneration = appearance.generation();
+        }
         var biomeEntry = this.biomeQueue.poll();
         boolean biomesChanged = false;
         while (biomeEntry != null) {
@@ -385,7 +404,7 @@ public class ModelFactory {
             biomesChanged |= this.addBiome0(biomeEntry.id, mcbiomeEntry.orElse(DEFAULT_BIOME));
             biomeEntry = this.biomeQueue.poll();
         }
-        if (biomesChanged) {
+        if (biomesChanged || seasonChanged) {
             var res = this.buildBiomeUpload();
             if (res != null) {
                 this.biomeUploads.incrementAndGet();
@@ -394,7 +413,7 @@ public class ModelFactory {
         }
 
         while (this.processModelResult());
-        return (this.blockStatesInFlight.size()!=0)||(!this.bakeQueue.isEmpty())||!this.biomeQueue.isEmpty()||!this.uploadedBatches.isEmpty();
+        return (this.blockStatesInFlight.size()!=0)||(!this.bakeQueue.isEmpty())||!this.biomeQueue.isEmpty()||!this.uploadedBatches.isEmpty()||this.appearance.generation()!=this.colourGeneration;
     }
 
     public boolean processUploads(long budgetNanos) {

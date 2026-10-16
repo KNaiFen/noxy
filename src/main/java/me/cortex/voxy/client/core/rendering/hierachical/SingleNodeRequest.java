@@ -1,6 +1,14 @@
 package me.cortex.voxy.client.core.rendering.hierachical;
 
 class SingleNodeRequest {
+    private me.cortex.voxy.client.core.rendering.building.BuiltSection.AppearanceStamp meshStamp;
+    public void stampMesh(me.cortex.voxy.client.core.rendering.building.BuiltSection mesh) { this.meshStamp = mesh.appearanceStamp(); }
+    public boolean invalidateOldMesh() {
+        if (this.meshStamp == null || this.meshStamp.isCurrent()) return false;
+        this.setMsk &= ~1;
+        this.meshStamp = null;
+        return true;
+    }
     private final long nodePos;
     private int mesh;
     private byte childExistence;

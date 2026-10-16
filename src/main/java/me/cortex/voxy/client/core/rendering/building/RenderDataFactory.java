@@ -64,6 +64,11 @@ public class RenderDataFactory {
     private int quadCount = 0;
     private boolean isCoarse;
     private WorldSection snowSection;
+    private me.cortex.voxy.client.compat.SeasonalSnow seasonalSnow;
+
+    public void setSeasonalSnow(me.cortex.voxy.client.compat.SeasonalSnow snapshot) {
+        this.seasonalSnow = snapshot;
+    }
     private final net.minecraft.core.BlockPos.MutableBlockPos snowPosition = new net.minecraft.core.BlockPos.MutableBlockPos();
 
     /** Called only for an already visible upward face, before greedy merging. */
@@ -79,7 +84,7 @@ public class RenderDataFactory {
         // well: light alone does not certify exposure under a transparent roof.
         int light = Mapper.getLightId(above);
         if (!Mapper.isAir(above) || (light & 15) != 15 || (light >>> 4) >= 10) return quad;
-        var climate = this.modelMan.seasonalSnow.climate(Mapper.getBiomeId(voxel));
+        var climate = this.seasonalSnow.climate(Mapper.getBiomeId(voxel));
         if (climate == null || !climate.snow()) return quad;
         for (int upper = index + 2048; upper < 32768; upper += 1024) {
             if (!Mapper.isAir(raw[upper])) return quad;
@@ -222,6 +227,7 @@ public class RenderDataFactory {
     public RenderDataFactory(WorldEngine world, ModelFactory modelManager, boolean emitMeshlets, boolean generateOccupancy) {
         this.world = world;
         this.modelMan = modelManager;
+        this.seasonalSnow = modelManager.seasonalSnow;
         if (generateOccupancy && BUILD_OCCUPANCY_SET) {
             this.occupancy = new OccupancySet();
         } else {
@@ -1745,7 +1751,7 @@ public class RenderDataFactory {
         var mesh=generateMesh0(section,coverage);mesh.stamp(coverage,generation);return mesh;
     }
     private BuiltSection generateMesh0(WorldSection section, me.cortex.voxy.common.world.remote.CoverageStore coverage) {
-        this.snowSection = this.modelMan.seasonalSnow != null && this.modelMan.seasonalSnow.snowEnabled ? section : null;
+        this.snowSection = this.seasonalSnow != null && this.seasonalSnow.snowEnabled ? section : null;
         // Coarse representatives alone cannot certify coverage of finer neighbours.
         this.isCoarse = section.lvl != 0;
         // Lighting-only sections have no geometry. Keep their data and child/snapshot

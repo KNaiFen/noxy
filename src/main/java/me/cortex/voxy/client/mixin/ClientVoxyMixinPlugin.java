@@ -39,6 +39,11 @@ public class ClientVoxyMixinPlugin implements IMixinConfigPlugin {
 
     @Override public List<String> getMixins() {
         List<String> mixins = new ArrayList<>();
+        //? if forge {
+        if (VoxyCommon.getPlatformUtil().isModLoaded("sereneseasons")) {
+            mixins.add("sereneseasons.MixinSeasonHandlerClient");
+        }
+        //? }
         if (valkyrienSkiesInstalled && !nvidiumInstalled) {
             mixins.add("sodium.MixinSodiumWorldRendererVS");
         } else {

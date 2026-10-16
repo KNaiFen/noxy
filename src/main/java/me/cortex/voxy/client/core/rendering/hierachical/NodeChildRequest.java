@@ -1,6 +1,18 @@
 package me.cortex.voxy.client.core.rendering.hierachical;
 
 class NodeChildRequest {
+    private final me.cortex.voxy.client.core.rendering.building.BuiltSection.AppearanceStamp[] meshStamps = new me.cortex.voxy.client.core.rendering.building.BuiltSection.AppearanceStamp[8];
+
+    public void stampMesh(int child, me.cortex.voxy.client.core.rendering.building.BuiltSection mesh) {
+        this.meshStamps[child] = mesh.appearanceStamp();
+    }
+
+    public boolean invalidateOldMesh(int child) {
+        if ((this.mask & (1 << child)) == 0 || this.meshStamps[child] == null || this.meshStamps[child].isCurrent()) return false;
+        this.results &= (byte) ~(1 << child);
+        this.meshStamps[child] = null;
+        return true;
+    }
     //Child states contain micrometadata in the top bits
     // such as isEmpty, and isEmptyButEventuallyHasNonEmptyChild
     private final long nodePos;
@@ -50,16 +62,11 @@ class NodeChildRequest {
             throw new IllegalStateException("Tried setting child mesh when child isnt in mask");
         }
         //Note the mesh can be -ve meaning empty mesh, but we should still mark that node as having a result
-        boolean isFirstInsert = (this.results&(1<<childIdx))==0;
         this.results |= (byte) (1<<childIdx);
 
         int prev = this.childStates[childIdx];
         this.childStates[childIdx] = mesh;
-        if (isFirstInsert) {
-            return -1;
-        } else {
-            return prev;
-        }
+        return prev;
     }
 
     public int removeAndUnRequire(int childIdx) {
@@ -67,17 +74,13 @@ class NodeChildRequest {
         if ((this.mask&MSK)==0) {
             throw new IllegalStateException("Tried removing and unmasking child that was never masked");
         }
-        byte prev = this.results;
         this.results &= (byte) ~MSK;
         this.mask &= (byte) ~MSK;
         this.existenceMask &= (byte) ~MSK;
         int mesh = this.childStates[childIdx];
         this.childStates[childIdx] = -1;
-        if ((prev&MSK)==0) {
-            return -1;
-        } else {
-            return mesh;
-        }
+        this.meshStamps[childIdx] = null;
+        return mesh;
     }
 
     public void addChildRequirement(int childIdx) {
