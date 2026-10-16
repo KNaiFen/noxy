@@ -23,6 +23,8 @@ public class MixinSodiumOptionsGUI {
     private void voxy$addConfigPage(Screen prevScreen, CallbackInfo ci) {
         if (VoxyCommon.isAvailable()) {
             this.pages.add(VoxyConfigScreenPages.voxyOptionPage = VoxyConfigScreenPages.page());
+            this.pages.add(VoxyConfigScreenPages.performancePage());
+            this.pages.add(VoxyConfigScreenPages.renderingPage());
         }
     }
 }

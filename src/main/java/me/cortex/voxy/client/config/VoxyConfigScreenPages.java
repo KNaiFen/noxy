@@ -5,18 +5,21 @@ import me.cortex.voxy.client.ClientSessionEvents;
 import me.cortex.voxy.client.core.IGetVoxyRenderSystem;
 import me.cortex.voxy.client.core.SSAO;
 import me.cortex.voxy.client.core.util.IrisUtil;
-import me.cortex.voxy.client.mixin.sodium.AccessorSodiumWorldRenderer;
 import me.cortex.voxy.commonImpl.VoxyCommon;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
+//? if 1.20.1
+import me.jellysquid.mods.sodium.client.gui.options.storage.OptionStorage;
 import net.caffeinemc.mods.sodium.client.gui.options.*;
 import net.caffeinemc.mods.sodium.client.gui.options.control.CyclingControl;
 import net.caffeinemc.mods.sodium.client.gui.options.control.SliderControl;
 import net.caffeinemc.mods.sodium.client.gui.options.control.TickBoxControl;
-import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 public abstract class VoxyConfigScreenPages {
 //? if 1.20.1 {
@@ -31,10 +34,11 @@ public abstract class VoxyConfigScreenPages {
     private VoxyConfigScreenPages(){}
 
     public static OptionPage voxyOptionPage = null;
+    private static SettingsStorage settingsStorage;
 
     public static OptionPage page() {
         List<OptionGroup> groups = new ArrayList<>();
-        VoxyConfig storage = VoxyConfig.CONFIG;
+        SettingsStorage storage = settingsStorage = new SettingsStorage();
 
         //General
         groups.add(OptionGroup.createBuilder()
@@ -42,23 +46,7 @@ public abstract class VoxyConfigScreenPages {
                         .setName(Component.translatable("voxy.config.general.enabled"))
                         .setTooltip(Component.translatable("voxy.config.general.enabled.tooltip"))
                         .setControl(TickBoxControl::new)
-                        .setBinding((s, v)->{
-                            s.enabled = v;
-                            if (v && ClientSessionEvents.inSession) {
-                                VoxyCommon.createInstance();
-                            }
-
-                            if (!v) {
-                                var vrsh = (IGetVoxyRenderSystem) Minecraft.getInstance().levelRenderer;
-                                if (vrsh != null) {
-                                    vrsh.voxy$shutdownRenderer();
-                                }
-                                VoxyCommon.shutdownInstance();
-                            }
-
-                            try { IrisUtil.reload(); } catch (Throwable ignored) {}
-                        }, s -> s.enabled)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setBinding((s, v) -> { s.enabled = v; storage.reload = true; }, s -> s.enabled)
                         .build()
                 ).build()
         );
@@ -85,9 +73,9 @@ public abstract class VoxyConfigScreenPages {
                         .setTooltip(Component.translatable("voxy.config.general.useSodiumBuilder.tooltip"))
                         .setControl(TickBoxControl::new)
                         .setImpact(OptionImpact.VARIES)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .setBinding((s, v) -> {
                             s.dontUseSodiumBuilderThreads = !v;
+                            storage.reload = true;
                             var instance = VoxyCommon.getInstance();
                             if (instance != null) {
                                 instance.updateDedicatedThreads();
@@ -109,28 +97,15 @@ public abstract class VoxyConfigScreenPages {
                         .setName(Component.translatable("voxy.config.general.rendering"))
                         .setTooltip(Component.translatable("voxy.config.general.rendering.tooltip"))
                         .setControl(TickBoxControl::new)
-                        .setBinding((s, v)->{
-                            s.enableRendering = v;
-                            var vrsh = (IGetVoxyRenderSystem)Minecraft.getInstance().levelRenderer;
-                            if (vrsh != null) {
-                                if (v) {
-                                    vrsh.voxy$createRenderer();
-                                } else {
-                                    vrsh.voxy$shutdownRenderer();
-                                }
-                            }
-                            try { IrisUtil.reload(); } catch (Throwable ignored) {}
-                        }, s -> s.enableRendering)
+                        .setBinding((s, v) -> { s.enableRendering = v; storage.reload = true; }, s -> s.enableRendering)
                         .setImpact(OptionImpact.HIGH)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .build()
                 ).add(OptionImpl.createBuilder(boolean.class, storage)
                         .setName(Component.translatable("voxy.config.general.naturalLeaves"))
                         .setTooltip(Component.translatable("voxy.config.general.naturalLeaves.tooltip"))
                         .setControl(TickBoxControl::new)
-                        .setBinding((s, v) -> { s.naturalLeaves = v; reloadActiveRenderer(); }, s -> s.naturalLeaves)
+                        .setBinding((s, v) -> { s.naturalLeaves = v; storage.reload = true; }, s -> s.naturalLeaves)
                         .setImpact(OptionImpact.HIGH)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .build()
                 ).add(OptionImpl.createBuilder(int.class, storage)
                         .setName(Component.translatable("voxy.config.general.subDivisionSize"))
@@ -157,7 +132,6 @@ public abstract class VoxyConfigScreenPages {
                             }
                         }, s -> Math.min(MAX_RENDER_DISTANCE, Math.round(s.sectionRenderDistance * 16)))
                         .setImpact(OptionImpact.LOW)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .build()
                 ).build()
         );
@@ -175,9 +149,8 @@ public abstract class VoxyConfigScreenPages {
                         .setName(Component.translatable("voxy.config.general.environmental_fog"))
                         .setTooltip(Component.translatable("voxy.config.general.environmental_fog.tooltip"))
                         .setControl(TickBoxControl::new)
-                        .setBinding((s, v) -> s.useEnvironmentalFog = v, s -> s.useEnvironmentalFog)
+                        .setBinding((s, v) -> { s.useEnvironmentalFog = v; storage.reload = true; }, s -> s.useEnvironmentalFog)
                         .setImpact(OptionImpact.LOW)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .build()
                 ).add(OptionImpl.createBuilder(int.class, storage)
                         .setName(Component.translatable("voxy.config.general.skyFogDistance"))
@@ -215,27 +188,115 @@ public abstract class VoxyConfigScreenPages {
                         .setControl(opt -> new CyclingControl<>(opt, SSAO.SSAOMode.class, SSAO_MODE_LABELS))
                         .setBinding((s, v) -> {
                             s.setSSAOMode(v);
-                            reloadActiveRenderer();
+                            storage.reload = true;
                         }, VoxyConfig::getSSAOMode)
                         .setImpact(OptionImpact.HIGH)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .build()
                 ).build()
         );
         return new OptionPage(Component.translatable("voxy.config.title"), ImmutableList.copyOf(groups));
     }
 
-    private static void reloadActiveRenderer() {
-        try {
+    private static final class SettingsStorage implements OptionStorage<VoxyConfig> {
+        private boolean reload;
+        private final List<Runnable> pending = new ArrayList<>();
+
+        @Override
+        public VoxyConfig getData() {
+            return VoxyConfig.CONFIG;
+        }
+
+        @Override
+        public void save() {
             var minecraft = Minecraft.getInstance();
             var renderer = (IGetVoxyRenderSystem) minecraft.levelRenderer;
-            if (renderer != null && minecraft.level != null && VoxyConfig.CONFIG.isRenderingEnabled()) {
+            // Stop mesh workers before publishing changes to model/mesh contracts.
+            if (this.reload && minecraft.level != null) {
                 renderer.voxy$shutdownRenderer();
-                renderer.voxy$createRenderer();
             }
-        } catch (Throwable ignored) {}
+            this.pending.forEach(Runnable::run);
+            this.pending.clear();
+            VoxyConfig.CONFIG.save();
+            NoxyRenderConfig.CONFIG.save();
+            if (this.reload) {
+                // Sodium applies every binding before calling storage.save().
+                if (minecraft.level != null) {
+                    if (!VoxyConfig.CONFIG.enabled) {
+                        VoxyCommon.shutdownInstance();
+                    } else if (ClientSessionEvents.inSession && VoxyCommon.getInstance() == null) {
+                        VoxyCommon.createInstance();
+                    }
+                }
+                IrisUtil.reload();
+                // An active shader-pack reload already recreates Noxy via MixinIris.
+                if (minecraft.level != null && VoxyConfig.CONFIG.isRenderingEnabled()
+                        && renderer.voxy$getRenderSystem() == null) {
+                    renderer.voxy$createRenderer();
+                }
+                this.reload = false;
+            }
+        }
+    }
 
-        try { IrisUtil.reload(); } catch (Throwable ignored) {}
+    private static OptionImpl<VoxyConfig, Boolean> renderToggle(String key, Consumer<Boolean> setter,
+                                                                Supplier<Boolean> getter, boolean reload) {
+        var storage = settingsStorage;
+        return OptionImpl.createBuilder(boolean.class, storage)
+                .setName(Component.translatable("voxy.config.noxy." + key))
+                .setTooltip(Component.translatable("voxy.config.noxy." + key + ".tooltip"))
+                .setControl(TickBoxControl::new)
+                .setBinding((s, v) -> {
+                    storage.pending.add(() -> setter.accept(v));
+                    storage.reload |= reload;
+                }, s -> getter.get())
+                .build();
+    }
+
+    private static OptionImpl<VoxyConfig, Integer> renderBudget(String key, int min, int max, String unit,
+                                                                Consumer<Integer> setter, Supplier<Integer> getter) {
+        return OptionImpl.createBuilder(int.class, settingsStorage)
+                .setName(Component.translatable("voxy.config.noxy." + key))
+                .setTooltip(Component.translatable("voxy.config.noxy." + key + ".tooltip"))
+                .setControl(opt -> new SliderControl(opt, min, max, 1, v -> Component.literal(v + unit)))
+                .setBinding((s, v) -> setter.accept(v), s -> getter.get())
+                .build();
+    }
+
+    public static OptionPage performancePage() {
+        var config = NoxyRenderConfig.CONFIG;
+        return new OptionPage(Component.translatable("voxy.config.noxy.performance"), ImmutableList.of(
+                OptionGroup.createBuilder()
+                        .add(renderToggle("waitForModels", v -> config.waitForModels = v, () -> config.waitForModels, true))
+                        .add(renderToggle("budgetModelUploads", v -> config.budgetModelUploads = v, () -> config.budgetModelUploads, true))
+                        .add(renderBudget("modelUploadBudgetMicros", 100, 10000, " µs", v -> config.modelUploadBudgetMicros = v, () -> config.modelUploadBudgetMicros))
+                        .add(renderBudget("geometryUploadBudgetKiB", 64, 16384, " KiB", v -> config.geometryUploadBudgetKiB = v, () -> config.geometryUploadBudgetKiB))
+                        .add(renderBudget("meshBuildConcurrency", 0, 64, "", v -> config.meshBuildConcurrency = v, () -> config.meshBuildConcurrency))
+                        .add(renderBudget("meshQueueLimitMiB", 1, 256, " MiB", v -> config.meshQueueLimitMiB = v, () -> config.meshQueueLimitMiB))
+                        .add(renderToggle("spreadShadowUpdates", v -> config.spreadShadowUpdates = v, () -> config.spreadShadowUpdates, false))
+                        .add(renderToggle("incrementalSeasonUpdates", v -> config.incrementalSeasonUpdates = v, () -> config.incrementalSeasonUpdates, false))
+                        .build(),
+                OptionGroup.createBuilder()
+                        .add(renderToggle("shadowGpuTiming", v -> config.shadowGpuTiming = v, () -> config.shadowGpuTiming, true))
+                        .add(renderToggle("rebuildDiagnostics", v -> config.rebuildDiagnostics = v, () -> config.rebuildDiagnostics, false))
+                        .build()));
+    }
+
+    public static OptionPage renderingPage() {
+        var config = NoxyRenderConfig.CONFIG;
+        return new OptionPage(Component.translatable("voxy.config.noxy.rendering"), ImmutableList.of(
+                OptionGroup.createBuilder()
+                        .add(renderToggle("forgeModelLayers", v -> config.forgeModelLayers = v, () -> config.forgeModelLayers, true))
+                        .add(renderToggle("modelDepthComparison", v -> config.modelDepthComparison = v, () -> config.modelDepthComparison, true))
+                        .add(renderToggle("compactTraversal", v -> config.compactTraversal = v, () -> config.compactTraversal, true))
+                        .add(renderToggle("compactTranslucent", v -> config.compactTranslucent = v, () -> config.compactTranslucent, true))
+                        .add(renderToggle("reuseSceneUniform", v -> config.reuseSceneUniform = v, () -> config.reuseSceneUniform, false))
+                        .add(renderToggle("streamlineHiZBarriers", v -> config.streamlineHiZBarriers = v, () -> config.streamlineHiZBarriers, false))
+                        .add(renderToggle("cacheBiomeIds", v -> config.cacheBiomeIds = v, () -> config.cacheBiomeIds, false))
+                        .build(),
+                OptionGroup.createBuilder()
+                        .add(renderToggle("terrainShadows", v -> config.terrainShadows = v, () -> config.terrainShadows, true))
+                        .add(renderToggle("fullDistanceDepth", v -> config.fullDistanceDepth = v, () -> config.fullDistanceDepth, true))
+                        .build()));
     }
 
     private static final int SUBDIV_IN_MAX = 100;

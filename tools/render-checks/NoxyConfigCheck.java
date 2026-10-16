@@ -99,6 +99,52 @@ public class NoxyConfigCheck {
                 }
             }
             if (!freshRender.terrainShadows || !freshRender.shadowGpuTiming) throw new AssertionError("Shadow defaults changed");
+            if (freshRender.modelUploadBudgetMicros != 900 || freshRender.geometryUploadBudgetKiB != 1024
+                    || freshRender.meshBuildConcurrency != 0 || freshRender.meshQueueLimitMiB != 16
+                    || !freshRender.spreadShadowUpdates || !freshRender.incrementalSeasonUpdates
+                    || freshRender.rebuildDiagnostics) throw new AssertionError("Smoothness defaults changed");
+            freshRender.modelUploadBudgetMicros = 901;
+            freshRender.geometryUploadBudgetKiB = 1025;
+            freshRender.meshBuildConcurrency = 3;
+            freshRender.meshQueueLimitMiB = 17;
+            freshRender.spreadShadowUpdates = false;
+            freshRender.incrementalSeasonUpdates = false;
+            freshRender.rebuildDiagnostics = true;
+            freshRender.save();
+            var roundTrip = (NoxyRenderConfig) renderLoader.invoke(null);
+            if (roundTrip.modelUploadBudgetMicros != 901 || roundTrip.geometryUploadBudgetKiB != 1025
+                    || roundTrip.meshBuildConcurrency != 3 || roundTrip.meshQueueLimitMiB != 17
+                    || roundTrip.spreadShadowUpdates || roundTrip.incrementalSeasonUpdates
+                    || !roundTrip.rebuildDiagnostics) throw new AssertionError("Smoothness save/reload failed");
+            String valid = Files.readString(render);
+            for (String invalid : List.of("99", "10001", "900.5", "2147483648", "null", "\"900\"")) {
+                var invalidJson = JsonParser.parseString(valid).getAsJsonObject();
+                invalidJson.add("noxy.modelUploadBudgetMicros", JsonParser.parseString(invalid));
+                String invalidText = invalidJson.toString();
+                Files.writeString(render, invalidText);
+                try {
+                    renderLoader.invoke(null);
+                    throw new AssertionError("Accepted invalid model upload budget: " + invalid);
+                } catch (java.lang.reflect.InvocationTargetException expectedFailure) {
+                    if (!(expectedFailure.getCause() instanceof IllegalArgumentException)
+                            && !(expectedFailure.getCause() instanceof ArithmeticException)) throw expectedFailure;
+                }
+                if (!Files.readString(render).equals(invalidText)) throw new AssertionError("Invalid config overwritten");
+            }
+            for (var bounds : List.of(new Object[]{"geometryUploadBudgetKiB", 64, 16384},
+                    new Object[]{"meshBuildConcurrency", 0, 64}, new Object[]{"meshQueueLimitMiB", 1, 256})) {
+                for (int value : new int[]{(int) bounds[1] - 1, (int) bounds[2] + 1}) {
+                    var invalidJson = JsonParser.parseString(valid).getAsJsonObject();
+                    invalidJson.addProperty("noxy." + bounds[0], value);
+                    Files.writeString(render, invalidJson.toString());
+                    try {
+                        renderLoader.invoke(null);
+                        throw new AssertionError("Accepted out-of-range " + bounds[0]);
+                    } catch (java.lang.reflect.InvocationTargetException expectedFailure) {
+                        if (!(expectedFailure.getCause() instanceof IllegalArgumentException)) throw expectedFailure;
+                    }
+                }
+            }
             System.out.println("NOXY_CONFIG_PASS fresh defaults, old-file migration, unchanged backup, new-file priority, save/reload, 9 render aliases and canonical keys");
         } finally {
             Files.deleteIfExists(current);

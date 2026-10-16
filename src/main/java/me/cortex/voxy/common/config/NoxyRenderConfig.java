@@ -14,7 +14,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.util.Objects;
 
-/** Startup-only render settings. Restart after editing config/noxy-render.json. */
+/** Render settings persisted in config/noxy-render.json. */
 public final class NoxyRenderConfig {
     public static final NoxyRenderConfig CONFIG = load();
 
@@ -24,12 +24,29 @@ public final class NoxyRenderConfig {
     @SerializedName(value = "noxy.compactTranslucent", alternate = "voxy.compactTranslucent") public boolean compactTranslucent = false;
     @SerializedName(value = "noxy.waitForModels", alternate = "voxy.waitForModels") public boolean waitForModels = false;
     @SerializedName(value = "noxy.budgetModelUploads", alternate = "voxy.budgetModelUploads") public boolean budgetModelUploads = false;
-    @SerializedName(value = "noxy.reuseSceneUniform", alternate = "voxy.reuseSceneUniform") public boolean reuseSceneUniform = true;
-    @SerializedName(value = "noxy.streamlineHiZBarriers", alternate = "voxy.streamlineHiZBarriers") public boolean streamlineHiZBarriers = true;
-    @SerializedName(value = "noxy.cacheBiomeIds", alternate = "voxy.cacheBiomeIds") public boolean cacheBiomeIds = true;
+    @SerializedName(value = "noxy.reuseSceneUniform", alternate = "voxy.reuseSceneUniform") public volatile boolean reuseSceneUniform = true;
+    @SerializedName(value = "noxy.streamlineHiZBarriers", alternate = "voxy.streamlineHiZBarriers") public volatile boolean streamlineHiZBarriers = true;
+    @SerializedName(value = "noxy.cacheBiomeIds", alternate = "voxy.cacheBiomeIds") public volatile boolean cacheBiomeIds = true;
     @SerializedName("features.terrainShadows") public boolean terrainShadows = true;
-    @SerializedName("features.fullDistanceDepth") public boolean fullDistanceDepth = false;
+    @SerializedName("features.fullDistanceDepth") public volatile boolean fullDistanceDepth = false;
     @SerializedName("diagnostics.shadowGpuTiming") public boolean shadowGpuTiming = true;
+    @SerializedName("noxy.modelUploadBudgetMicros") public volatile int modelUploadBudgetMicros = 900;
+    @SerializedName("noxy.geometryUploadBudgetKiB") public volatile int geometryUploadBudgetKiB = 1024;
+    @SerializedName("noxy.meshBuildConcurrency") public volatile int meshBuildConcurrency = 0;
+    @SerializedName("noxy.meshQueueLimitMiB") public volatile int meshQueueLimitMiB = 16;
+    @SerializedName("noxy.spreadShadowUpdates") public volatile boolean spreadShadowUpdates = true;
+    @SerializedName("noxy.incrementalSeasonUpdates") public volatile boolean incrementalSeasonUpdates = true;
+    @SerializedName("diagnostics.rebuildDiagnostics") public volatile boolean rebuildDiagnostics = false;
+
+    public void save() {
+        var path = VoxyCommon.getPlatformUtil().getConfigDir().resolve("noxy-render.json");
+        try {
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, new GsonBuilder().setPrettyPrinting().create().toJson(this));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not save " + path, e);
+        }
+    }
 
     private static NoxyRenderConfig load() {
         var gson = new GsonBuilder().setPrettyPrinting().create();
@@ -41,6 +58,16 @@ public final class NoxyRenderConfig {
                 try (var reader = Files.newBufferedReader(path)) {
                     saved = Objects.requireNonNull(gson.fromJson(reader, JsonObject.class),
                             "noxy-render.json must contain a JSON object");
+                    for (String name : new String[]{"noxy.modelUploadBudgetMicros", "noxy.geometryUploadBudgetKiB",
+                            "noxy.meshBuildConcurrency", "noxy.meshQueueLimitMiB"}) {
+                        if (saved.has(name)) {
+                            var value = saved.get(name);
+                            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
+                                throw new IllegalArgumentException(path + ": " + name + " must be an integer");
+                            }
+                            value.getAsBigDecimal().intValueExact();
+                        }
+                    }
                     config = gson.fromJson(saved, NoxyRenderConfig.class);
                 }
             } else {
@@ -69,9 +96,15 @@ public final class NoxyRenderConfig {
                 config.fullDistanceDepth = Boolean.TRUE.equals(previousDepth) && !Boolean.FALSE.equals(previousEnabled);
             }
             //? }
+            if (config.modelUploadBudgetMicros < 100 || config.modelUploadBudgetMicros > 10000
+                    || config.geometryUploadBudgetKiB < 64 || config.geometryUploadBudgetKiB > 16384
+                    || config.meshBuildConcurrency < 0 || config.meshBuildConcurrency > 64
+                    || config.meshQueueLimitMiB < 1 || config.meshQueueLimitMiB > 256) {
+                throw new IllegalArgumentException(path + ": modelUploadBudgetMicros must be 100..10000, "
+                        + "geometryUploadBudgetKiB 64..16384, meshBuildConcurrency 0..64, meshQueueLimitMiB 1..256");
+            }
             // Persist newly added defaults while preserving all existing option values.
-            Files.createDirectories(path.getParent());
-            Files.writeString(path, gson.toJson(config));
+            config.save();
             me.cortex.voxy.common.DiagnosticLog.event("noxy","CONFIG render_features values={}",gson.fromJson(gson.toJson(config),java.util.Map.class));
             return config;
         } catch (IOException e) {
