@@ -143,6 +143,16 @@ public class ObjectDepthCheck {
                 throw new AssertionError(name+" motion="+Arrays.toString(value)+" expected="+motionX+","+valid);
             error(name);checks++;
         }
+        void expectPalettePixel(String name,float worldX,Vector4f expected,float motionX,float valid) {
+            int px=Math.round((worldX*view.projection.m00()/5*.5f+.5f)*width-.5f);
+            float[] pixel=new float[4],motion=new float[4];
+            glGetTextureSubImage(colour,0,px,height/2,0,1,1,1,GL_RGBA,GL_FLOAT,pixel);
+            glGetTextureSubImage(renderer.frameMotionTexture(),0,px,height/2,0,1,1,1,GL_RGBA,GL_FLOAT,motion);
+            if(Math.abs(pixel[0]-expected.x)>1e-5||Math.abs(pixel[1]-expected.y)>1e-5||Math.abs(pixel[2]-expected.z)>1e-5||
+                    Math.abs(motion[0]-motionX)>2e-4||Math.abs(motion[1])>2e-4||motion[3]!=valid)
+                throw new AssertionError(name+" colour="+Arrays.toString(pixel)+" motion="+Arrays.toString(motion));
+            error(name);checks++;
+        }
 
         void followingPixel(String name,float distance,boolean visible) {
             int colourAfter=texture(GL_RGBA32F,width*2,height*2);
@@ -307,6 +317,43 @@ public class ObjectDepthCheck {
             s.expect("ordinary has no motion output",RED,s.depth(s.view.projection,5));
             if(s.renderer.frameMotionTexture()!=0)throw new AssertionError("Unused ordinary motion allocated");checks++;
         }
+        var paletteData=BufferUtils.createFloatBuffer(12*9);
+        for(int part=0;part<2;part++) for(float[] xy:new float[][]{{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}})
+            paletteData.put(new float[]{xy[0],xy[1],0,0,1,0,part==0?.25f:.75f,.5f,part});
+        paletteData.flip();
+        String normalPatch=ShaderLoader.parse("voxy:objects/object.frag")+"\nlayout(location=0) out vec4 patchedColour;\n"+
+                "void noxy_emitObjectFragment(NoxyObjectFragmentParameters p) { patchedColour=vec4(abs(p.normal),1.0); }\n";
+        var normalRig=new ObjectMesh(paletteData,2,2.5f);
+        try(var s=new Scene(false,false,normalPatch)) {
+            int colours=texture(GL_RGBA32F,2,1);
+            glTextureSubImage2D(colours,0,0,0,2,1,GL_RGBA,GL_FLOAT,new float[]{1,0,0,1,0,1,0,1});
+            Matrix4fc[] parts={new Matrix4f().translation(-.6f,0,0).scale(.35f),new Matrix4f().translation(.6f,0,0).rotateZ((float)Math.PI/2).scale(.35f)};
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(normalRig,0,0,-5,identity,RED,colours,1,1,37,100,parts));
+            s.expectPalettePixel("palette first part normal/reset",-.6f,new Vector4f(0,1,0,1),0,-1);
+            s.expectPalettePixel("palette second part rotated normal/reset",.6f,new Vector4f(1,0,0,1),0,-1);
+            Matrix4fc[] moved={new Matrix4f(parts[0]).translateLocal(.1f,0,0),new Matrix4f(parts[1]).translateLocal(-.2f,0,0)};
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(normalRig,0,0,-5,identity,RED,colours,1,1,37,100,moved));
+            s.expectPalettePixel("palette first part independent motion",-.5f,new Vector4f(0,1,0,1),-s.view.projection.m00()*.1f/10,1);
+            s.expectPalettePixel("palette second part independent motion",.4f,new Vector4f(1,0,0,1),s.view.projection.m00()*.2f/10,1);
+            s.resize(47,31);s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(normalRig,0,0,-5,identity,RED,colours,1,1,37,100,moved));
+            s.expectPalettePixel("palette resize resets history",-.5f,new Vector4f(0,1,0,1),0,-1);
+            glDeleteTextures(colours);
+        } finally { normalRig.free(); }
+        paletteData.rewind();
+        var colourRig=new ObjectMesh(paletteData,2,2.5f);
+        try(var s=new Scene(false,false,null)) {
+            int colours=texture(GL_RGBA32F,2,1);
+            glTextureSubImage2D(colours,0,0,0,2,1,GL_RGBA,GL_FLOAT,new float[]{1,0,0,1,0,1,0,1});
+            Matrix4fc[] parts={new Matrix4f().translation(-.6f,0,0).scale(.35f),new Matrix4f().translation(.6f,0,0).scale(.35f)};
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(colourRig,0,0,-5,identity,new Vector4f(1),colours,1,1,37,200,parts));
+            s.expectPalettePixel("palette first part texture",-.6f,RED,0,-1);
+            s.expectPalettePixel("palette second part texture",.6f,GREEN,0,-1);
+            glDeleteTextures(colours);
+        } finally { colourRig.free(); }
         error("complete"); glfwDestroyWindow(window); glfwTerminate();
         System.out.println("OBJECT_DEPTH_GPU_PASS checks="+checks+" clip conventions=2 reverse Z=2, source UV scale, NEAR replacement, LOD, beyond far, mutual occlusion, cutout, frame clear, resize/free, material patch, stencil preserved");
     }

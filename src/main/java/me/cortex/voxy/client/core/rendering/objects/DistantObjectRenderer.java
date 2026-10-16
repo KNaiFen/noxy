@@ -28,10 +28,15 @@ public final class DistantObjectRenderer extends TrackedObject {
     /** texture=0 selects white. Scene owns resources; nonzero historyKey identifies one stable part/draw.
      * Change its key on teleports, ownership or appearance changes; zero opts out of motion history. */
     public record Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
-                           Vector4fc colour, int texture, float blockLight, float skyLight, int material, long historyKey) {
+                           Vector4fc colour, int texture, float blockLight, float skyLight, int material, long historyKey,
+                           Matrix4fc[] parts) {
+        public Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
+                        Vector4fc colour, int texture, float blockLight, float skyLight, int material, long historyKey) {
+            this(mesh, x, y, z, local, colour, texture, blockLight, skyLight, material, historyKey, null);
+        }
         public Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
                         Vector4fc colour, int texture, float blockLight, float skyLight, int material) {
-            this(mesh, x, y, z, local, colour, texture, blockLight, skyLight, material, 0);
+            this(mesh, x, y, z, local, colour, texture, blockLight, skyLight, material, 0, null);
         }
     }
 
@@ -46,6 +51,7 @@ public final class DistantObjectRenderer extends TrackedObject {
     private List<Instance> instances = List.of();
     private final Matrix4f relative = new Matrix4f();
     private final Matrix4f mvp = new Matrix4f();
+    private final Matrix4f partTransform = new Matrix4f();
     private final Matrix3f normal = new Matrix3f();
     private final Vector3f scale = new Vector3f();
     private int colourCount;
@@ -60,6 +66,7 @@ public final class DistantObjectRenderer extends TrackedObject {
     private long frame;
     private static final class History {
         final Matrix4f mvp = new Matrix4f();
+        Matrix4f[] parts;
         ObjectMesh mesh;
         int texture;
         long frame;
@@ -126,7 +133,13 @@ public final class DistantObjectRenderer extends TrackedObject {
     }
 
     /** Called only on the client/render thread; the scene owns instance snapshots and resource lifetime. */
-    public void setInstances(List<Instance> instances) { this.instances = instances; }
+    public void setInstances(List<Instance> instances) {
+        for (var instance : instances) {
+            if (instance.mesh.parts != (instance.parts == null ? 0 : instance.parts.length))
+                throw new IllegalArgumentException("Object instance palette length differs from mesh part count");
+        }
+        this.instances = instances;
+    }
 
     public boolean hasInstances() { return !this.instances.isEmpty(); }
 
@@ -208,6 +221,9 @@ public final class DistantObjectRenderer extends TrackedObject {
             glBindSampler(2, this.depthSampler);
             var matrix = stack.mallocFloat(16);
             var normalMatrix = stack.mallocFloat(9);
+            var partMatrices = stack.mallocFloat(16 * 16);
+            var partNormals = stack.mallocFloat(16 * 9);
+            var previousMatrices = this.motionEnabled ? stack.mallocFloat(16 * 16) : null;
             glUniformMatrix4fv(8, false, new Matrix4f(viewport.projection).invert().get(matrix));
             glUniformMatrix4fv(12, false, new Matrix4f(sourceProjection).invert().get(matrix));
             glUniform2f(16, viewport.width, viewport.height);
@@ -221,14 +237,33 @@ public final class DistantObjectRenderer extends TrackedObject {
                         (float)(instance.z - viewport.cameraZ)).mul(instance.local);
                 viewport.MVP.mul(this.relative, this.mvp);
                 History previous = !this.motionEnabled || instance.historyKey == 0 ? null : this.history.get(instance.historyKey);
-                boolean valid = previous != null && previous.frame == this.frame - 1 && previous.mesh == instance.mesh && previous.texture == instance.texture;
+                int partCount = instance.mesh.parts;
+                boolean valid = previous != null && previous.frame == this.frame - 1 && previous.mesh == instance.mesh && previous.texture == instance.texture
+                        && (previous.parts == null ? 0 : previous.parts.length) == partCount;
+                glUniform1i(29, partCount);
                 if (this.motionEnabled) {
-                    glUniformMatrix4fv(24, false, (valid ? previous.mvp : this.mvp).get(matrix));
                     glUniform1i(28, valid ? 1 : 0);
                 }
-                glUniformMatrix4fv(0, false, this.mvp.get(matrix));
-                instance.local.normal(this.normal);
-                glUniformMatrix3fv(4, false, this.normal.get(normalMatrix));
+                if (partCount == 0) {
+                    if (this.motionEnabled) glUniformMatrix4fv(24, false, (valid ? previous.mvp : this.mvp).get(matrix));
+                    glUniformMatrix4fv(0, false, this.mvp.get(matrix));
+                    instance.local.normal(this.normal);
+                    glUniformMatrix3fv(4, false, this.normal.get(normalMatrix));
+                } else {
+                    partMatrices.clear().limit(partCount * 16); partNormals.clear().limit(partCount * 9);
+                    if (this.motionEnabled) previousMatrices.clear().limit(partCount * 16);
+                    for (int part = 0; part < partCount; part++) {
+                        this.mvp.mul(instance.parts[part], this.partTransform).get(part * 16, partMatrices);
+                        this.partTransform.set(instance.local).mul(instance.parts[part]).normal(this.normal).get(part * 9, partNormals);
+                        if (this.motionEnabled) {
+                            if (valid) previous.parts[part].get(part * 16, previousMatrices);
+                            else this.mvp.mul(instance.parts[part], this.partTransform).get(part * 16, previousMatrices);
+                        }
+                    }
+                    glUniformMatrix4fv(32, false, partMatrices);
+                    glUniformMatrix3fv(96, false, partNormals);
+                    if (this.motionEnabled) glUniformMatrix4fv(144, false, previousMatrices);
+                }
                 glUniform4f(18, instance.colour.x(), instance.colour.y(), instance.colour.z(), instance.colour.w());
                 glUniform2f(19, instance.blockLight, instance.skyLight);
                 glUniform1ui(20, instance.material);
@@ -239,6 +274,13 @@ public final class DistantObjectRenderer extends TrackedObject {
                 if (this.motionEnabled && instance.historyKey != 0) {
                     if (previous == null) { previous = new History(); this.history.put(instance.historyKey, previous); }
                     previous.mvp.set(this.mvp); previous.mesh = instance.mesh; previous.texture = instance.texture; previous.frame = this.frame;
+                    if (partCount != 0) {
+                        if (previous.parts == null || previous.parts.length != partCount) {
+                            previous.parts = new Matrix4f[partCount];
+                            for (int i = 0; i < partCount; i++) previous.parts[i] = new Matrix4f();
+                        }
+                        for (int i = 0; i < partCount; i++) previous.parts[i].set(i * 16, partMatrices);
+                    } else previous.parts = null;
                 }
             }
 
