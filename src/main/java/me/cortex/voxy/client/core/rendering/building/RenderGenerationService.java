@@ -70,6 +70,7 @@ public class RenderGenerationService {
     private final Service service;
     private final Set<BuildTask> parkedTasks = new HashSet<>();
     private boolean stopping;
+    private final java.util.concurrent.atomic.AtomicLong nextRetryDiagnostic = new java.util.concurrent.atomic.AtomicLong();
     private java.util.function.LongSupplier pendingUploadBytes = () -> 0;
 
     public void setPendingUploadBytes(java.util.function.LongSupplier supplier) {
@@ -183,6 +184,16 @@ public class RenderGenerationService {
         try {
             mesh = factory.generateMesh(section);
         } catch (IdNotYetComputedException e) {
+            if (NoxyRenderConfig.CONFIG.rebuildDiagnostics) {
+                long now = System.nanoTime();
+                long next = this.nextRetryDiagnostic.get();
+                if (now >= next && this.nextRetryDiagnostic.compareAndSet(next, now + 1_000_000_000L)) {
+                    me.cortex.voxy.common.Logger.info("Noxy mesh retry position=" + task.position + " missing=" + e.id
+                            + " block=" + e.isIdBlockId + " attempts=" + task.attempts
+                            + " baked=" + (e.isIdBlockId && this.modelBakery.factory.hasModelForBlockId(e.id))
+                            + " model_pending=" + this.modelBakery.getProcessingCount());
+                }
+            }
             //Request the block
             if (e.isIdBlockId) {
                 //TODO: maybe move this to _after_ task as been readded to queue??
