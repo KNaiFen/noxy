@@ -6,6 +6,8 @@ import me.cortex.voxy.common.util.Pair;
 import java.util.concurrent.Semaphore;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.function.IntSupplier;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class Service {
     private final PerThreadContextExecutor executor;
@@ -17,6 +19,15 @@ public class Service {
     private final Semaphore tasks = new Semaphore(0);
     private volatile boolean isLive = true;
     private volatile boolean isStopping = false;
+    private final AtomicInteger runningJobs = new AtomicInteger();
+    private IntSupplier concurrencyLimit = () -> 0;
+
+    public void setConcurrencyLimit(IntSupplier limit) { this.concurrencyLimit = limit; }
+
+    boolean canRun() {
+        int limit = this.concurrencyLimit.getAsInt();
+        return (limit == 0 || this.runningJobs.get() < limit) && (this.limiter == null || this.limiter.getAsBoolean());
+    }
 
     Service(Supplier<Pair<Runnable, Runnable>> ctxSupplier, ServiceManager sm, long weight, String name, BooleanSupplier limiter) {
         this.sm = sm;
@@ -40,14 +51,23 @@ public class Service {
         if (this.isStopping||!this.isLive) {
             return false;
         }
-        if (!this.tasks.tryAcquire()) {
-            //Failed to get the job, probably due to a race condition
-            return false;
+        int active;
+        do {
+            active = this.runningJobs.get();
+            int limit = this.concurrencyLimit.getAsInt();
+            if (limit != 0 && active >= limit) return false;
+        } while (!this.runningJobs.compareAndSet(active, active + 1));
+        try {
+            if (!this.tasks.tryAcquire()) {
+                return false;
+            }
+            if (!this.executor.run()) {
+                throw new IllegalStateException("Executor failed to run");
+            }
+            return true;
+        } finally {
+            this.runningJobs.decrementAndGet();
         }
-        if (!this.executor.run()) {//Run the job
-            throw new IllegalStateException("Executor failed to run");
-        }
-        return true;
     }
 
     public boolean isLive() {
