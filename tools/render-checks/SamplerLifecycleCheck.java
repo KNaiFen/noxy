@@ -32,13 +32,20 @@ public class SamplerLifecycleCheck {
         field(IrisShaderPatch.class,"patchData").set(patch,new Gson().fromJson("{\"lodShadowResolution\":1024}",optionsType));
         var pipeline=(Pipeline)U.allocateInstance(Pipeline.class);pipeline.patch=patch;
         for(boolean accepts:new boolean[]{false,true}) {
-            pipeline.samplers=new VoxySamplers();var captured=new HashMap<String,GlSampler>();boolean[] uniforms={false};
+            pipeline.samplers=new VoxySamplers();var captured=new HashMap<String,GlSampler>();boolean[] uniforms={false};int[] objectFallback={0};
             var holder=(SamplerHolder)Proxy.newProxyInstance(SamplerHolder.class.getClassLoader(),new Class[]{SamplerHolder.class},(proxy,method,values)->{
                 if(method.getName().equals("hasSampler"))return uniforms[0];
                 if(method.getName().equals("addDynamicSampler")) {
                     String name=((String[])values[values.length-1])[0];GlSampler sampler=(GlSampler)values[2];
                     var previous=captured.put(name,sampler);if(previous!=null&&previous!=sampler)throw new AssertionError("Per-program sampler allocation");
-                    if(((IntSupplier)values[1]).getAsInt()!=0)throw new AssertionError("Pre-render texture");
+                    int texture=((IntSupplier)values[1]).getAsInt();
+                    if(name.startsWith("vxObject")) {
+                        if(!glIsTexture(texture))throw new AssertionError("Missing object fallback");
+                        if(objectFallback[0]!=0&&objectFallback[0]!=texture)throw new AssertionError("Per-program object fallback allocation");
+                        objectFallback[0]=texture;
+                        float[] pixel=new float[4];glGetTextureImage(texture,0,GL_RGBA,GL_FLOAT,pixel);
+                        for(float component:pixel)if(component!=0)throw new AssertionError("Object fallback contains coverage");
+                    } else if(texture!=0)throw new AssertionError("Pre-render texture");
                     return accepts;
                 }
                 throw new AssertionError(method);
@@ -46,7 +53,7 @@ public class SamplerLifecycleCheck {
             pipeline.samplers.addSamplers(pipeline,holder);
             if(!captured.isEmpty()||field(VoxySamplers.class,"shadowSampler").get(pipeline.samplers)!=null||field(VoxySamplers.class,"shadowCompareSampler").get(pipeline.samplers)!=null||field(VoxySamplers.class,"depthSampler").get(pipeline.samplers)!=null)throw new AssertionError("Unused uniforms allocated samplers");
             uniforms[0]=true;for(int program=0;program<20;program++)pipeline.samplers.addSamplers(pipeline,holder);
-            var unique=new HashSet<>(captured.values());if(captured.size()!=8||unique.size()!=3)throw new AssertionError("Expected three shared sampler states");
+            var unique=new HashSet<>(captured.values());if(captured.size()!=10||unique.size()!=3)throw new AssertionError("Expected three shared sampler states");
             for(var entry:captured.entrySet()) {
                 boolean compare=entry.getKey().endsWith("_compare");int id=entry.getValue().getId();
                 if(glGetSamplerParameteri(id,GL_TEXTURE_COMPARE_MODE)!=(compare?GL_COMPARE_REF_TO_TEXTURE:GL_NONE))throw new AssertionError("Comparison mode");
@@ -54,6 +61,7 @@ public class SamplerLifecycleCheck {
             }
             int[] ids=unique.stream().mapToInt(GlSampler::getId).toArray();for(int id:ids)if(!glIsSampler(id))throw new AssertionError("Missing sampler");
             pipeline.samplers.free();for(int id:ids)if(glIsSampler(id))throw new AssertionError("Sampler leaked on destroy");
+            if(glIsTexture(objectFallback[0]))throw new AssertionError("Object fallback leaked on destroy");
         }
         if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
         System.out.println("SAMPLER_LIFECYCLE_PASS unused=0, 20 programs share 3 states, PCF modes, accepted/rejected samplers released, rebuilt owner independent");

@@ -14,6 +14,11 @@ layout(location = 22) uniform float sourceClearDepth;
 layout(location = 0) in vec3 worldNormal;
 layout(location = 1) in vec2 objectUv;
 layout(location = 2) in flat vec2 objectJitter;
+#ifdef OBJECT_MOTION
+layout(location = 3) in vec4 previousObjectClip;
+layout(location = 4) in flat int historyValid;
+layout(location = OBJECT_MOTION_LOCATION) out vec4 objectMotion;
+#endif
 #import <voxy:util/depthutils.glsl>
 
 #ifdef OBJECT_PATCH
@@ -43,6 +48,11 @@ void main() {
     vec4 colour = texture(objectTexture, objectUv) * objectColour;
     if (colour.a <= 0.1) discard;
     colour.a = 1.0;
+#ifdef OBJECT_MOTION
+    bool valid = historyValid != 0 && previousObjectClip.w > 0.0;
+    vec2 motion = valid ? previousObjectClip.xy / previousObjectClip.w * 0.5 + 0.5 - (uv - objectJitter * 0.5) : vec2(0.0);
+    objectMotion = vec4(motion, 0.0, valid ? 1.0 : -1.0);
+#endif
     vec3 normal = normalize(worldNormal);
     if (!gl_FrontFacing) normal = -normal;
 #ifdef OBJECT_PATCH

@@ -12,6 +12,7 @@ public class VoxySamplers {
     private GlSampler shadowSampler;
     private GlSampler shadowCompareSampler;
     private GlSampler depthSampler;
+    private me.cortex.voxy.client.core.gl.GlTexture emptyObject;
 
     public void addSamplers(IrisRenderingPipeline pipeline, SamplerHolder samplers) {
         var patchData = ((IGetVoxyPatchData)pipeline).voxy$getPatchData();
@@ -48,6 +49,21 @@ public class VoxySamplers {
                     return depth == null ? 0 : depth.id;
                 }, this.depthSampler, name);
             }
+            for (String name : new String[]{"vxObjectDepthTex", "vxObjectMotionTex"}) {
+                if (!samplers.hasSampler(name)) continue;
+                if (this.depthSampler == null) this.depthSampler = new GlSampler(false, true, false, false);
+                if (this.emptyObject == null) {
+                    this.emptyObject = new me.cortex.voxy.client.core.gl.GlTexture().store(org.lwjgl.opengl.GL11C.GL_RGBA8, 1, 1, 1);
+                    org.lwjgl.opengl.GL44C.glClearTexImage(this.emptyObject.id, 0, org.lwjgl.opengl.GL11C.GL_RGBA,
+                            org.lwjgl.opengl.GL11C.GL_UNSIGNED_BYTE, new int[]{0});
+                }
+                samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> {
+                    var data = ((IGetIrisVoxyPipelineData) pipeline).voxy$getPipelineData();
+                    int texture = data == null || data.thePipeline == null ? 0 : name.equals("vxObjectDepthTex")
+                            ? data.thePipeline.objectDepthTexture() : data.thePipeline.objectMotionTexture();
+                    return texture == 0 ? this.emptyObject.id : texture;
+                }, this.depthSampler, name);
+            }
         }
     }
 
@@ -55,5 +71,6 @@ public class VoxySamplers {
         if (this.shadowSampler != null) this.shadowSampler.destroy();
         if (this.shadowCompareSampler != null) this.shadowCompareSampler.destroy();
         if (this.depthSampler != null) this.depthSampler.destroy();
+        if (this.emptyObject != null) this.emptyObject.free();
     }
 }

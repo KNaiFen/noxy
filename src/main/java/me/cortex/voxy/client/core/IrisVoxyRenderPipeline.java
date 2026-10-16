@@ -28,6 +28,7 @@ import static org.lwjgl.opengl.GL45C.*;
 
 public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final IrisVoxyRenderPipelineData data;
+    @Override public int objectColourOutputs() { return this.data.opaqueDrawTargets.length; }
     private final LodShadowRenderer shadows;
     private final HierarchicalOcclusionTraverser shadowTraversal;
 

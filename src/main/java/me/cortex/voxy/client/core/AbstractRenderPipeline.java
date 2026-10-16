@@ -249,6 +249,9 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
     public String patchObjectShader(String input) { return null; }
     protected boolean hasObjectInstances() { return this.objectRenderer != null && this.objectRenderer.hasInstances(); }
     protected int objectFrameDepth() { return this.objectRenderer == null ? 0 : this.objectRenderer.frameDepthTexture(); }
+    public int objectDepthTexture() { return this.objectFrameDepth(); }
+    public int objectMotionTexture() { return this.objectRenderer == null ? 0 : this.objectRenderer.frameMotionTexture(); }
+    public int objectColourOutputs() { return 1; }
 
     protected void renderObjects(Viewport<?> viewport, int sourceFramebuffer, int targetFramebuffer, int... colours) {
         this.bindObjectUniforms();

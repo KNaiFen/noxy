@@ -39,6 +39,10 @@ public class ObjectDepthCheck {
         }
 
         Scene(boolean zero, boolean reverse, String patch, boolean projectionZero) {
+            this(zero, reverse, patch, projectionZero, true);
+        }
+
+        Scene(boolean zero, boolean reverse, String patch, boolean projectionZero, boolean motion) {
             this.zero=zero; this.reverse=reverse;
             properties=new RenderProperties(projectionZero,reverse,false);
             glClipControl(GL_LOWER_LEFT,zero?GL_ZERO_TO_ONE:GL_NEGATIVE_ONE_TO_ONE);
@@ -46,7 +50,7 @@ public class ObjectDepthCheck {
             sourceProjection=new Matrix4f().perspective(1,1,reverse?100:.1f,reverse?.1f:100,zero);
             view=new View(properties);
             glPixelStorei(GL_UNPACK_SKIP_PIXELS,3);glPixelStorei(GL_UNPACK_SKIP_ROWS,2);
-            renderer=new DistantObjectRenderer(properties,null,patch);
+            renderer=new DistantObjectRenderer(properties,null,patch,motion);
             if(glGetInteger(GL_UNPACK_SKIP_PIXELS)!=3||glGetInteger(GL_UNPACK_SKIP_ROWS)!=2)throw new AssertionError("Pixel unpack state changed");
             glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);glPixelStorei(GL_UNPACK_SKIP_ROWS,0);
             var vertices=BufferUtils.createFloatBuffer(6*8);
@@ -98,6 +102,7 @@ public class ObjectDepthCheck {
         }
 
         void draw(DistantObjectRenderer.Instance... instances) {
+            renderer.beginFrame();
             renderer.setInstances(List.of(instances));
             renderer.render(view,source,target,terrain,new int[]{colour},sourceProjection,sourceScale,sourceScale);
             if(!glIsEnabled(GL_STENCIL_TEST)||glGetInteger(GL_DEPTH_FUNC)!=GL_LESS) throw new AssertionError("GL state restoration");
@@ -129,6 +134,13 @@ public class ObjectDepthCheck {
             glBindFramebuffer(GL_READ_FRAMEBUFFER,source); float[] actual=new float[1];
             glReadPixels((int)(width*sourceScale),(int)(height*sourceScale),1,1,GL_DEPTH_COMPONENT,GL_FLOAT,actual);
             if(Math.abs(actual[0]-expected)>2e-6) throw new AssertionError(name+" source depth="+actual[0]+" expected="+expected);
+            error(name);checks++;
+        }
+        void expectMotion(String name,float motionX,float valid) {
+            float[] value = new float[4];
+            glGetTextureSubImage(renderer.frameMotionTexture(),0,width/2,height/2,0,1,1,1,GL_RGBA,GL_FLOAT,value);
+            if (Math.abs(value[0]-motionX)>2e-4 || Math.abs(value[1])>2e-4 || value[3]!=valid)
+                throw new AssertionError(name+" motion="+Arrays.toString(value)+" expected="+motionX+","+valid);
             error(name);checks++;
         }
 
@@ -267,6 +279,33 @@ public class ObjectDepthCheck {
                 for(float d:padding) if(d!=1)throw new AssertionError("bridge wrote outside SR active source");
                 error("SR padding unchanged");checks++;
             }
+        }
+        try(var s=new Scene(false,false,null)) {
+            var first=new DistantObjectRenderer.Instance(s.mesh,0,0,-5,identity,RED,0,1,1,37,1);
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);s.draw(first);
+            s.expectMotion("new object resets history",0,-1);
+            var moved=new DistantObjectRenderer.Instance(s.mesh,.2,0,-5,identity,RED,0,1,1,37,1);
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);s.draw(moved);
+            s.expectMotion("object motion previous minus current",-s.view.projection.m00()*.2f/5*.5f,1);
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.view.setModelView(new Matrix4f().translation(-.1f,0,0)).update();s.draw(moved);
+            s.expectMotion("camera and object history share projection",s.view.projection.m00()*.1f/5*.5f,1);
+            s.view.setModelView(new Matrix4f()).update();
+            int alternate=texture(GL_RGBA8,1,1);glClearTexImage(alternate,0,GL_RGBA,GL_UNSIGNED_BYTE,new int[]{-1});
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(s.mesh,.2,0,-5,identity,RED,alternate,1,1,37,1));
+            s.expectMotion("skin texture replacement resets history",0,-1);glDeleteTextures(alternate);
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);s.draw();
+            if(s.renderer.frameMotionTexture()!=0)throw new AssertionError("empty frame exposes old motion");checks++;
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);s.draw(moved);
+            s.expectMotion("missing draw invalidates history",0,-1);
+            s.resize(47,31);s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);s.draw(moved);
+            s.expectMotion("resize invalidates history",0,-1);
+        }
+        try(var s=new Scene(false,false,null,false,false)) {
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);s.draw(s.instance(5,RED,0,identity));
+            s.expect("ordinary has no motion output",RED,s.depth(s.view.projection,5));
+            if(s.renderer.frameMotionTexture()!=0)throw new AssertionError("Unused ordinary motion allocated");checks++;
         }
         error("complete"); glfwDestroyWindow(window); glfwTerminate();
         System.out.println("OBJECT_DEPTH_GPU_PASS checks="+checks+" clip conventions=2 reverse Z=2, source UV scale, NEAR replacement, LOD, beyond far, mutual occlusion, cutout, frame clear, resize/free, material patch, stencil preserved");

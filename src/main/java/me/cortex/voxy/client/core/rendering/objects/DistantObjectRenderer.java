@@ -19,13 +19,21 @@ import org.lwjgl.system.MemoryStack;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import static org.lwjgl.opengl.GL45C.*;
 
 /** Opaque/cutout objects share scene colour, but never the terrain's placeholder depth/stencil. */
 public final class DistantObjectRenderer extends TrackedObject {
-    /** texture=0 selects white. Mesh/texture ownership stays with the submitting scene. */
+    /** texture=0 selects white. Scene owns resources; nonzero historyKey identifies one stable part/draw.
+     * Change its key on teleports, ownership or appearance changes; zero opts out of motion history. */
     public record Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
-                           Vector4fc colour, int texture, float blockLight, float skyLight, int material) {}
+                           Vector4fc colour, int texture, float blockLight, float skyLight, int material, long historyKey) {
+        public Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
+                        Vector4fc colour, int texture, float blockLight, float skyLight, int material) {
+            this(mesh, x, y, z, local, colour, texture, blockLight, skyLight, material, 0);
+        }
+    }
 
     private final RenderProperties properties;
     private final Shader shader;
@@ -45,25 +53,57 @@ public final class DistantObjectRenderer extends TrackedObject {
     private boolean bridgeSource = true;
     private int sourceDepthFormat;
     private int sourceClipDepthMode;
+    private final int motionLocation;
+    private final boolean motionEnabled;
+    private GlTexture motion;
+    private final Map<Long, History> history = new HashMap<>();
+    private long frame;
+    private static final class History {
+        final Matrix4f mvp = new Matrix4f();
+        ObjectMesh mesh;
+        int texture;
+        long frame;
+    }
     public int sourceDepthFormat() { return this.sourceDepthFormat; }
     public int sourceClipDepthMode() { return this.sourceClipDepthMode; }
 
     /** Zero when this frame had no submitted geometry; keeps stale coverage out of final composition. */
     public int frameDepthTexture() { return this.rendered ? this.objects.getDepthTex().id : 0; }
-    public void beginFrame() { this.rendered = false; }
+    public int frameMotionTexture() { return this.rendered && this.motion != null ? this.motion.id : 0; }
+    public void beginFrame() {
+        this.rendered = false;
+        if (!this.motionEnabled) return;
+        this.frame++;
+        this.history.values().removeIf(value -> value.frame < this.frame - 1);
+    }
 
     public DistantObjectRenderer(AbstractRenderPipeline pipeline) {
         this(pipeline.properties, pipeline.taaFunction("objectTaaShift"),
-                pipeline.patchObjectShader(ShaderLoader.parse("voxy:objects/object.frag")));
+                pipeline.patchObjectShader(ShaderLoader.parse("voxy:objects/object.frag")), pipeline.objectColourOutputs(),
+                pipeline instanceof me.cortex.voxy.client.core.IrisVoxyRenderPipeline);
         this.bridgeSource = pipeline instanceof me.cortex.voxy.client.core.IrisVoxyRenderPipeline;
     }
 
     /** Also used by the native GPU regression with the exact production shaders. */
     public DistantObjectRenderer(RenderProperties properties, String taa, String patchedFragment) {
+        this(properties, taa, patchedFragment, true);
+    }
+
+    public DistantObjectRenderer(RenderProperties properties, String taa, String patchedFragment, boolean motionEnabled) {
+        this(properties, taa, patchedFragment, 1, motionEnabled);
+    }
+
+    private DistantObjectRenderer(RenderProperties properties, String taa, String patchedFragment, int colourOutputs, boolean motionEnabled) {
         this.properties = properties;
+        this.motionLocation = colourOutputs;
+        this.motionEnabled = motionEnabled;
+        if (motionEnabled && colourOutputs >= Math.min(glGetInteger(GL_MAX_DRAW_BUFFERS), glGetInteger(GL_MAX_COLOR_ATTACHMENTS)))
+            throw new IllegalArgumentException("Object motion requires one free colour output");
         String vertex = ShaderLoader.parse("voxy:objects/object.vert");
         if (taa != null) vertex += "\n" + taa;
         this.shader = Shader.make().apply(properties::apply)
+                .define("OBJECT_MOTION_LOCATION", colourOutputs)
+                .defineIf("OBJECT_MOTION", motionEnabled)
                 .defineIf("OBJECT_TAA", taa != null).defineIf("OBJECT_PATCH", patchedFragment != null)
                 .addSource(ShaderType.VERTEX, vertex)
                 .addSource(ShaderType.FRAGMENT, patchedFragment == null
@@ -110,6 +150,13 @@ public final class DistantObjectRenderer extends TrackedObject {
         this.rendered = true;
 
         if (this.objects.resize(viewport.width, viewport.height)) {
+            if (this.motionEnabled) {
+                if (this.motion != null) this.motion.free();
+                this.motion = new GlTexture().store(GL_RGBA16F, 1, viewport.width, viewport.height);
+                glTextureParameteri(this.motion.id, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTextureParameteri(this.motion.id, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                this.history.clear();
+            }
             glTextureParameteri(this.objects.getDepthTex().id, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             glTextureParameteri(this.objects.getDepthTex().id, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTextureParameteri(this.objects.getDepthTex().id, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -120,6 +167,9 @@ public final class DistantObjectRenderer extends TrackedObject {
                     i < colourTargets.length ? colourTargets[i] : 0, 0);
         }
         this.colourCount = colourTargets.length;
+        if (this.colourCount != this.motionLocation) throw new IllegalArgumentException("Object colour outputs changed within pipeline");
+        if (this.motionEnabled) glNamedFramebufferTexture(this.objects.framebuffer.id, GL_COLOR_ATTACHMENT0 + this.motionLocation, this.motion.id, 0);
+        int outputCount = colourTargets.length + (this.motionEnabled ? 1 : 0);
         int sourceDepth = glGetNamedFramebufferAttachmentParameteri(sourceFramebuffer, GL_DEPTH_ATTACHMENT,
                 GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
         if (this.sourceDepthFormat == 0) this.sourceDepthFormat = glGetTextureLevelParameteri(sourceDepth, 0, GL_TEXTURE_INTERNAL_FORMAT);
@@ -133,13 +183,13 @@ public final class DistantObjectRenderer extends TrackedObject {
         try (var stack = MemoryStack.stackPush()) {
             var colourMask = stack.malloc(4);
             glGetBooleanv(GL_COLOR_WRITEMASK, colourMask);
-            var blendStates = stack.malloc(colourTargets.length);
-            for (int i = 0; i < colourTargets.length; i++) {
+            var blendStates = stack.malloc(outputCount);
+            for (int i = 0; i < outputCount; i++) {
                 blendStates.put(i, (byte)(glIsEnabledi(GL_BLEND, i) ? 1 : 0));
                 glDisablei(GL_BLEND, i);
             }
-            var buffers = stack.mallocInt(colourTargets.length);
-            for (int i = 0; i < colourTargets.length; i++) buffers.put(i, GL_COLOR_ATTACHMENT0 + i);
+            var buffers = stack.mallocInt(outputCount);
+            for (int i = 0; i < outputCount; i++) buffers.put(i, GL_COLOR_ATTACHMENT0 + i);
             glNamedFramebufferDrawBuffers(this.objects.framebuffer.id, buffers);
             glDisable(GL_STENCIL_TEST);
             glDisable(GL_SCISSOR_TEST);
@@ -148,6 +198,7 @@ public final class DistantObjectRenderer extends TrackedObject {
             glEnable(GL_DEPTH_TEST);
             glDepthMask(true);
             this.objects.clear(this.properties.clearDepth());
+            if (this.motionEnabled) glClearNamedFramebufferfv(this.objects.framebuffer.id, GL_COLOR, this.motionLocation, new float[]{0, 0, 0, 0});
             this.objects.bind();
             glDepthFunc(this.properties.closerEqualDepthCompare());
             this.shader.bind();
@@ -169,6 +220,12 @@ public final class DistantObjectRenderer extends TrackedObject {
                 this.relative.translation((float)(instance.x - viewport.cameraX), (float)(instance.y - viewport.cameraY),
                         (float)(instance.z - viewport.cameraZ)).mul(instance.local);
                 viewport.MVP.mul(this.relative, this.mvp);
+                History previous = !this.motionEnabled || instance.historyKey == 0 ? null : this.history.get(instance.historyKey);
+                boolean valid = previous != null && previous.frame == this.frame - 1 && previous.mesh == instance.mesh && previous.texture == instance.texture;
+                if (this.motionEnabled) {
+                    glUniformMatrix4fv(24, false, (valid ? previous.mvp : this.mvp).get(matrix));
+                    glUniform1i(28, valid ? 1 : 0);
+                }
                 glUniformMatrix4fv(0, false, this.mvp.get(matrix));
                 instance.local.normal(this.normal);
                 glUniformMatrix3fv(4, false, this.normal.get(normalMatrix));
@@ -179,6 +236,10 @@ public final class DistantObjectRenderer extends TrackedObject {
                 glBindSampler(0, 0);
                 glBindVertexArray(instance.mesh.vao);
                 glDrawArrays(GL_TRIANGLES, 0, instance.mesh.vertices);
+                if (this.motionEnabled && instance.historyKey != 0) {
+                    if (previous == null) { previous = new History(); this.history.put(instance.historyKey, previous); }
+                    previous.mvp.set(this.mvp); previous.mesh = instance.mesh; previous.texture = instance.texture; previous.frame = this.frame;
+                }
             }
 
             glBindFramebuffer(GL_FRAMEBUFFER, targetFramebuffer);
@@ -208,7 +269,7 @@ public final class DistantObjectRenderer extends TrackedObject {
                 glViewport(0, 0, viewport.width, viewport.height);
             }
             glColorMask(colourMask.get(0) != 0, colourMask.get(1) != 0, colourMask.get(2) != 0, colourMask.get(3) != 0);
-            for (int i = 0; i < colourTargets.length; i++) {
+            for (int i = 0; i < outputCount; i++) {
                 if (blendStates.get(i) != 0) glEnablei(GL_BLEND, i);
             }
         } finally {
@@ -229,6 +290,8 @@ public final class DistantObjectRenderer extends TrackedObject {
         super.free0();
         this.instances = List.of();
         this.visible.clear();
+        this.history.clear();
+        if (this.motion != null) this.motion.free();
         this.shader.free();
         this.merge.delete();
         this.sourceBridge.delete();
