@@ -32,6 +32,7 @@ public class ObjectDepthCheck {
         final ObjectMesh mesh;
         int width, height, sourceDepth, colour, terrain, source, target;
         boolean expectScissor;
+        float sourceScale = .5f;
 
         Scene(boolean zero, boolean reverse, String patch) {
             this(zero,reverse,patch,zero);
@@ -81,7 +82,8 @@ public class ObjectDepthCheck {
             // The opposite-depth padding catches accidental full-texture UV sampling.
             float[] depths=new float[width*height*4]; Arrays.fill(depths,properties.inverseClearDepth());
             float value=Float.isInfinite(sourceDistance)?properties.clearDepth():depth(sourceProjection,sourceDistance);
-            for(int y=0;y<height;y++) Arrays.fill(depths,y*width*2,y*width*2+width,value);
+            for(int y=0;y<Math.round(height*2*sourceScale);y++)
+                Arrays.fill(depths,y*width*2,y*width*2+Math.round(width*2*sourceScale),value);
             glTextureSubImage2D(sourceDepth,0,0,0,width*2,height*2,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
             float lod=placeholder?properties.inverseClearDepth():Float.isInfinite(terrainDistance)?properties.clearDepth():depth(view.projection,terrainDistance);
             glClearNamedFramebufferfi(target,GL_DEPTH_STENCIL,0,lod,7);
@@ -97,7 +99,7 @@ public class ObjectDepthCheck {
 
         void draw(DistantObjectRenderer.Instance... instances) {
             renderer.setInstances(List.of(instances));
-            renderer.render(view,source,target,terrain,new int[]{colour},sourceProjection,width,height);
+            renderer.render(view,source,target,terrain,new int[]{colour},sourceProjection,sourceScale,sourceScale);
             if(!glIsEnabled(GL_STENCIL_TEST)||glGetInteger(GL_DEPTH_FUNC)!=GL_LESS) throw new AssertionError("GL state restoration");
             if(glIsEnabled(GL_SCISSOR_TEST)!=expectScissor) throw new AssertionError("Scissor restoration");
         }
@@ -125,7 +127,7 @@ public class ObjectDepthCheck {
         void deleteTargets() { glDeleteFramebuffers(new int[]{source,target}); glDeleteTextures(new int[]{sourceDepth,colour,terrain}); }
         void expectSource(String name,float expected) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER,source); float[] actual=new float[1];
-            glReadPixels(width/2,height/2,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,actual);
+            glReadPixels((int)(width*sourceScale),(int)(height*sourceScale),1,1,GL_DEPTH_COMPONENT,GL_FLOAT,actual);
             if(Math.abs(actual[0]-expected)>2e-6) throw new AssertionError(name+" source depth="+actual[0]+" expected="+expected);
             error(name);checks++;
         }
@@ -244,6 +246,27 @@ public class ObjectDepthCheck {
             s.draw(s.instance(3,RED,0,identity));s.expect("Z01 projection N11 clip",RED,s.depth(s.view.projection,3));
             s.expectSource("mixed clip bridge",s.depth(s.sourceProjection,3));
             s.finalColour();
+        }
+        for(float scale:new float[]{.5f,1f}) try(var s=new Scene(false,false,null)) {
+            s.sourceScale=scale;
+            s.reset(5,Float.POSITIVE_INFINITY,true);
+            s.draw(s.instance(3,RED,0,identity));
+            s.expect("active source region "+scale,RED,s.depth(s.view.projection,3));
+            s.expectSource("bridge active source region "+scale,s.depth(s.sourceProjection,3));
+            s.reset(5,Float.POSITIVE_INFINITY,true);
+            s.draw(s.instance(10,RED,0,identity));
+            s.expect("scaled source occlusion "+scale,clear,s.properties.inverseClearDepth());
+            if(scale==.5f) {
+                s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+                // Clear unused backing to sky as SR does; bridge must not create a second large silhouette.
+                glClearTexImage(s.sourceDepth,0,GL_DEPTH_COMPONENT,GL_FLOAT,new float[]{1});
+                s.draw(s.instance(3,RED,0,new Matrix4f().translation(1.2f,.7f,0)));
+                glBindFramebuffer(GL_READ_FRAMEBUFFER,s.source);
+                float[] padding=new float[s.width*s.height];
+                glReadPixels(s.width,s.height,s.width,s.height,GL_DEPTH_COMPONENT,GL_FLOAT,padding);
+                for(float d:padding) if(d!=1)throw new AssertionError("bridge wrote outside SR active source");
+                error("SR padding unchanged");checks++;
+            }
         }
         error("complete"); glfwDestroyWindow(window); glfwTerminate();
         System.out.println("OBJECT_DEPTH_GPU_PASS checks="+checks+" clip conventions=2 reverse Z=2, source UV scale, NEAR replacement, LOD, beyond far, mutual occlusion, cutout, frame clear, resize/free, material patch, stencil preserved");

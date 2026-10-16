@@ -55,7 +55,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
 
     protected AbstractSectionRenderer<?,?> sectionRenderer;
     private DistantObjectRenderer objectRenderer;
-    protected int objectSourceWidth, objectSourceHeight;
+    private float objectSourceU, objectSourceV;
 
     private final FullscreenBlit depthStencilSetup;
 
@@ -102,8 +102,6 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
 
     public void runPipeline(Viewport<?> viewport, int sourceFrameBuffer, int srcWidth, int srcHeight) {
         if (this.objectRenderer != null) this.objectRenderer.beginFrame();
-        this.objectSourceWidth = srcWidth;
-        this.objectSourceHeight = srcHeight;
         int depthTexture = this.setup(viewport, sourceFrameBuffer, srcWidth, srcHeight);
 
         var rs = ((AbstractSectionRenderer)this.sectionRenderer);
@@ -159,7 +157,9 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         int depthTexture = glGetNamedFramebufferAttachmentParameteri(sourceFrameBuffer, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
         glBindTextureUnit(0, depthTexture);
         glBindSampler(0, DEPTH_SAMPLER);
-        glUniform2f(1,((float)width)/srcWidth, ((float)height)/srcHeight);
+        this.objectSourceU = (float)width / srcWidth;
+        this.objectSourceV = (float)height / srcHeight;
+        glUniform2f(1, this.objectSourceU, this.objectSourceV);
         glDepthMask(true);
         glColorMask(false,false,false,false);
         this.depthStencilSetup.blit();
@@ -253,7 +253,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
     protected void renderObjects(Viewport<?> viewport, int sourceFramebuffer, int targetFramebuffer, int... colours) {
         this.bindObjectUniforms();
         this.objectRenderer.render(viewport, sourceFramebuffer, targetFramebuffer, this.fb.getDepthTex().id,
-                colours, viewport.vanillaProjection, this.objectSourceWidth, this.objectSourceHeight);
+                colours, viewport.vanillaProjection, this.objectSourceU, this.objectSourceV);
     }
     protected void bindObjectUniforms() {}
 

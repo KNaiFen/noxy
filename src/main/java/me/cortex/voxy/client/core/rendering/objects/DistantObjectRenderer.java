@@ -90,10 +90,10 @@ public final class DistantObjectRenderer extends TrackedObject {
 
     public boolean hasInstances() { return !this.instances.isEmpty(); }
 
-    /** Both projections must correspond to the active OpenGL clip-control convention. */
+    /** Source UV scale is the pipeline's terrain-mask mapping, independent of backing texture size. */
     public void render(Viewport<?> viewport, int sourceFramebuffer, int targetFramebuffer,
                        int terrainDepth, int[] colourTargets, Matrix4fc sourceProjection,
-                       int sourceWidth, int sourceHeight) {
+                       float sourceU, float sourceV) {
         // Minecraft/Iris' source projection is a finite perspective matrix. Infer its far clear value
         // from its own near-to-far direction, independently of this pass and the GL clear-state cache.
         float sourceClear = sourceProjection.m32() < 0 ? 1.0f : 0.0f;
@@ -160,8 +160,7 @@ public final class DistantObjectRenderer extends TrackedObject {
             glUniformMatrix4fv(8, false, new Matrix4f(viewport.projection).invert().get(matrix));
             glUniformMatrix4fv(12, false, new Matrix4f(sourceProjection).invert().get(matrix));
             glUniform2f(16, viewport.width, viewport.height);
-            glUniform2f(17, (float)sourceWidth / glGetTextureLevelParameteri(sourceDepth, 0, GL_TEXTURE_WIDTH),
-                    (float)sourceHeight / glGetTextureLevelParameteri(sourceDepth, 0, GL_TEXTURE_HEIGHT));
+            glUniform2f(17, sourceU, sourceV);
             boolean zeroToOne = glGetInteger(GL_CLIP_DEPTH_MODE) == GL_ZERO_TO_ONE;
             this.sourceClipDepthMode = zeroToOne ? GL_ZERO_TO_ONE : GL_NEGATIVE_ONE_TO_ONE;
             glUniform2f(21, zeroToOne ? 1 : 2, zeroToOne ? 0 : -1);
@@ -194,6 +193,10 @@ public final class DistantObjectRenderer extends TrackedObject {
             // This pass only samples objectDepth; sourceDepth is the draw attachment, never sampled here.
             if (this.bridgeSource) {
                 glBindFramebuffer(GL_FRAMEBUFFER, sourceFramebuffer);
+                // Use the same active source region as sampling: SR may leave full-size backing targets,
+                // while a pack scaling only LOD may still use the whole source texture.
+                int sourceWidth = Math.round(glGetTextureLevelParameteri(sourceDepth, 0, GL_TEXTURE_WIDTH) * sourceU);
+                int sourceHeight = Math.round(glGetTextureLevelParameteri(sourceDepth, 0, GL_TEXTURE_HEIGHT) * sourceV);
                 glViewport(0, 0, sourceWidth, sourceHeight);
                 glDepthFunc(sourceClear == 1.0f ? GL_LEQUAL : GL_GEQUAL);
                 this.sourceBridge.bind();
