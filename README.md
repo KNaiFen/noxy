@@ -5,7 +5,9 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.26`，Windows 安装包名为 `noxy-0.1.26+1.20.1-legacyforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.27`，Windows 安装包名为 `noxy-0.1.27+1.20.1-legacyforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+
+`0.1.27` 自动适配 Serene Seasons Forge `9.1.0.2`：符合气候和光照条件的远景地面、屋顶、树叶顶面在寒冷季节显示雪材质，回暖后恢复原外观；保留真实雪／冰与缓存地形，补齐白桦的目标群系颜色。无需新增季节协议；与 VD 一起使用时升级客户端 VD 至 `0.2.54`，以接受新的 Noxy 版本。适配范围与性能验证见 [季节覆雪说明](../docs/noxy/serene-seasons-compatibility-20261016.md)。
 
 数据库仅保留 RocksDB，已有默认 LOD 缓存继续使用；移除 Redis、LMDB、纯内存存储后端和 Distant Horizons 数据库导入及其命令、依赖。手动配置这些已移除后端的存储配置会明确报错并保留原文件，不会自动覆盖成默认配置。原版世界、区域文件及 ZIP 导入继续保留。
 

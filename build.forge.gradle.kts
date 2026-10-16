@@ -68,6 +68,9 @@ dependencies {
     compileOnly("io.github.llamalad7:mixinextras-forge:0.5.4")
     // Optional SR API: only compile against it; never include the external Mod in Noxy.
     compileOnly(files(providers.gradleProperty("srJar").orElse(rootProject.file("../.upstream/superresolution-api/superresolution-actual.jar").absolutePath)))
+    // Optional 1.20.1 integration. These APIs are never bundled or required at runtime.
+    compileOnly(files(providers.gradleProperty("sereneSeasonsJar").orElse(rootProject.file("../.upstream/serene-seasons-artifacts/SereneSeasons-forge-1.20.1-9.1.0.2.jar").absolutePath)))
+    compileOnly(files(providers.gradleProperty("glitchCoreJar").orElse(rootProject.file("../.upstream/serene-seasons-artifacts/GlitchCore-forge-1.20.1-0.0.1.1.jar").absolutePath)))
     val embeddiumVer = prop("deps.embeddium")
     modCompileOnly("maven.modrinth:embeddium:$embeddiumVer")
     modRuntimeOnly("maven.modrinth:embeddium:$embeddiumVer")

@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.compat.SeasonalSnow;
 import me.cortex.voxy.client.core.gl.GlTexture;
 import me.cortex.voxy.client.core.model.bakery.SoftwareModelTextureBakery;
 import me.cortex.voxy.client.core.rendering.util.UploadStream;
@@ -67,6 +68,11 @@ import static org.lwjgl.opengl.GL11.*;
 //TODO: NOTE!!! is it worth even uploading as a 16x16 texture, since automatic lod selection... doing 8x8 textures might be perfectly ok!!!
 // this _quarters_ the memory requirements for the texture atlas!!! WHICH IS HUGE saving
 public class ModelFactory {
+    // Request namespace only: never encoded in a Mapper voxel or written to storage.
+    public static final int SNOW_VARIANT = 1 << 20;
+    public final SeasonalSnow seasonalSnow;
+    private final boolean[] snowCapable;
+    private int[] snowTexture;
     public static final int MODEL_TEXTURE_SIZE = 16;
     public static final int LAYERS = Integer.numberOfTrailingZeros(MODEL_TEXTURE_SIZE);
 
@@ -148,12 +154,15 @@ public class ModelFactory {
     public ModelFactory(Mapper mapper, ModelStore storage) {
         this.mapper = mapper;
         this.storage = storage;
+        this.seasonalSnow = SeasonalSnow.capture(mapper);
+        boolean snow = this.seasonalSnow != null && this.seasonalSnow.snowEnabled;
+        this.snowCapable = snow ? new boolean[1 << 20] : null;
         this.bakery2 = new SoftwareModelTextureBakery();
         this.bakery2.setupTexture();
 
         this.metadataCache = new long[1<<16];
         this.fluidStateLUT = new int[1<<16];
-        this.idMappings = new int[1<<20];//Max of 1 million blockstates mapping to 65k model states
+        this.idMappings = new int[snow ? 2 << 20 : 1 << 20];
         Arrays.fill(this.idMappings, -1);
         this.renderMappings = NoxyRenderConfig.CONFIG.budgetModelUploads ? this.idMappings.clone() : this.idMappings;
         Arrays.fill(this.fluidStateLUT, -1);
@@ -176,7 +185,12 @@ public class ModelFactory {
 
 
 
-        var blockState = this.mapper.getBlockStateFromBlockId(blockId);
+        boolean snow = (blockId & SNOW_VARIANT) != 0;
+        int sourceId = blockId & (SNOW_VARIANT - 1);
+        var blockState = this.mapper.getBlockStateFromBlockId(sourceId);
+        if (this.snowCapable != null && !snow) {
+            this.snowCapable[sourceId] = canReceiveSnow(blockState);
+        }
         if (blockState.getBlock() instanceof StairBlock sb) {
                 /*
                 if (sb.baseState.hasProperty(BlockStateProperties.WATERLOGGED)) {
@@ -304,6 +318,17 @@ public class ModelFactory {
             layer = RenderType.solid();
         }
 
+        if ((bake.blockId & SNOW_VARIANT) != 0) {
+            if (this.snowTexture == null) {
+                this.bakery2.renderToOutput(Blocks.SNOW_BLOCK.defaultBlockState(), this.bakeScratchBuffer);
+                this.snowTexture = new int[MODEL_TEXTURE_SIZE * MODEL_TEXTURE_SIZE];
+                for (int i = 0; i < this.snowTexture.length; i++) {
+                    this.snowTexture[i] = MemoryUtil.memGetInt(this.bakeScratchBuffer + (this.snowTexture.length + i) * 8L);
+                }
+            }
+            textureData[1] = snowTop(textureData[1], this.snowTexture);
+        }
+
 
         var bakeResult = this.processTextureBakeResult(bake.blockId, bake.state, textureData, isShaded, hasDarkenedTextures, layer);
         if (NoxyRenderConfig.CONFIG.budgetModelUploads) this.trackModelMapping(bake.blockId);
@@ -317,7 +342,35 @@ public class ModelFactory {
 
     private final ConcurrentLinkedDeque<Mapper.BiomeEntry> biomeQueue = new ConcurrentLinkedDeque<>();
     public void addBiome(Mapper.BiomeEntry biome) {
+        if (this.seasonalSnow != null) this.seasonalSnow.addBiome(biome);
         this.biomeQueue.add(biome);
+    }
+
+    private static boolean canReceiveSnow(BlockState state) {
+        if (!state.getFluidState().isEmpty() || state.getLightEmission() != 0
+                || state.is(BlockTags.SNOW_LAYER_CANNOT_SURVIVE_ON) || state.is(Blocks.SNOW)
+                || state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.ICE) || state.is(Blocks.PACKED_ICE)
+                || state.is(Blocks.BLUE_ICE)) return false;
+        return SoftwareModelTextureBakery.isLeaves(state)
+                || state.isFaceSturdy(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP);
+    }
+
+    /** Preserve coverage, depth and alpha; snow replaces only the visible top's colour/tint. */
+    static ColourDepthTextureData snowTop(ColourDepthTextureData top, int[] snow) {
+        int[] colour = top.colour().clone(), depth = top.depth().clone();
+        for (int i = 0; i < colour.length; i++) {
+            colour[i] = (colour[i] & 0xFF000000) | (snow[i] & 0xFFFFFF);
+            depth[i] &= ~(1 << 7);
+        }
+        return new ColourDepthTextureData(colour, depth, top.width(), top.height());
+    }
+
+    public boolean canReceiveSnow(int blockId) {
+        return this.snowCapable[blockId];
+    }
+
+    public int snowModel(int blockId) {
+        return this.getModelId(blockId | SNOW_VARIANT);
     }
 
     public boolean processAllThings() {
@@ -887,7 +940,10 @@ public class ModelFactory {
     //TODO: add a method to detect biome dependent colours (can do by detecting if getColor is ever called)
     // if it is, need to add it to a list and mark it as biome colour dependent or something then the shader
     // will either use the uint as an index or a direct colour multiplier
-    private static int captureColourConstant(BlockColor colorProvider, BlockState state, Biome biome) {
+    private int captureColourConstant(BlockColor colorProvider, BlockState state, Biome biome) {
+        if (this.seasonalSnow != null && state.is(Blocks.BIRCH_LEAVES)) {
+            return this.seasonalSnow.birchColour(biome);
+        }
         var getter = new BlockAndTintGetter() {
 
             @Override
@@ -902,7 +958,7 @@ public class ModelFactory {
 
             @Override
             public int getBlockTint(BlockPos pos, ColorResolver colorResolver) {
-                return colorResolver.getColor(biome, 0, 0);
+                return seasonalSnow == null ? colorResolver.getColor(biome, 0, 0) : seasonalSnow.colour(biome, colorResolver);
             }
 
             @Nullable
@@ -941,7 +997,8 @@ public class ModelFactory {
         return colorProvider.getColor(state, getter, BlockPos.ZERO, 1);
     }
 
-    private static boolean isBiomeDependentColour(BlockColor colorProvider, BlockState state) {
+    private boolean isBiomeDependentColour(BlockColor colorProvider, BlockState state) {
+        if (this.seasonalSnow != null && state.is(Blocks.BIRCH_LEAVES)) return true;
         boolean[] biomeDependent = new boolean[1];
         var getter = new BlockAndTintGetter() {
             @Override

@@ -63,6 +63,36 @@ public class RenderDataFactory {
 
     private int quadCount = 0;
     private boolean isCoarse;
+    private WorldSection snowSection;
+    private final net.minecraft.core.BlockPos.MutableBlockPos snowPosition = new net.minecraft.core.BlockPos.MutableBlockPos();
+
+    /** Called only for an already visible upward face, before greedy merging. */
+    private long snowTop(long quad, int index) {
+        if (this.snowSection == null) return quad;
+        long[] raw = this.snowSection._unsafeGetRawDataArray();
+        long voxel = raw[index];
+        int block = Mapper.getBlockId(voxel);
+        if (!this.modelMan.canReceiveSnow(block) || ModelQueries.isTranslucent(this.sectionData[index * 2 + 1])) return quad;
+        int y = index >>> 10;
+        long above = y == 31 ? this.neighboringFaces[3 * 1024 + (index & 1023)] : raw[index + 1024];
+        // Unknown AIR is zero-lit. Never treat it as open sky. Inspect the column as
+        // well: light alone does not certify exposure under a transparent roof.
+        int light = Mapper.getLightId(above);
+        if (!Mapper.isAir(above) || (light & 15) != 15 || (light >>> 4) >= 10) return quad;
+        var climate = this.modelMan.seasonalSnow.climate(Mapper.getBiomeId(voxel));
+        if (climate == null || !climate.snow()) return quad;
+        for (int upper = index + 2048; upper < 32768; upper += 1024) {
+            if (!Mapper.isAir(raw[upper])) return quad;
+        }
+        int level = this.snowSection.lvl;
+        int half = (1 << level) >>> 1;
+        this.snowPosition.set(((this.snowSection.x * 32 + (index & 31)) << level) + half,
+                (this.snowSection.y * 32 + y + 1) << level,
+                ((this.snowSection.z * 32 + ((index >>> 5) & 31)) << level) + half);
+        if (!climate.coldAt(this.snowPosition)) return quad;
+        int snowModel = this.modelMan.snowModel(block);
+        return (quad & ~(0xFFFFL << 26)) | ((long) snowModel << 26);
+    }
 
     private final OccupancySet occupancy;
 
@@ -445,6 +475,7 @@ public class RenderDataFactory {
                             }
                         }
 
+                        if (axis == 0 && facingForward == 1) selfModel = this.snowTop(selfModel, iA >> 1);
                         this.blockMesher.putNext(
                             applyQuadLight(
                                 ((long) facingForward) |//Facing
@@ -522,6 +553,7 @@ public class RenderDataFactory {
 
 
 
+                        if (axis == 0 && side == 1) A = this.snowTop(A, idx);
                         this.blockMesher.putNext(applyQuadLight(
                                 ((side == 0) ? 0L : 1L) |
                                 (A&~LM) |
@@ -750,7 +782,14 @@ public class RenderDataFactory {
                         long B = this.sectionData[idx * 2+1];
 
                         meshNonOpaqueFace((axis<<1)|0, A, B, this.sectionData[(idx-skipAmount)*2], this.sectionData[(idx-skipAmount)*2+1], this.seondaryblockMesher);//-
-                        meshNonOpaqueFace((axis<<1)|1, A, B, this.sectionData[(idx+skipAmount)*2], this.sectionData[(idx+skipAmount)*2+1], this.blockMesher);//+
+                        long next = this.sectionData[(idx+skipAmount)*2], nextMeta = this.sectionData[(idx+skipAmount)*2+1];
+                        if (this.snowSection != null && axis == 0) {
+                            if (shouldMeshNonOpaqueBlockFace(1, A, B, next, nextMeta)) {
+                                long top = this.snowTop(A, idx);
+                                this.blockMesher.putNext(applyQuadLight(1L | (top & ~LM)
+                                        | ((ModelQueries.faceUsesSelfLighting(B, 1) ? A : next) & LM), B));
+                            } else this.blockMesher.skip(1);
+                        } else meshNonOpaqueFace((axis<<1)|1, A, B, next, nextMeta, this.blockMesher);//+
                     }
                 }
                 this.blockMesher.endRow();
@@ -840,9 +879,10 @@ public class RenderDataFactory {
 
                         //TODO: LIGHTING
                         if (ModelQueries.faceExists(Am, (axis<<1)|1) && ((side==1&&!fail) || (side==0&&!failB))) {
+                            long top = axis == 0 ? this.snowTop(A, idx) : A;
                             this.blockMesher.putNext(applyQuadLight(
                                     (long) (false ? 0L : 1L) |
-                                    A |
+                                    top |
                                     0,//((ModelQueries.faceUsesSelfLighting(B, (axis<<1)|1)?A:) & (0xFFL << 55))//TODO:THIS
                                     Am)
                             );
@@ -1705,6 +1745,7 @@ public class RenderDataFactory {
         var mesh=generateMesh0(section,coverage);mesh.stamp(coverage,generation);return mesh;
     }
     private BuiltSection generateMesh0(WorldSection section, me.cortex.voxy.common.world.remote.CoverageStore coverage) {
+        this.snowSection = this.modelMan.seasonalSnow != null && this.modelMan.seasonalSnow.snowEnabled ? section : null;
         // Coarse representatives alone cannot certify coverage of finer neighbours.
         this.isCoarse = section.lvl != 0;
         // Lighting-only sections have no geometry. Keep their data and child/snapshot

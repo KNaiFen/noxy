@@ -67,7 +67,10 @@ public class ModelBakerySubsystem {
     private final ReentrantLock enqueueLock = new ReentrantLock();
     private final IntOpenHashSet seenIds = new IntOpenHashSet(6000);//TODO: move to a lock free concurrent hashmap
     public void requestBlockBake(int blockId) {
-        if (this.mapper.getBlockStateCount() <= blockId) {
+        int sourceId = blockId & (ModelFactory.SNOW_VARIANT - 1);
+        if (blockId < 0 || blockId >= (ModelFactory.SNOW_VARIANT << 1)
+                || (blockId >= ModelFactory.SNOW_VARIANT && (this.factory.seasonalSnow == null || !this.factory.seasonalSnow.snowEnabled))
+                || this.mapper.getBlockStateCount() <= sourceId) {
             Logger.error("Error, got bakeing request for out of range state id. StateId: " + blockId + " max id: " + this.mapper.getBlockStateCount(), new Exception());
             return;
         }
