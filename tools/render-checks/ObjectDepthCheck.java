@@ -352,6 +352,27 @@ public class ObjectDepthCheck {
             s.draw(new DistantObjectRenderer.Instance(colourRig,0,0,-5,identity,new Vector4f(1),colours,1,1,37,200,parts));
             s.expectPalettePixel("palette first part texture",-.6f,RED,0,-1);
             s.expectPalettePixel("palette second part texture",.6f,GREEN,0,-1);
+            float[] offsets={.5f,0,-.5f,0};
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(colourRig,0,0,-5,identity,new Vector4f(1),colours,1,1,37,200,parts,offsets));
+            s.expectPalettePixel("palette UV first part changes texture only",-.6f,GREEN,0,1);
+            s.expectPalettePixel("palette UV second part changes texture only",.6f,RED,0,1);
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(colourRig,0,0,-5,identity,new Vector4f(1),colours,1,1,37,200,parts));
+            s.expectPalettePixel("palette null UV clears previous first offset",-.6f,RED,0,1);
+            s.expectPalettePixel("palette null UV clears previous second offset",.6f,GREEN,0,1);
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(colourRig,-1,0,-5,identity,new Vector4f(1),colours,1,1,37,201,parts,offsets),
+                    new DistantObjectRenderer.Instance(colourRig,1,0,-5,identity,new Vector4f(1),colours,1,1,37,202,parts));
+            s.expectPalettePixel("palette UV instance offset",-.4f,RED,0,-1);
+            s.expectPalettePixel("palette default UV following instance",.4f,RED,0,-1);
+            Matrix4fc[] moved={new Matrix4f(parts[0]).translateLocal(.1f,0,0),new Matrix4f(parts[1]).translateLocal(-.2f,0,0)};
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(colourRig,0,0,-5,identity,new Vector4f(1),colours,1,1,37,200,parts,offsets));
+            s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+            s.draw(new DistantObjectRenderer.Instance(colourRig,0,0,-5,identity,new Vector4f(1),colours,1,1,37,200,moved));
+            s.expectPalettePixel("palette UV change preserves first geometric motion",-.5f,RED,-s.view.projection.m00()*.1f/10,1);
+            s.expectPalettePixel("palette UV change preserves second geometric motion",.4f,GREEN,s.view.projection.m00()*.2f/10,1);
             glDeleteTextures(colours);
         } finally { colourRig.free(); }
         error("complete"); glfwDestroyWindow(window); glfwTerminate();
