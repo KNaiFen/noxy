@@ -257,6 +257,23 @@ public class ObjectDepthCheck {
                 s.expect("no instances skips merge",clear,s.depth(s.view.projection,40));
             }
         }
+        for (boolean zero : new boolean[]{false, true}) try (var s = new Scene(zero, false, null)) {
+            float fov = (float)(2 * Math.atan(1.0 / 38.188));
+            s.sourceProjection.identity().perspective(fov, 1, .1f, 100, zero);
+            s.view.setProjection(new Matrix4f().perspective(fov, 1, 1, 1000, zero)).update();
+            // A section's origin can be outside a spyglass frustum while its offset geometry is inside.
+            if (!s.view.frustum.testSphere(0, -9.62f, -60, 16)) throw new AssertionError("Zoomed section sphere was culled");
+            checks++;
+            var vertices = BufferUtils.createFloatBuffer(6 * 8);
+            for (float[] xy : new float[][]{{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}})
+                vertices.put(new float[]{xy[0] - 4,xy[1],0,0,1,0,(xy[0]+1)/2,(xy[1]+1)/2});
+            vertices.flip(); var offsetMesh = new ObjectMesh(vertices);
+            try {
+                s.reset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, false);
+                s.draw(new DistantObjectRenderer.Instance(offsetMesh,4,0,-60,new Matrix4f(),RED,0,1,1,37));
+                s.expect("zoomed offset mesh " + zero, RED, s.depth(s.view.projection,60));
+            } finally { offsetMesh.free(); }
+        }
         String patch=ShaderLoader.parse("voxy:objects/object.frag")+"\nlayout(location=0) out vec4 patchedColour;\n"+
                 "void noxy_emitObjectFragment(NoxyObjectFragmentParameters p) { patchedColour=vec4(p.lightMap,p.customId==37u?1.0:0.0,p.sampledColour.a); }\n";
         try(var s=new Scene(true,false,patch)) {

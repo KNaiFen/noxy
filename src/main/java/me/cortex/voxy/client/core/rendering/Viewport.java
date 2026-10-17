@@ -97,7 +97,8 @@ public abstract class Viewport <A extends Viewport<A>> {
         this.projection.mul(this.modelView, this.MVP);
 
         //Update the frustum
-        this.frustum.set(this.MVP, false);
+        // Object spheres use world-unit radii; their planes must have unit normals, also when zoomed.
+        this.frustum.set(this.MVP, true);
 
         //Translation vectors
         int sx = Mth.floor(this.cameraX)>>5;
