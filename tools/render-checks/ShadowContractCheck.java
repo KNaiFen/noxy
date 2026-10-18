@@ -23,6 +23,14 @@ public class ShadowContractCheck {
             throw new AssertionError("Pack options/defaults lost");
         options.lodShadowResolution=1000;if(options.validateShadows()==null)throw new AssertionError("Invalid pack accepted");
         options.lodShadowResolution=0;if(options.validateShadows()!=null)throw new AssertionError("Disabled pack rejected");
+        var directory=net.irisshaders.iris.shaderpack.include.AbsolutePackPath.fromAbsolutePath("/program");
+        var parsed=IrisShaderPatch.makePatch(null,directory,path->path.equals(directory.resolve("voxy.json"))
+                ?"{\"version\":1,\"uniforms\":[],\"opaquePatchData\":\"void fixture(){}\",\"opaqueDrawBuffers\":[1],\"translucentDrawBuffers\":[13],\"worldCurvature\":{\"contract\":1,\"enabled\":true,\"radiusBlocks\":4096}}":null);
+        if(parsed==null)throw new AssertionError("True pack parser fixture failed");
+        // Gson currently ignores unknown curvature fields: acceptance is NOT capability negotiation.
+        if(java.util.Arrays.stream(patch.getDeclaredFields()).anyMatch(field->field.getName().equals("worldCurvature")))
+            throw new AssertionError("Update this negative control when a real curvature contract is introduced");
+        System.out.println("CURVATURE_JSON_NEGATIVE_CONTROL unknown fields accepted; no curvature capability or production state");
         var names=new HashSet<String>();
         UniformHolder uniforms=(UniformHolder)Proxy.newProxyInstance(UniformHolder.class.getClassLoader(),new Class[]{UniformHolder.class},
                 (proxy,method,values)->{if(values!=null)for(Object value:values)if(value instanceof String name)names.add(name);return proxy;});
