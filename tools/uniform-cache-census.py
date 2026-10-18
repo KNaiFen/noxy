@@ -27,6 +27,7 @@ def main():
     parser.add_argument('storage', type=Path, nargs='+')
     parser.add_argument('--compression', choices=('zstd', 'none'), required=True)
     parser.add_argument('--replay', action='store_true', help='Baseline actual SaveLoad/WorldSection pipeline on first 2048 sorted keys, one warmup + five rounds at 0/1/10/100%% writes')
+    parser.add_argument('--replay-spaced', action='store_true', help='Same baseline using 2048 equally spaced full-index keys; preserves the prefix result as a separate method')
     args = parser.parse_args()
     output = ROOT / 'build/cache-census'
     output.mkdir(parents=True, exist_ok=True)
@@ -38,7 +39,7 @@ def main():
         storage = storage.resolve(strict=True)
         before = fingerprint(storage)
         result = subprocess.run([str(java / 'java.exe'), '-cp', str(output) + os.pathsep + classpath,
-                                 'UniformCacheCensus', str(storage), args.compression, *(['replay'] if args.replay else [])], capture_output=True, text=True)
+                                 'UniformCacheCensus', str(storage), args.compression, *(['replay-spaced'] if args.replay_spaced else ['replay'] if args.replay else [])], capture_output=True, text=True)
         after = fingerprint(storage)
         if before != after:
             raise RuntimeError(f'Cache changed while reading; discard census: {storage}')

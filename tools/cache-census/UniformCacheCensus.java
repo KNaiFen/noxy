@@ -12,15 +12,26 @@ public final class UniformCacheCensus {
     private static final int PALETTE_OFFSET = 16 + VOLUME * 2;
     private static final long BLOCK_MASK = ((1L << 20) - 1) << 27;
     private static volatile long replayChecksum;
-    private static void replay(RocksDB database,ColumnFamilyHandle sections,String compression) throws Exception {
+    private static void replay(RocksDB database,ColumnFamilyHandle sections,String compression,boolean spaced) throws Exception {
+        var keys=new ArrayList<byte[]>();
+        try(var iterator=database.newIterator(sections)) {
+            int total=0;for(iterator.seekToFirst();iterator.isValid();iterator.next())total++;iterator.status();
+            if(total<2048)throw new IllegalArgumentException("Replay needs at least 2048 sections");
+            int ordinal=0,next=0;
+            for(iterator.seekToFirst();iterator.isValid()&&next<2048;iterator.next(),ordinal++) {
+                int target=spaced?(int)((long)next*(total-1)/2047):next;
+                if(ordinal==target){keys.add(iterator.key());next++;}
+            }
+            iterator.status();
+        }
         var digest=java.security.MessageDigest.getInstance("SHA-256");
         long uniform=0,encodedBytes=0;int samples=0;
         var data=org.lwjgl.system.MemoryUtil.memAlloc(PALETTE_OFFSET+VOLUME*8).order(ByteOrder.LITTLE_ENDIAN);
         long[] scratch=new long[VOLUME];
         try {
-            try(var iterator=database.newIterator(sections)) {
-                for(iterator.seekToFirst();iterator.isValid()&&samples<2048;iterator.next()) {
-                    byte[] key=iterator.key(),value=iterator.value();digest.update(key);digest.update(ByteBuffer.allocate(4).putInt(value.length).array());digest.update(value);encodedBytes+=value.length;
+            {
+                for(byte[] key:keys) {
+                    byte[] value=database.get(sections,key);digest.update(key);digest.update(ByteBuffer.allocate(4).putInt(value.length).array());digest.update(value);encodedBytes+=value.length;
                     data.clear();if(compression.equals("zstd")) {
                         var compressed=org.lwjgl.system.MemoryUtil.memAlloc(value.length);compressed.put(value).flip();long size=Zstd.ZSTD_decompress(data,compressed);org.lwjgl.system.MemoryUtil.memFree(compressed);
                         if(Zstd.ZSTD_isError(size))throw new IllegalArgumentException(Zstd.ZSTD_getErrorName(size));data.limit(Math.toIntExact(size));
@@ -29,19 +40,17 @@ public final class UniformCacheCensus {
                     for(int i=0;i<VOLUME;i++)same&=data.getLong(PALETTE_OFFSET+Short.toUnsignedInt(data.getShort(16+i*2))*8)==first;
                     if(same)uniform++;samples++;
                 }
-                iterator.status();
             }
             if(samples!=2048)throw new IllegalArgumentException("Replay requires first 2048 sorted records");
-            System.out.println("REPLAY_INPUT sections="+samples+" uniform="+uniform+" compressedBytes="+encodedBytes+" sha256="+java.util.HexFormat.of().formatHex(digest.digest())+" simultaneousDensePayload="+(samples*262144L)+" uniformPayload="+(uniform*262144L));
+            System.out.println("REPLAY_INPUT method="+(spaced?"full-index-equidistant":"lex-prefix")+" sections="+samples+" uniform="+uniform+" compressedBytes="+encodedBytes+" sha256="+java.util.HexFormat.of().formatHex(digest.digest())+" simultaneousDensePayload="+(samples*262144L)+" uniformPayload="+(uniform*262144L));
             var bean=(com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();bean.setThreadAllocatedMemoryEnabled(true);
             System.out.println("round,writePercent,wallNs,threadCpuNs,allocatedBytes,writeCount,writeNsTotal,writeP99Ns,poolArrays");
             for(int writes:new int[]{0,1,10,100})for(int round=-1;round<5;round++) {
                 var writeTimes=new long[2048];int writeCount=0;long checksum=0,writeTotal=0;
                 long allocated=bean.getThreadAllocatedBytes(Thread.currentThread().threadId()),cpu=bean.getCurrentThreadCpuTime(),started=System.nanoTime();
-                try(var iterator=database.newIterator(sections)) {
-                    int ordinal=0;
-                    for(iterator.seekToFirst();ordinal<2048;iterator.next(),ordinal++) {
-                        byte[] key=iterator.key(),value=iterator.value();long sectionKey=ByteBuffer.wrap(key).getLong();data.clear();
+                {
+                    for(int ordinal=0;ordinal<2048;ordinal++) {
+                        byte[] key=keys.get(ordinal),value=database.get(sections,key);long sectionKey=ByteBuffer.wrap(key).getLong();data.clear();
                         if(compression.equals("zstd")) {
                             var compressed=org.lwjgl.system.MemoryUtil.memAlloc(value.length);compressed.put(value).flip();long size=Zstd.ZSTD_decompress(data,compressed);org.lwjgl.system.MemoryUtil.memFree(compressed);
                             if(Zstd.ZSTD_isError(size))throw new IllegalArgumentException(Zstd.ZSTD_getErrorName(size));data.limit(Math.toIntExact(size));
@@ -57,7 +66,6 @@ public final class UniformCacheCensus {
                             var saved=me.cortex.voxy.common.world.SaveLoadSystem3.serialize(section);checksum^=saved.size;
                         }finally{section.release();}
                     }
-                    iterator.status();
                 }
                 long elapsed=System.nanoTime()-started,cpuElapsed=bean.getCurrentThreadCpuTime()-cpu,allocation=bean.getThreadAllocatedBytes(Thread.currentThread().threadId())-allocated;
                 java.util.Arrays.sort(writeTimes,0,writeCount);long p99=writeCount==0?0:writeTimes[(int)Math.ceil(writeCount*.99)-1];
@@ -68,7 +76,7 @@ public final class UniformCacheCensus {
     }
 
     public static void main(String[] args) throws Exception {
-        if ((args.length != 2&&args.length!=3) || !(args[1].equals("zstd") || args[1].equals("none")) || (args.length==3&&!args[2].equals("replay")))
+        if ((args.length != 2&&args.length!=3) || !(args[1].equals("zstd") || args[1].equals("none")) || (args.length==3&&!args[2].equals("replay")&&!args[2].equals("replay-spaced")))
             throw new IllegalArgumentException("Usage: UniformCacheCensus <storage directory> <zstd|none> [replay]");
         RocksDB.loadLibrary();
         var descriptors = new ArrayList<ColumnFamilyDescriptor>();
@@ -90,7 +98,7 @@ public final class UniformCacheCensus {
                 for (var handle : handles)
                     if (new String(handle.getName(), StandardCharsets.UTF_8).equals("world_sections")) sections = handle;
                 if (sections == null) throw new IllegalArgumentException("Missing world_sections column family");
-                if(args.length==3){replay(database,sections,args[1]);return;}
+                if(args.length==3){replay(database,sections,args[1],args[2].equals("replay-spaced"));return;}
                 try (var iterator = database.newIterator(sections)) {
                     for (iterator.seekToFirst(); iterator.isValid(); iterator.next()) {
                         byte[] key = iterator.key(), value = iterator.value();
