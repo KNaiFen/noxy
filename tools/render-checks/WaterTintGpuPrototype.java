@@ -65,6 +65,69 @@ public final class WaterTintGpuPrototype {
         for(int buffer:buffers)glDeleteBuffers(buffer);glDeleteBuffers(feedback);glDeleteVertexArrays(vao);glDeleteProgram(program);
         System.out.println("ACTUAL_VERTEX_CORNERS_PASS cases="+cases+" sixFace lod0..4 negativeSection dimensions1/3x5/16 maxWorldError="+maxError+" axisPlanes=XZ,XY,YZ binarySlots=0,1,2,3");
     }
+    static void jointDraw(int framebuffer,int texture,int indirect,int indices,int vao,int sidecar,int atlas,int models) {
+        String vertex=ShaderLoader.parse("voxy:lod/gl46/quads3.vert");
+        String declarations="""
+            layout(binding=6,std430)readonly buffer TintSidecar{uvec4 tintSidecar[];};
+            layout(binding=7,std430)readonly buffer TintMetadata{uvec4 tintMetadata[];};
+            layout(location=10)out vec3 waterTint;layout(location=11)flat out uint waterValid;
+            """;
+        vertex=vertex.replace("void main() {",declarations+"\nvoid main() {")
+                .replace("interData = quad.attributeData;","interData = quad.attributeData;\n interData.y=0xffffffffu;interData.w=0u;\n uvec4 meta=tintMetadata[gl_BaseInstance];uvec4 rgba=tintSidecar[meta.x+(uint(gl_VertexID)>>2)-meta.y];waterTint=unpackUnorm4x8(rgba[cornerId]).rgb;waterValid=(rgba.x>>24)&(rgba.y>>24)&(rgba.z>>24)&(rgba.w>>24);");
+        int[] buffers=new int[4];for(int i=0;i<4;i++)buffers[i]=glCreateBuffers();
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,buffers[0]);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,5,buffers[1]);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,6,sidecar);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,7,buffers[2]);glBindBufferBase(GL_UNIFORM_BUFFER,0,buffers[3]);
+        glNamedBufferData(buffers[1],new int[]{1<<28,0,1<<28,0},GL_STATIC_DRAW);
+        glNamedBufferData(buffers[2],new int[]{0,5,0,0,2,13,0,0},GL_STATIC_DRAW);
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER,indirect);
+        glNamedBufferData(indices,new int[]{1,2,0,1,3,2,5,6,4,5,7,6},GL_STATIC_DRAW);glBindVertexArray(vao);glProvokingVertex(GL_FIRST_VERTEX_CONVENTION);
+        glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,36,9);glBindTextureUnit(0,atlas);glBindSampler(0,0);
+        int cases=0;double maxError=0;
+        for(int face=0;face<6;face++)for(boolean patched:new boolean[]{false,true}) {
+            // Both vertex modes avoid ordinary vertex-light interpolation; fragment path remains real ordinary/patched.
+            String geometry=vertex.replace("#version 460 core","#version 460 core\n#define PATCHED_SHADER\n");
+            String fragment=ShaderLoader.parse("voxy:lod/gl46/quads.frag");
+            fragment=fragment.replace("#version 460 core","#version 460 core\n#define TRANSLUCENT\n"+(patched?"#define PATCHED_SHADER\n":"")+"#define UP_FACE_TINT 1.0\n#define DOWN_FACE_TINT 1.0\n#define X_AXIS_FACE_TINT 1.0\n#define Z_AXIS_FACE_TINT 1.0\n#define NO_SHADE_FACE_TINT 1.0\n");
+            fragment=fragment.replace("layout(location = 0) in flat uvec4 interData;","layout(location=10)in vec3 waterTint;layout(location=11)flat in uint waterValid;\nlayout(location = 0) in flat uvec4 interData;")
+                    .replace("colour *= uint2vec4RGBA(interData.z).yzwx;","colour *= waterValid==255u?vec4(waterTint,1):uint2vec4RGBA(interData.z).yzwx;")
+                    .replace("tint = uint2vec4RGBA(interData.z).yzwx;","tint = waterValid==255u?vec4(waterTint,1):uint2vec4RGBA(interData.z).yzwx;");
+            if(patched)fragment=fragment.replace("void voxy_emitFragment(VoxyFragmentParameters parameters);","layout(location=0)out vec4 actual;void voxy_emitFragment(VoxyFragmentParameters p){actual=p.sampledColour*p.tinting;}");
+            var shader=Shader.make().addSource(ShaderType.VERTEX,geometry).addSource(ShaderType.FRAGMENT,fragment).compile();
+            shader.bind();glUniform1f(glGetUniformLocation(shader.id(),"distantRadiusSquared"),-1);
+            int axis=face>>1;
+            // Map actual face plane XZ/XY/YZ to screen tiles; collapse only its fixed normal coordinate.
+            float[] m=new float[24];m[15]=1;m[12]=-1;m[13]=-1;
+            if(axis==0){m[0]=.25f;m[9]=1;}else if(axis==1){m[0]=.25f;m[5]=1;}else{m[4]=.25f;m[9]=1;}
+            glNamedBufferData(buffers[3],m,GL_STREAM_DRAW);
+            long[] quads=new long[15];
+            for(int tile=0;tile<4;tile++) {
+                int start=tile<2?5:13;int local=tile&1;
+                long position=axis==2?((long)tile<<16):((long)tile<<21);
+                quads[start+local]=face|position;
+            }
+            glNamedBufferData(buffers[0],quads,GL_STATIC_DRAW);
+            for(int tintMode:new int[]{0,1,2})for(boolean gray:new boolean[]{false,true}) {
+                int[] model=new int[16];java.util.Arrays.fill(model,0,6,0xF0F0|(tintMode<<24));model[7]=-1;
+                glNamedBufferData(models,model,GL_STREAM_DRAW);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,3,models);
+                float[] texel=gray?new float[]{.5f,.5f,.5f,.35f}:new float[]{.2f,.4f,.6f,.35f};glTextureSubImage2D(atlas,0,0,0,1,1,GL_RGBA,GL_FLOAT,texel);
+                float[] first=draw(indirect,texture,false),second=draw(indirect,texture,true);
+                if(!java.util.Arrays.equals(first,second))throw new AssertionError("Joint production draw order changed image");
+                for(int tile=0;tile<4;tile++)for(int y=0;y<9;y++)for(int x=0;x<9;x++)for(int c=0;c<4;c++) {
+                    boolean tint=tintMode==2||(tintMode==1&&gray);double u=(x+.5)/9,v=(y+.5)/9;
+                    // epsilon expands low edge by 0.00005, shifting the interpolated logical mask slightly.
+                    u=(u+.00005)/1.00005;v=(v+.00005)/1.00005;
+                    double multiplier=c==3?1:tile==0?(c==0?u:c==1?v:0):tile==1?1:tile==2?(c==1?1:0):1-Math.abs(1-u-v);
+                    double expected=texel[c]*(tint?multiplier:1);
+                    double error=Math.abs(first[(y*36+tile*9+x)*4+c]-expected);maxError=Math.max(maxError,error);
+                    if(error>1e-4)throw new AssertionError("Joint actual vertex/sidecar/fragment mismatch face="+face+" tile="+tile+" channel="+c+" mode="+tintMode+" actual="+first[(y*36+tile*9+x)*4+c]+" expected="+expected+" glError="+glGetError());
+                }
+                cases++;
+            }
+            shader.free();
+        }
+        for(int buffer:buffers)glDeleteBuffers(buffer);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,6,0);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,7,0);
+        System.out.println("JOINT_GEOMETRY_TINT_FRAGMENT_PASS cases="+cases+" sixFace realVertex/sidecar/realFragment ordinary/patched sorting alpha doTint max="+maxError+" PhotonCallbackUnverified");
+    }
     static float[] draw(int indirect,int texture,boolean reverse) {
         // Elements: count, instance count, first index, base vertex, base instance.
         int[] order=reverse?new int[]{1,0}:new int[]{0,1};
@@ -167,6 +230,7 @@ public final class WaterTintGpuPrototype {
             }
             actual.free();
         }
+        jointDraw(framebuffer,texture,indirect,indices,vao,colourBuffer,atlas,models);
         glDeleteTextures(atlas);glDeleteBuffers(models);
         glBindFramebuffer(GL_FRAMEBUFFER,0);glBindVertexArray(0);glUseProgram(0);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,0);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,0);
