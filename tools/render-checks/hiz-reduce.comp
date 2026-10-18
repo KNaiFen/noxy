@@ -1,0 +1,16 @@
+#version 450 core
+layout(local_size_x=8, local_size_y=8) in;
+layout(binding=0, r32f) readonly uniform image2D sourceDepth;
+layout(binding=1, r32f) writeonly uniform image2D targetDepth;
+layout(location=0) uniform bool reverseZ;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(targetDepth)))) return;
+    ivec2 last = imageSize(sourceDepth) - 1;
+    float value = reverseZ ? 1.0 : 0.0;
+    for (int y=0; y<2; y++) for (int x=0; x<2; x++) {
+        float sampleDepth = imageLoad(sourceDepth, min(p*2+ivec2(x,y), last)).r;
+        value = reverseZ ? min(value, sampleDepth) : max(value, sampleDepth);
+    }
+    imageStore(targetDepth, p, vec4(value));
+}
