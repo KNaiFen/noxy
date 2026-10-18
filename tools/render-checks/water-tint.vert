@@ -10,7 +10,9 @@ void main() {
     uint localQuad=quad-section.y;
     uint corner=uint(gl_VertexID)&3u;
     uvec4 data=colours[section.x+localQuad];
-    vec4 rgba=unpackUnorm4x8(data[corner]);
+    // Production corners are binary (x=bit1,y=bit0), while this tile uses perimeter order.
+    uint productionCorner=uint[](0u,2u,3u,1u)[corner];
+    vec4 rgba=unpackUnorm4x8(data[productionCorner]);
     tint=rgba.rgb;
     valid=(data.x>>24)&(data.y>>24)&(data.z>>24)&(data.w>>24);
     vec2 p=vec2[](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,1))[corner];

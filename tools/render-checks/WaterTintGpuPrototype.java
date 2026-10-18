@@ -45,10 +45,10 @@ public final class WaterTintGpuPrototype {
         if(glGetProgrami(program,GL_LINK_STATUS)==0)throw new AssertionError(glGetProgramInfoLog(program));
         glDeleteShader(vertex);glDeleteShader(fragment);glUseProgram(program);
         // Section 0: gradient + nonwater. Section 1: constant green + saddle counterexample.
-        int[] colours={rgba(0,0,0),rgba(255,0,0),rgba(255,255,0),rgba(0,255,0),
+        int[] colours={rgba(0,0,0),rgba(0,255,0),rgba(255,0,0),rgba(255,255,0),
                 0,0,0,0,
                 rgba(0,255,0),rgba(0,255,0),rgba(0,255,0),rgba(0,255,0),
-                rgba(0,0,0),rgba(255,255,255),rgba(0,0,0),rgba(255,255,255)};
+                rgba(0,0,0),rgba(255,255,255),rgba(255,255,255),rgba(0,0,0)};
         int colourBuffer=glCreateBuffers(),metadata=glCreateBuffers(),indices=glCreateBuffers(),indirect=glCreateBuffers();
         glNamedBufferData(colourBuffer,colours,GL_STATIC_DRAW);
         glNamedBufferData(metadata,new int[]{0,5,0,0,2,13,2,0},GL_STATIC_DRAW);
