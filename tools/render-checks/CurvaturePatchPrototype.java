@@ -9,6 +9,33 @@ public final class CurvaturePatchPrototype {
     record Line(int axis,int fixedA,int fixedB) {}
     record Edge(Line line,int start,int end) {}
     record Triangle(CurvatureGeometryPrototype.Point a,CurvatureGeometryPrototype.Point b,CurvatureGeometryPrototype.Point c) {}
+    // One triangle = original packed-quad id + six u32 section-local fixed128 plane coordinates (28B).
+    // No UNORM or per-quad normalization. Normal plane remains the original quad/model's responsibility.
+    static int fixed128(double value) {
+        double scaled=value*128;
+        if(scaled!=Math.rint(scaled)||scaled<0||scaled>65536)throw new IllegalArgumentException("Outside exact section-local lattice");
+        return (int)scaled;
+    }
+    static int[] encode(Triangle triangle,Face face,int quadId,int baseU,int baseV) {
+        int[] encoded=new int[7];encoded[0]=quadId;int offset=1;
+        for(var p:List.of(triangle.a,triangle.b,triangle.c)) {
+            double u=face.normal==0?p.y():p.x(),v=face.normal==2?p.y():p.z();
+            encoded[offset++]=fixed128(u-baseU);encoded[offset++]=fixed128(v-baseV);
+        }
+        return encoded;
+    }
+    static double decodeCoordinate(int local,int base,int cameraBase) {
+        // Integer camera-relative sum first, then one float conversion/divide: identical world points round identically.
+        return (float)(((long)base-cameraBase)*128+Integer.toUnsignedLong(local))/128f;
+    }
+    static void roundtrip(Triangle triangle,Face face) {
+        int baseU=face.u0,baseV=face.v0;int[] encoded=encode(triangle,face,123,baseU,baseV);int offset=1;
+        for(var p:List.of(triangle.a,triangle.b,triangle.c)) {
+            double u=face.normal==0?p.y():p.x(),v=face.normal==2?p.y():p.z();
+            if(decodeCoordinate(encoded[offset++],baseU,0)!=u||decodeCoordinate(encoded[offset++],baseV,0)!=v)
+                throw new AssertionError("Actual patch triangle lattice roundtrip");
+        }
+    }
     record Face(int normal,int fixed,int u0,int u1,int v0,int v1) {
         CurvatureGeometryPrototype.Point point(double u,double v) {
             return switch(normal) {
@@ -102,6 +129,7 @@ public final class CurvaturePatchPrototype {
                     var mesh=patch.mesh(f);triangles+=mesh.size();
                     double area=0;
                     for(var triangle:mesh) {
+                        roundtrip(triangle,f);
                         var a=triangle.a;var b=triangle.b;var c=triangle.c;
                         double crossX=(b.y()-a.y())*(c.z()-a.z())-(b.z()-a.z())*(c.y()-a.y());
                         double crossY=(b.z()-a.z())*(c.x()-a.x())-(b.x()-a.x())*(c.z()-a.z());
@@ -139,8 +167,14 @@ public final class CurvaturePatchPrototype {
             }
         }
         if(maxFanError>16.0*16/snapshot.radius()+1e-10)throw new AssertionError("Fan diameter curvature bound");
+        // A shared world edge at 512 has distinct local codes 65536 and 0, yet decodes identically across sections.
+        if(fixed128(512)!=65536||decodeCoordinate(65536,0,-512)!=decodeCoordinate(0,512,-512))throw new AssertionError("Cross-section endpoint exactness");
+        if(decodeCoordinate(fixed128(1.0/64),0,0)!=1.0/64)throw new AssertionError("Model 1/64 fraction");
+        boolean epsilonRejected=false;try{fixed128(-.00005);}catch(IllegalArgumentException expected){epsilonRejected=true;}
+        if(!epsilonRejected)throw new AssertionError("Model epsilon must not silently quantize");
         System.out.println("PATCH_PASS cases="+cases+" maxTriangles="+maxTriangles+" long4096x16Triangles="+longTriangles);
         System.out.println("ERROR fanMaxBlocks="+maxFanError+" step16ConservativeBound="+(256.0/snapshot.radius()));
+        System.out.println("ENCODING_PASS actual triangles exact fixed128; crossSection65536/0 identical; stride28B triangles64=1792B; epsilon unsupported rather than dropped");
         System.out.println("LIMIT frozen complete finite patch; late neighbour requires new shared version; rotated/noninteger object seams and production lifecycle unverified");
     }
 }
