@@ -4,6 +4,7 @@ import java.lang.Math;
 import org.joml.*;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
+import me.cortex.voxy.client.core.gl.shader.ShaderLoader;
 import static org.lwjgl.opengl.GL46C.*;
 
 /** Actual finite patch triangles against unit geometry; tool shaders, not production rendering. */
@@ -13,6 +14,84 @@ public final class CurvaturePatchGpuPrototype {
     static int shader(int type,String source) {
         int shader=glCreateShader(type);glShaderSource(shader,source);glCompileShader(shader);
         if(glGetShaderi(shader,GL_COMPILE_STATUS)==0)throw new AssertionError(glGetShaderInfoLog(shader));return shader;
+    }
+    static void encodedShaders() {
+        String decoder="""
+            layout(binding=8,std430)readonly buffer TriangleSidecar{uint triangleWords[];};
+            layout(location=6)uniform int bendEnabled;
+            out vec3 capturedPoint;out vec4 capturedPosition;
+            vec3 sidecarPoint(){
+                uint tri=uint(gl_VertexID)/3u,corner=uint(gl_VertexID)%3u,word=tri*7u;
+                Quad raw=quadData[triangleWords[word]];QuadData q;
+                setupQuad(q,raw,positionBuffer[gl_BaseInstance],false);
+                uint axis=extractFace(raw)>>1;vec3 local=extractPos(raw)*q.lodScale;
+                vec2 minimum=axis==0u?local.xz:axis==1u?local.xy:local.yz;
+                vec2 uv=vec2(triangleWords[word+1u+corner*2u],triangleWords[word+2u+corner*2u])/128.0;
+                // Preserve getFaceSize's actual min-only expansion, applied only at the original quad boundary.
+                vec2 expansion=vec2(equal(uv,minimum))*(0.00005*q.lodScale);
+                ivec3 base=(getLoDPosition(positionBuffer[gl_BaseInstance])<<getLoDLevel(positionBuffer[gl_BaseInstance]))-baseSectionPos;
+                vec3 p=q.basePoint;
+                ivec2 localFixed=ivec2(triangleWords[word+1u+corner*2u],triangleWords[word+2u+corner*2u]);
+                if(axis==0u)p.xz=vec2(base.xz*4096+localFixed)/128.0-expansion;
+                else if(axis==1u)p.xy=vec2(base.xy*4096+localFixed)/128.0-expansion;
+                else p.yz=vec2(base.yz*4096+localFixed)/128.0-expansion;
+                return p;
+            }
+            vec4 projectedPoint(vec3 p){if(bendEnabled!=0){float d=max(length(p.xz)-64.0,0.0);p.y-=d*d/8192.0;}return MVP*vec4(p,1);}
+            """;
+        int[] buffers=new int[6];for(int i=0;i<buffers.length;i++)buffers[i]=glCreateBuffers();
+        int vao=glCreateVertexArrays();glBindVertexArray(vao);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,buffers[0]);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,3,buffers[1]);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,4,buffers[2]);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,5,buffers[3]);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,8,buffers[4]);glBindBufferBase(GL_UNIFORM_BUFFER,0,buffers[5]);
+        int[] model=new int[16];java.util.Arrays.fill(model,0,6,0xF0F0);model[7]=-1;
+        glNamedBufferData(buffers[1],model,GL_STATIC_DRAW);glNamedBufferData(buffers[2],new int[]{-1},GL_STATIC_DRAW);
+        int feedback=glCreateBuffers(),depth=glCreateTextures(GL_TEXTURE_2D),framebuffer=glCreateFramebuffers();
+        glTextureStorage2D(depth,1,GL_DEPTH_COMPONENT32F,32,32);glNamedFramebufferTexture(framebuffer,GL_DEPTH_ATTACHMENT,depth,0);glNamedFramebufferDrawBuffer(framebuffer,GL_NONE);glNamedFramebufferReadBuffer(framebuffer,GL_NONE);
+        int cases=0;double maxError=0;float maxExpansion=0;
+        for(int lod:new int[]{0,4})for(int face=0;face<6;face++)for(boolean bend:new boolean[]{false,true}) {
+            int scale=1<<lod,axis=face>>1;int u0=(axis==2?4:3)*scale,v0=(axis==1?4:5)*scale;
+            var f=new CurvaturePatchPrototype.Face(axis==0?1:axis==1?2:0,(axis==0?4:axis==1?5:3)*scale+(face&1)*scale,u0,u0+16*scale,v0,v0+16*scale);
+            var patch=new CurvaturePatchPrototype.Patch(4*scale,List.of(f));var triangles=patch.mesh(f);int[] words=new int[triangles.size()*7];int offset=0;
+            for(var triangle:triangles){var encoded=CurvaturePatchPrototype.encode(triangle,f,0,0,0);System.arraycopy(encoded,0,words,offset,7);offset+=7;}
+            glNamedBufferData(buffers[4],words,GL_STATIC_DRAW);glNamedBufferData(buffers[0],new long[]{face|(15L<<3)|(15L<<7)|(3L<<21)|(4L<<16)|(5L<<11)},GL_STATIC_DRAW);
+            // Negative world section, with camera integer base chosen to cancel it before float conversion.
+            int sx=-3,sy=-2,sz=-5;int a=(lod<<28)|((sy&255)<<20)|((sz>>>4)&0xFFFFF),b=((sx&0xFFFFFF)<<4)|((sz&15)<<28);
+            glNamedBufferData(buffers[3],new int[]{a,b},GL_STATIC_DRAW);
+            float[] scene=new float[24];float projection=2f/(16*scale);
+            if(axis==0){scene[0]=projection;scene[9]=projection;}else if(axis==1){scene[0]=projection;scene[5]=projection;}else{scene[4]=projection;scene[9]=projection;}
+            scene[12]=-1-u0*projection;scene[13]=-1-v0*projection;scene[15]=1;
+            scene[16]=Float.intBitsToFloat(sx*scale);scene[17]=Float.intBitsToFloat(sy*scale);scene[18]=Float.intBitsToFloat(sz*scale);glNamedBufferData(buffers[5],scene,GL_STREAM_DRAW);
+            float[][] captures=new float[2][],images=new float[2][];
+            for(int mode=0;mode<2;mode++) {
+                String source=ShaderLoader.parse(mode==0?"voxy:lod/gl46/quads3.vert":"voxy:shadow/depth.vert");
+                if(mode==1)source=source.replace("#define SECTION_METADATA_BUFFER_BINDING 2","#define POSITION_SCRATCH_BINDING 5");
+                source=source.replace("#version 460 core","#version 460 core\n#define PATCHED_SHADER\n");
+                String early="vec3 p=sidecarPoint();capturedPoint=p;capturedPosition=projectedPoint(p);gl_Position=capturedPosition;"+(mode==1?"shadow_point=p;inward=vec3(0);":"")+"return;";
+                // Shadow's original unreachable setup still needs its source symbols; replace only that lookup.
+                if(mode==1)source=source.replace("extractRawPos(sectionData[gl_BaseInstance])","positionBuffer[gl_BaseInstance]");
+                source=source.replace("void main() {",decoder+"\nvoid main() {"+early);
+                int vertex=shader(GL_VERTEX_SHADER,source),fragment=shader(GL_FRAGMENT_SHADER,mode==0?"#version 460 core\nvoid main(){}":ShaderLoader.parse("voxy:shadow/depth.frag"));
+                int program=glCreateProgram();glAttachShader(program,vertex);glAttachShader(program,fragment);glTransformFeedbackVaryings(program,new CharSequence[]{"capturedPoint","capturedPosition"},GL_INTERLEAVED_ATTRIBS);glLinkProgram(program);
+                if(glGetProgrami(program,GL_LINK_STATUS)==0)throw new AssertionError(glGetProgramInfoLog(program));glDeleteShader(vertex);glDeleteShader(fragment);glUseProgram(program);glUniform1i(6,bend?1:0);if(mode==1)glUniform1i(0,0);
+                int count=triangles.size()*3;glNamedBufferData(feedback,(long)count*7*4,GL_STREAM_READ);glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER,0,feedback);
+                glEnable(GL_RASTERIZER_DISCARD);glBeginTransformFeedback(GL_TRIANGLES);glDrawArrays(GL_TRIANGLES,0,count);glEndTransformFeedback();glDisable(GL_RASTERIZER_DISCARD);
+                captures[mode]=new float[count*7];glGetNamedBufferSubData(feedback,0,captures[mode]);
+                glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,32,32);glClearBufferfv(GL_DEPTH,0,new float[]{1});glEnable(GL_DEPTH_TEST);glDepthFunc(GL_ALWAYS);glDrawArrays(GL_TRIANGLES,0,count);
+                images[mode]=new float[1024];glGetTextureImage(depth,0,GL_DEPTH_COMPONENT,GL_FLOAT,images[mode]);glDeleteProgram(program);
+                int covered=0;for(float value:images[mode])if(value<1)covered++;if(covered==0)throw new AssertionError("Sidecar decoder raster fixture empty");
+            }
+            if(!java.util.Arrays.equals(captures[0],captures[1])||!java.util.Arrays.equals(images[0],images[1]))throw new AssertionError("Ordinary/shadow sidecar decoder differs");
+            int vertexIndex=0;
+            for(var triangle:triangles)for(var point:List.of(triangle.a(),triangle.b(),triangle.c())) {
+                double[] expected={point.x(),point.y(),point.z()};int uAxis=axis==2?1:0,vAxis=axis==0?2:axis==1?1:2;
+                if(expected[uAxis]==u0)expected[uAxis]-=.00005*scale;if(expected[vAxis]==v0)expected[vAxis]-=.00005*scale;
+                for(int c=0;c<3;c++){double error=Math.abs(captures[0][vertexIndex*7+c]-expected[c]);maxError=Math.max(maxError,error);if(error>2e-5)throw new AssertionError("Sidecar full cube EPS decode");}
+                maxExpansion=Math.max(maxExpansion,.00005f*scale);vertexIndex++;
+            }
+            cases++;
+        }
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER,0,0);for(int buffer:buffers)glDeleteBuffers(buffer);glDeleteBuffers(feedback);glDeleteTextures(depth);glDeleteFramebuffers(framebuffer);glDeleteVertexArrays(vao);
+        System.out.println("SIDECAR_DUAL_SHADER_PASS cases="+cases+" stride28 fixed128 actual TF/depth identical maxCpuError="+maxError+" maxMinEdgeExpansion="+maxExpansion+" fullCubeOnly=true");
     }
     static Image draw(int step,List<CurvaturePatchPrototype.Face> faces,int vbo,int framebuffer,int colour,int depth,Matrix4f vp,float cx,float cz,boolean enabled) {
         var patch=new CurvaturePatchPrototype.Patch(step,faces);
@@ -124,6 +203,7 @@ public final class CurvaturePatchGpuPrototype {
             if(caseCovered<100)throw new AssertionError("Insufficient raster samples");covered+=caseCovered;cases++;
         }
         glBindFramebuffer(GL_FRAMEBUFFER,0);glBindVertexArray(0);glUseProgram(0);glDeleteFramebuffers(framebuffer);glDeleteTextures(colour);glDeleteTextures(depth);glDeleteBuffers(vbo);glDeleteVertexArrays(vao);glDeleteProgram(program);
+        encodedShaders();
         int error=glGetError();if(error!=GL_NO_ERROR)throw new AssertionError("GL error "+error);GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
         System.out.println("PATCH_RASTER_PASS cases="+cases+" covered="+covered+" interior="+interior+" interiorGaps=0 silhouetteMaskChanges="+maskChanges);
         System.out.println("ERROR inversePositionMaxBlocks="+maxReconstruction+" sameRayReferenceDistanceMax="+maxReferenceDifference+" verticalBound="+(256.0/4096)+" numericalAllowance=.002");
