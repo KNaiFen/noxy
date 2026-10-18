@@ -105,6 +105,15 @@ public final class CurvatureCasterPrototype {
         float maximumChord=0;
         for(int i=0;i<1024;i++)maximumChord=Math.max(maximumChord,Math.abs(unitMaps[0][i]-result[1][i])*128);
         if(maximumChord<.1)throw new AssertionError("Greedy triangle error negative control missing");
+        // Repeat caster generation at a translated curve origin; receiver uses that frozen snapshot.
+        glNamedBufferSubData(buffers[4],80,new float[]{8,0,0});
+        glNamedFramebufferTexture(fbo,GL_DEPTH_ATTACHMENT,maps[0],0);glBindFramebuffer(GL_FRAMEBUFFER,fbo);glViewport(0,0,32,32);
+        shader.bind();glUniform1i(0,0);glUniform1f(1,1f/128);glUniform1f(2,0);glBindVertexArray(vao);
+        glEnable(GL_DEPTH_TEST);glDepthFunc(GL_ALWAYS);glClearTexImage(maps[0],0,GL_DEPTH_COMPONENT,GL_FLOAT,new float[]{1});
+        glDrawElementsInstancedBaseVertexBaseInstance(GL_TRIANGLES,unitIndices.length,GL_UNSIGNED_INT,0,1,0,0);
+        glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);float[] moved=new float[1024];glGetTextureImage(maps[0],0,GL_DEPTH_COMPONENT,GL_FLOAT,moved);
+        int movedPixels=0;for(int i=0;i<1024;i++)if(Math.abs(moved[i]-unitMaps[0][i])>1e-6)movedPixels++;
+        if(movedPixels==0)throw new AssertionError("Curve origin movement did not alter caster map");
         for(int map:maps)glDeleteTextures(map);glDeleteBuffers(index);glDeleteVertexArrays(vao);
         sample.free();glDeleteTextures(output);glDeleteFramebuffers(receiverFbo);
         for(int buffer:buffers)glDeleteBuffers(buffer);glDeleteTextures(depth);glDeleteFramebuffers(fbo);shader.free();
@@ -113,6 +122,7 @@ public final class CurvatureCasterPrototype {
         System.out.println("CURVATURE_CASTER_PASS actual shadow shaders covered="+covered+" changed="+changed);
         System.out.println("PHOTON_RECEIVER_PROBE changed="+receiverChanges+"/33 cpuMaxError="+maxReceiverError);
         System.out.println("THREE_TARGET_REFERENCE_PASS same snapshot maps; greedyVsUnitMaxBlocks="+maximumChord);
+        System.out.println("MOVED_CURVE_ORIGIN_PASS changedPixels="+movedPixels);
         System.out.println("NOT_VALIDATED real cascade ranges, moving snapshot history, original mask partition, patch integration");
     }
 }
