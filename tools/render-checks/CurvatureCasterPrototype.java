@@ -1,0 +1,93 @@
+import me.cortex.voxy.client.core.gl.shader.Shader;
+import me.cortex.voxy.client.core.gl.shader.ShaderType;
+import me.cortex.voxy.client.core.gl.GlVertexArray;
+import org.lwjgl.glfw.GLFW;
+import org.lwjgl.opengl.GL;
+import org.joml.Matrix4f;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import static org.lwjgl.opengl.GL46C.*;
+
+/** Executes the real shadow caster vertex/fragment with controlled curvature injection only in this tool. */
+public final class CurvatureCasterPrototype {
+    public static void main(String[] args)throws Exception {
+        if(!GLFW.glfwInit())throw new AssertionError("GLFW");
+        GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
+        GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR,4);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR,6);
+        long window=GLFW.glfwCreateWindow(32,32,"Curved caster",0,0);
+        if(window==0)throw new AssertionError("GL context");GLFW.glfwMakeContextCurrent(window);GL.createCapabilities();
+        String bend="vec3 bendPoint(vec3 p){vec3 q=p-cameraSubPos;float d=max(length(q.xz)-protectedRadius,0.0);p.y-=d*d*inverseRadius;return p;}\n";
+        var shader=Shader.make()
+                .add(ShaderType.VERTEX,"voxy:shadow/depth.vert")
+                .add(ShaderType.FRAGMENT,"voxy:shadow/depth.frag")
+                .replace("void main() {","layout(location=1)uniform float inverseRadius;layout(location=2)uniform float protectedRadius;\n"+bend+"void main() {")
+                .replace("MVP * vec4(shadow_point, 1)","MVP * vec4(bendPoint(shadow_point), 1)")
+                .compile();
+        // Horizontal upper face at y=1, spanning x/z=0..16; production packed quad/model/section data.
+        int[] buffers=new int[5];for(int i=0;i<buffers.length;i++)buffers[i]=glCreateBuffers();
+        long quad=1L|(15L<<3)|(15L<<7);
+        glNamedBufferData(buffers[0],new long[]{quad},GL_STATIC_DRAW);
+        glNamedBufferData(buffers[1],new int[8],GL_STATIC_DRAW);
+        int[] model=new int[16];java.util.Arrays.fill(model,0,6,0xF0F0);model[7]=-1;
+        glNamedBufferData(buffers[2],model,GL_STATIC_DRAW);
+        glNamedBufferData(buffers[3],new int[]{-1},GL_STATIC_DRAW);
+        var matrix=new Matrix4f().ortho(0,16,-16,0,-64,64).rotateX((float)Math.PI/2);
+        float[] uniform=new float[24];matrix.get(uniform);
+        glNamedBufferData(buffers[4],uniform,GL_DYNAMIC_DRAW);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,buffers[0]);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,2,buffers[1]);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,3,buffers[2]);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,4,buffers[3]);
+        glBindBufferBase(GL_UNIFORM_BUFFER,0,buffers[4]);
+        int depth=glCreateTextures(GL_TEXTURE_2D);glTextureStorage2D(depth,1,GL_DEPTH_COMPONENT32F,32,32);
+        int fbo=glCreateFramebuffers();glNamedFramebufferTexture(fbo,GL_DEPTH_ATTACHMENT,depth,0);
+        glNamedFramebufferDrawBuffer(fbo,GL_NONE);glNamedFramebufferReadBuffer(fbo,GL_NONE);
+        glBindFramebuffer(GL_FRAMEBUFFER,fbo);glViewport(0,0,32,32);glBindVertexArray(GlVertexArray.STATIC_VAO);
+        glDisable(GL_CULL_FACE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_ALWAYS);shader.bind();glUniform1i(0,0);glUniform1f(2,0);
+        float[][] result=new float[2][32*32];
+        for(int mode=0;mode<2;mode++) {
+            glClearTexImage(depth,0,GL_DEPTH_COMPONENT,GL_FLOAT,new float[]{1});
+            glUniform1f(1,mode==0?0:1f/128);
+            glDrawArraysInstancedBaseInstance(GL_TRIANGLE_STRIP,0,4,1,0);
+            glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);glGetTextureImage(depth,0,GL_DEPTH_COMPONENT,GL_FLOAT,result[mode]);
+        }
+        int changed=0,covered=0;
+        for(int i=0;i<result[0].length;i++)if(result[0][i]<1) {covered++;if(Math.abs(result[0][i]-result[1][i])>1e-5)changed++;}
+        if(covered==0||changed==0)throw new AssertionError("Caster did not bend: "+covered+"/"+changed);
+        Path photon=Path.of(System.getenv("PHOTON_ROOT"));
+        String receiver=Files.readString(photon.resolve("shaders/include/lighting/shadows/lod.glsl"))
+                .replace("#include \"/include/misc/noxy_compat.glsl\"",Files.readString(photon.resolve("shaders/include/misc/noxy_compat.glsl")));
+        var sample=Shader.make()
+                .addSource(ShaderType.VERTEX,"#version 460 core\nvoid main(){vec2 p=vec2[](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,1))[gl_VertexID];gl_Position=vec4(p*2-1,0,1);}")
+                .addSource(ShaderType.FRAGMENT,"#version 460 core\n#define NOXY\n#define NOXY_TERRAIN_SHADOWS\n#define LOD_SHADOW\n#define SHADOW\n#define WORLD_OVERWORLD\n#define LOD_SHADOW_BLEND_WIDTH 32.0\n#define LOD_SHADOW_DEBUG 0\n"+receiver
+                        +"\nuniform float receiverInverseRadius;uniform float receiverY;layout(location=0)out float result;void main(){vec3 p=vec3(8,receiverY,8);float d=length(p.xz);p.y-=d*d*receiverInverseRadius;result=sample_lod_shadow(vx_lod_shadow_tex,vx_lod_shadow_matrix,vx_lod_shadow_params,p,vec3(0),16.0);}")
+                .compile();
+        int output=glCreateTextures(GL_TEXTURE_2D);glTextureStorage2D(output,1,GL_R32F,1,1);
+        int receiverFbo=glCreateFramebuffers();glNamedFramebufferTexture(receiverFbo,GL_COLOR_ATTACHMENT0,output,0);
+        glTextureParameteri(depth,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTextureParameteri(depth,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glTextureParameteri(depth,GL_TEXTURE_COMPARE_MODE,GL_NONE);glTextureParameteri(depth,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTextureParameteri(depth,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        sample.bind();glUniformMatrix4fv(glGetUniformLocation(sample.id(),"vx_lod_shadow_matrix"),false,matrix.get(new float[16]));
+        glUniform3f(glGetUniformLocation(sample.id(),"vx_lod_shadow_params"),.5f,32,64);
+        glUniform1f(glGetUniformLocation(sample.id(),"receiverY"),.5f);
+        glBindFramebuffer(GL_FRAMEBUFFER,receiverFbo);glViewport(0,0,1,1);glDisable(GL_DEPTH_TEST);
+        glBindTextureUnit(0,depth);glBindSampler(0,0);
+        float[] visibility=new float[2];int receiverChanges=0;float maxReceiverError=0;
+        for(int y=-16;y<=16;y++)for(int mode=0;mode<2;mode++) {
+            glUniform1f(glGetUniformLocation(sample.id(),"receiverY"),y/4f);
+            glUniform1f(glGetUniformLocation(sample.id(),"receiverInverseRadius"),mode==0?0:1f/128);
+            glDrawArrays(GL_TRIANGLE_FAN,0,4);float[] pixel=new float[1];glReadPixels(0,0,1,1,GL_RED,GL_FLOAT,pixel);visibility[mode]=pixel[0];
+            var clip=matrix.transform(new org.joml.Vector4f(8,y/4f-(mode==0?0:1),8,1));
+            float reference=clip.z*.5f+.5f-.0625f/128;
+            float expected=0;for(int py=15;py<=16;py++)for(int px=15;px<=16;px++)expected+=result[1][py*32+px]>=reference?.25f:0;
+            maxReceiverError=Math.max(maxReceiverError,Math.abs(pixel[0]-expected));
+            if(Math.abs(pixel[0]-expected)>1e-5)throw new AssertionError("Photon receiver CPU comparison differs "+pixel[0]+"/"+expected);
+            if(mode==1&&visibility[0]!=visibility[1])receiverChanges++;
+        }
+        if(receiverChanges==0)throw new AssertionError("Receiver curvature negative control did not change visibility");
+        sample.free();glDeleteTextures(output);glDeleteFramebuffers(receiverFbo);
+        for(int buffer:buffers)glDeleteBuffers(buffer);glDeleteTextures(depth);glDeleteFramebuffers(fbo);shader.free();
+        if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");
+        GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
+        System.out.println("CURVATURE_CASTER_PASS actual shadow shaders covered="+covered+" changed="+changed);
+        System.out.println("PHOTON_RECEIVER_PROBE changed="+receiverChanges+"/33 cpuMaxError="+maxReceiverError);
+        System.out.println("NOT_VALIDATED three targets, tessellation, history, original mask partition");
+    }
+}
