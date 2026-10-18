@@ -86,13 +86,38 @@ public final class ComputeHiZPrototype {
             previous=result;
         }
     }
-    static long[] quantization(HiZBuffer raster,Shader initial,int framebuffer,int source,int target,int sw,int sh,boolean reverse) {
+    static long[] quantization(HiZBuffer raster,Shader initial,int framebuffer,int source,int target,int sw,int sh,boolean reverse,boolean preserveD24) {
         raster.buildMipChain(source,sw,sh);
         int width=Integer.highestOneBit(sw),height=Integer.highestOneBit(sh);
         build(initial,framebuffer,source,target,width,height,reverse);
+        if(preserveD24) {
+            // Copy exactly the production base-level D24 samples on GPU, then reduce in R32F.
+            glNamedFramebufferTexture(framebuffer,GL_COLOR_ATTACHMENT0,target,0);
+            glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,width,height);
+            glBindTextureUnit(0,raster.getHizTextureId());glBindSampler(0,0);
+            glUseProgram(copyProgram);glUniform1i(0,0);glBindVertexArray(GlVertexArray.STATIC_VAO);
+            glDisable(GL_DEPTH_TEST);glDrawArrays(GL_TRIANGLE_FAN,0,4);
+            glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT|GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            glUseProgram(compute);glUniform1i(0,reverse?1:0);
+            for(int level=1;level<levels(width,height);level++) {
+                int w=Math.max(1,width>>level),h=Math.max(1,height>>level);
+                glBindImageTexture(0,target,level-1,false,0,GL_READ_ONLY,GL_R32F);
+                glBindImageTexture(1,target,level,false,0,GL_WRITE_ONLY,GL_R32F);
+                glDispatchCompute((w+7)/8,(h+7)/8,1);glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            }
+            glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+        }
         long changes=0,extraCulls=0;
         for(int level=0;level<levels(width,height);level++) {
-            float[] before=read(raster.getHizTextureId(),level,width,height,GL_DEPTH_COMPONENT);
+            // Compare the actual sampler contract; D24 glGetTextureImage conversion can round differently.
+            int sampled=texture(Math.max(1,width>>level),Math.max(1,height>>level));
+            glNamedFramebufferTexture(framebuffer,GL_COLOR_ATTACHMENT0,sampled,0);
+            glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,Math.max(1,width>>level),Math.max(1,height>>level));
+            glBindTextureUnit(0,raster.getHizTextureId());glBindSampler(0,0);glUseProgram(copyProgram);
+            glUniform1i(0,level);glBindVertexArray(GlVertexArray.STATIC_VAO);glDisable(GL_DEPTH_TEST);
+            glDrawArrays(GL_TRIANGLE_FAN,0,4);glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);
+            float[] before=read(sampled,0,Math.max(1,width>>level),Math.max(1,height>>level),GL_RED);
+            glDeleteTextures(sampled);
             float[] after=read(target,level,width,height,GL_RED);
             for(int i=0;i<before.length;i++) {
                 // A receiver at the reference value detects a change in the inclusive depth decision.
@@ -108,6 +133,7 @@ public final class ComputeHiZPrototype {
         }
         return new long[]{changes,extraCulls};
     }
+    static int copyProgram;
     public static void main(String[] args)throws Exception {
         if(!GLFW.glfwInit())throw new AssertionError("GLFW");
         GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
@@ -122,6 +148,13 @@ public final class ComputeHiZPrototype {
         compute=glCreateProgram();glAttachShader(compute,shader);glLinkProgram(compute);
         if(glGetProgrami(compute,GL_LINK_STATUS)==0)throw new AssertionError(glGetProgramInfoLog(compute));
         glDeleteShader(shader);
+        int vertex=glCreateShader(GL_VERTEX_SHADER),fragment=glCreateShader(GL_FRAGMENT_SHADER);
+        glShaderSource(vertex,"#version 450\nvoid main(){vec2 p=vec2[](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,1))[gl_VertexID];gl_Position=vec4(p*2-1,0,1);}");
+        glShaderSource(fragment,"#version 450\nlayout(binding=0)uniform sampler2D sourceDepth;layout(location=0)uniform int level;layout(location=0)out float result;void main(){result=texelFetch(sourceDepth,ivec2(gl_FragCoord.xy),level).r;}");
+        glCompileShader(vertex);glCompileShader(fragment);
+        copyProgram=glCreateProgram();glAttachShader(copyProgram,vertex);glAttachShader(copyProgram,fragment);glLinkProgram(copyProgram);
+        if(glGetProgrami(copyProgram,GL_LINK_STATUS)==0)throw new AssertionError(glGetProgramInfoLog(copyProgram));
+        glDeleteShader(vertex);glDeleteShader(fragment);
         int framebuffer=glCreateFramebuffers(),cases=0;
         for(boolean reverse:new boolean[]{false,true}) {
             var properties=new RenderProperties(true,reverse,false);
@@ -163,7 +196,7 @@ public final class ComputeHiZPrototype {
             }
             initial.free();raster.free();glDeleteTextures(source);glDeleteTextures(target);
         }
-        long changedDecisions=0,extraCulls=0;
+        long changedDecisions=0,extraCulls=0,preservedChanges=0,preservedCulls=0;
         for(boolean reverse:new boolean[]{false,true}) {
             var properties=new RenderProperties(true,reverse,false);
             var raster=new HiZBuffer(properties,GL_DEPTH24_STENCIL8);
@@ -172,12 +205,15 @@ public final class ComputeHiZPrototype {
             int source=HiZCheck.source(17,9,reverse),target=texture(16,8);
             glTextureParameteri(source,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTextureParameteri(source,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
             glTextureParameteri(source,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTextureParameteri(source,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-            long[] differences=quantization(raster,initial,framebuffer,source,target,17,9,reverse);
+            long[] differences=quantization(raster,initial,framebuffer,source,target,17,9,reverse,false);
             changedDecisions+=differences[0];extraCulls+=differences[1];
+            differences=quantization(raster,initial,framebuffer,source,target,17,9,reverse,true);
+            preservedChanges+=differences[0];preservedCulls+=differences[1];
             initial.free();raster.free();glDeleteTextures(source);glDeleteTextures(target);
         }
         System.out.println("D24_BOUNDARY_DECISION_CHANGES="+changedDecisions+" extraCulls="+extraCulls+" (zero required before production)");
-        glDeleteFramebuffers(framebuffer);glDeleteProgram(compute);
+        System.out.println("D24_PRESERVED_BASE changes="+preservedChanges+" extraCulls="+preservedCulls+" (GPU base copy)");
+        glDeleteFramebuffers(framebuffer);glDeleteProgram(compute);glDeleteProgram(copyProgram);
         if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");
         GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
         System.out.println("COMPUTE_HIZ_PROTOTYPE_PASS cases="+cases+" all mip bits raster/CPU, forward/reverse, narrow, resize");
