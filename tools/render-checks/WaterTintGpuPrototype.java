@@ -4,6 +4,9 @@ import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import me.cortex.voxy.client.core.gl.shader.Shader;
 import me.cortex.voxy.client.core.gl.shader.ShaderType;
+import me.cortex.voxy.client.core.gl.shader.ShaderLoader;
+import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import static org.lwjgl.opengl.GL46C.*;
 
 /** Sidecar plus real Noxy fragment under controlled tint injection; Photon callback is not executed. */
@@ -16,6 +19,52 @@ public final class WaterTintGpuPrototype {
         return shader;
     }
     static int rgba(int r,int g,int b) { return r|(g<<8)|(b<<16)|0xFF000000; }
+    static void actualCorners() {
+        String source=ShaderLoader.parse("voxy:lod/gl46/quads3.vert");
+        if(!source.contains("void main() {")||!source.contains("(getQuadCornerPos(quad, cornerId));"))throw new AssertionError("Production vertex source changed");
+        source=source.replace("void main() {","out vec4 capturedClip;\nvoid main() {")
+                .replace("(getQuadCornerPos(quad, cornerId));","(getQuadCornerPos(quad, cornerId));\ncapturedClip=gl_Position;");
+        // PATCHED skips ordinary lighting work, without replacing setupQuad/getQuadCornerPos geometry.
+        source=source.replace("#version 460 core","#version 460 core\n#define PATCHED_SHADER\n");
+        int vertex=glCreateShader(GL_VERTEX_SHADER);glShaderSource(vertex,source);glCompileShader(vertex);
+        if(glGetShaderi(vertex,GL_COMPILE_STATUS)==0)throw new AssertionError(glGetShaderInfoLog(vertex));
+        int program=glCreateProgram();glAttachShader(program,vertex);glTransformFeedbackVaryings(program,new CharSequence[]{"capturedClip"},GL_INTERLEAVED_ATTRIBS);
+        glLinkProgram(program);if(glGetProgrami(program,GL_LINK_STATUS)==0)throw new AssertionError(glGetProgramInfoLog(program));glDeleteShader(vertex);glUseProgram(program);
+        int[] buffers=new int[5];for(int i=0;i<5;i++)buffers[i]=glCreateBuffers();
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,buffers[0]);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,3,buffers[1]);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,4,buffers[2]);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,5,buffers[3]);glBindBufferBase(GL_UNIFORM_BUFFER,0,buffers[4]);
+        int[] model=new int[16];java.util.Arrays.fill(model,0,6,0xF0F0);model[7]=-1;glNamedBufferData(buffers[1],model,GL_STATIC_DRAW);glNamedBufferData(buffers[2],new int[]{-1},GL_STATIC_DRAW);
+        int feedback=glCreateBuffers(),vao=glCreateVertexArrays();glNamedBufferData(feedback,64,GL_STREAM_READ);glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER,0,feedback);glBindVertexArray(vao);
+        double maxError=0;int cases=0;boolean[][] slots=new boolean[3][4];
+        for(int lod=0;lod<=4;lod++)for(int face=0;face<6;face++)for(int[] size:new int[][]{{1,1},{3,5},{16,16}})for(boolean project:new boolean[]{false,true}) {
+            int sx=-3,sy=-2,sz=-5,scale=1<<lod;
+            int a=(lod<<28)|((sy&255)<<20)|((sz>>>4)&0xFFFFF),b=((sx&0xFFFFFF)<<4)|((sz&15)<<28);
+            glNamedBufferData(buffers[3],new int[]{a,b},GL_STATIC_DRAW);
+            long quad=face|((long)(size[0]-1)<<3)|((long)(size[1]-1)<<7)|(3L<<21)|(4L<<16)|(5L<<11);
+            glNamedBufferData(buffers[0],new long[]{quad},GL_STATIC_DRAW);
+            var matrix=project?new Matrix4f().scaling(.0005f,.0007f,.0009f).translate(2,-3,4):new Matrix4f();
+            var inverse=new Matrix4f(matrix).invert();float[] scene=new float[24];matrix.get(scene);glNamedBufferData(buffers[4],scene,GL_STREAM_DRAW);
+            glEnable(GL_RASTERIZER_DISCARD);glBeginTransformFeedback(GL_POINTS);glDrawArraysInstancedBaseInstance(GL_POINTS,0,4,1,0);glEndTransformFeedback();glDisable(GL_RASTERIZER_DISCARD);
+            float[] captured=new float[16];glGetNamedBufferSubData(feedback,0,captured);
+            int axis=face>>1;
+            for(int corner=0;corner<4;corner++) {
+                double u=(corner>>1)&1,v=corner&1;
+                double du=-.00005+(size[0]+.00005)*u,dv=-.00005+(size[1]+.00005)*v,n=face&1;
+                double[] local=switch(axis) {case 0 -> new double[]{3+du,4+n,5+dv};case 1 -> new double[]{3+du,4+dv,5+n};default -> new double[]{3+n,4+du,5+dv};};
+                double[] expected={(sx*32+local[0])*scale,(sy*32+local[1])*scale,(sz*32+local[2])*scale};
+                var actual=inverse.transform(new Vector4f(captured[corner*4],captured[corner*4+1],captured[corner*4+2],captured[corner*4+3]));actual.div(actual.w);
+                float[] xyz={actual.x,actual.y,actual.z};
+                for(int c=0;c<3;c++){double error=Math.abs(xyz[c]-expected[c]);maxError=Math.max(maxError,error);if(error>.001)throw new AssertionError("Actual vertex corner mismatch face="+face+" lod="+lod+" corner="+corner);}
+                // Canonical sidecar slot: low/low, low/high, high/low, high/high in actual axis plane XZ/XY/YZ.
+                slots[axis][corner]=true;
+            }
+            cases++;
+        }
+        for(boolean[] axis:slots)for(boolean slot:axis)if(!slot)throw new AssertionError("Uncovered corner mapping");
+        glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER,0,0);for(int binding:new int[]{1,3,4,5})glBindBufferBase(GL_SHADER_STORAGE_BUFFER,binding,0);glBindBufferBase(GL_UNIFORM_BUFFER,0,0);
+        for(int buffer:buffers)glDeleteBuffers(buffer);glDeleteBuffers(feedback);glDeleteVertexArrays(vao);glDeleteProgram(program);
+        System.out.println("ACTUAL_VERTEX_CORNERS_PASS cases="+cases+" sixFace lod0..4 negativeSection dimensions1/3x5/16 maxWorldError="+maxError+" axisPlanes=XZ,XY,YZ binarySlots=0,1,2,3");
+    }
     static float[] draw(int indirect,int texture,boolean reverse) {
         // Elements: count, instance count, first index, base vertex, base instance.
         int[] order=reverse?new int[]{1,0}:new int[]{0,1};
@@ -125,6 +174,7 @@ public final class WaterTintGpuPrototype {
         glDeleteFramebuffers(framebuffer);glDeleteTextures(texture);glDeleteVertexArrays(vao);
         for(int buffer:new int[]{colourBuffer,metadata,indices,indirect})glDeleteBuffers(buffer);
         glDeleteProgram(program);
+        actualCorners();
         int error=glGetError();if(error!=GL_NO_ERROR)throw new AssertionError("GL error "+error);
         GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
         System.out.println("PASS 16B RGBA8 quad sidecar; real multi-draw baseInstance/originalQuadStart; reversed draw order identical");
