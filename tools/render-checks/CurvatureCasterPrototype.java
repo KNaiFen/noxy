@@ -82,12 +82,37 @@ public final class CurvatureCasterPrototype {
             if(mode==1&&visibility[0]!=visibility[1])receiverChanges++;
         }
         if(receiverChanges==0)throw new AssertionError("Receiver curvature negative control did not change visibility");
+        // Complete three-target reference: generate all three maps for one frozen snapshot before sampling.
+        // Compare production greedy four-corner rasterization against an actual unit-quad reference.
+        int[] maps=new int[3];float[][] unitMaps=new float[3][32*32];
+        long[] unitQuads=new long[256];int[] unitIndices=new int[256*6];
+        int[] corners={0,1,2,2,1,3};
+        for(int z=0;z<16;z++)for(int x=0;x<16;x++) {
+            int i=z*16+x;unitQuads[i]=1L|((long)x<<21)|((long)z<<11);
+            for(int c=0;c<6;c++)unitIndices[i*6+c]=i*4+corners[c];
+        }
+        int index=glCreateBuffers(),vao=glCreateVertexArrays();glNamedBufferData(index,unitIndices,GL_STATIC_DRAW);glVertexArrayElementBuffer(vao,index);
+        glNamedBufferData(buffers[0],unitQuads,GL_STATIC_DRAW);
+        for(int cascade=0;cascade<3;cascade++) {
+            maps[cascade]=glCreateTextures(GL_TEXTURE_2D);glTextureStorage2D(maps[cascade],1,GL_DEPTH_COMPONENT32F,32,32);
+            glNamedFramebufferTexture(fbo,GL_DEPTH_ATTACHMENT,maps[cascade],0);glBindFramebuffer(GL_FRAMEBUFFER,fbo);glViewport(0,0,32,32);
+            glClearTexImage(maps[cascade],0,GL_DEPTH_COMPONENT,GL_FLOAT,new float[]{1});glEnable(GL_DEPTH_TEST);glDepthFunc(GL_ALWAYS);
+            shader.bind();glUniform1i(0,0);glUniform1f(1,1f/128);glUniform1f(2,0);glBindVertexArray(vao);
+            glDrawElementsInstancedBaseVertexBaseInstance(GL_TRIANGLES,unitIndices.length,GL_UNSIGNED_INT,0,1,0,0);
+            glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);glGetTextureImage(maps[cascade],0,GL_DEPTH_COMPONENT,GL_FLOAT,unitMaps[cascade]);
+        }
+        if(!java.util.Arrays.equals(unitMaps[0],unitMaps[1])||!java.util.Arrays.equals(unitMaps[0],unitMaps[2]))throw new AssertionError("Three-map frozen snapshot differs");
+        float maximumChord=0;
+        for(int i=0;i<1024;i++)maximumChord=Math.max(maximumChord,Math.abs(unitMaps[0][i]-result[1][i])*128);
+        if(maximumChord<.1)throw new AssertionError("Greedy triangle error negative control missing");
+        for(int map:maps)glDeleteTextures(map);glDeleteBuffers(index);glDeleteVertexArrays(vao);
         sample.free();glDeleteTextures(output);glDeleteFramebuffers(receiverFbo);
         for(int buffer:buffers)glDeleteBuffers(buffer);glDeleteTextures(depth);glDeleteFramebuffers(fbo);shader.free();
         if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");
         GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
         System.out.println("CURVATURE_CASTER_PASS actual shadow shaders covered="+covered+" changed="+changed);
         System.out.println("PHOTON_RECEIVER_PROBE changed="+receiverChanges+"/33 cpuMaxError="+maxReceiverError);
-        System.out.println("NOT_VALIDATED three targets, tessellation, history, original mask partition");
+        System.out.println("THREE_TARGET_REFERENCE_PASS same snapshot maps; greedyVsUnitMaxBlocks="+maximumChord);
+        System.out.println("NOT_VALIDATED real cascade ranges, moving snapshot history, original mask partition, patch integration");
     }
 }
