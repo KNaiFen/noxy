@@ -19,6 +19,63 @@ public final class WaterTintGpuPrototype {
         return shader;
     }
     static int rgba(int r,int g,int b) { return r|(g<<8)|(b<<16)|0xFF000000; }
+    static String function(String source,String signature) {
+        int start=source.indexOf(signature),open=source.indexOf('{',start),depth=1,end=open+1;
+        if(start<0||open<0)throw new AssertionError("Photon function missing "+signature);
+        while(depth>0){char c=source.charAt(end++);if(c=='{')depth++;if(c=='}')depth--;}
+        return source.substring(start,end)+"\n";
+    }
+    static void photonWaterFunctions(int framebuffer,int texture,int vao) throws Exception {
+        Path root=Path.of(System.getenv("PHOTON_ROOT"));
+        String fog=Files.readString(root.resolve("shaders/include/fog/simple_fog.glsl"));
+        String water=Files.readString(root.resolve("shaders/include/misc/distant_water.glsl"));
+        String encoding=Files.readString(root.resolve("shaders/include/utility/encoding.glsl"));
+        String color=Files.readString(root.resolve("shaders/include/utility/color.glsl"));
+        String phase=Files.readString(root.resolve("shaders/include/utility/phase_functions.glsl"));
+        String support="""
+            const float eps=1e-6;const float pi=3.141592653589793;const float isotropic_phase=.25/pi;
+            #define WATER_ABSORPTION_R 0.2
+            #define WATER_ABSORPTION_G 0.07
+            #define WATER_ABSORPTION_B 0.03
+            #define WATER_SCATTERING 0.01
+            const vec3 blocklight_color=vec3(1,.8,.6);const float blocklight_scale=1;
+            const vec3 light_color=vec3(1,.9,.8),ambient_color=vec3(.2,.25,.3),light_dir=vec3(0,1,0);
+            vec3 max0(vec3 x){return max(x,vec3(0));}float sqr(float x){return x*x;}vec3 sqr(vec3 x){return x*x;}
+            float cube(float x){return x*x*x;}float pow1d5(float x){return x*sqrt(x);}float rcp(float x){return 1/x;}
+            vec4 common_fog(float d,bool ignored){return vec4(0,0,0,1);}vec3 purkinje_shift(vec3 c,vec2 l){return c;}
+            """;
+        String matrix=color.substring(color.indexOf("const mat3 xyz_to_rec2020"),color.indexOf("const mat3 rec2020_to_xyz"))
+                +color.substring(color.indexOf("const mat3 rec709_to_xyz"),color.indexOf("// Rec. 2020"))
+                +"const mat3 rec709_to_working_color=rec709_to_xyz*xyz_to_rec2020;\n";
+        String functions=support+matrix+function(color,"vec3 srgb_eotf_inv(")+function(phase,"float henyey_greenstein_phase(")
+                +function(encoding,"float pack_unorm_2x8(vec2")+function(encoding,"vec2 unpack_unorm_2x8(")
+                +function(fog,"vec3 biome_water_coeff(")+function(fog,"mat2x3 water_fog_simple(")+function(water,"vec4 draw_distant_water(");
+        float[][] results=new float[2][12];float maxRoundtrip=0;
+        for(int enabled=0;enabled<2;enabled++) {
+            var shader=Shader.make().addSource(ShaderType.VERTEX,"#version 460 core\nvoid main(){vec2 p=vec2[](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,1))[gl_VertexID];gl_Position=vec4(p*2-1,0,1);}")
+                    .addSource(ShaderType.FRAGMENT,"#version 460 core\n"+(enabled==1?"#define BIOME_WATER_COLOR\n":"")+functions+"""
+                        layout(location=0)out vec4 result;uniform vec3 inputTint;uniform int mode;
+                        void main(){vec2 rg=unpack_unorm_2x8(pack_unorm_2x8(inputTint.rg));vec2 ba=unpack_unorm_2x8(pack_unorm_2x8(vec2(inputTint.b,.35)));vec3 tint=vec3(rg,ba.x);
+                        if(mode==0){result=vec4(tint,ba.y);return;}result=draw_distant_water(vec3(.5),vec3(0,0,-32),vec3(0),vec3(0,0,-1),vec3(0,1,0),tint,vec2(.2,.8),32,8);}
+                        """).compile();
+            shader.bind();glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,36,9);glBindVertexArray(vao);
+            for(int tint=0;tint<3;tint++) {
+                float[] rgb=tint==0?new float[]{.2f,.4f,.8f}:tint==1?new float[]{.7f,.25f,.2f}:new float[]{.4f,.6f,.7f};
+                glUniform3f(glGetUniformLocation(shader.id(),"inputTint"),rgb[0],rgb[1],rgb[2]);
+                for(int mode=0;mode<2;mode++) {
+                    glUniform1i(glGetUniformLocation(shader.id(),"mode"),mode);glDrawArrays(GL_TRIANGLE_FAN,0,4);
+                    float[] pixel=new float[36*9*4];glGetTextureImage(texture,0,GL_RGBA,GL_FLOAT,pixel);
+                    if(mode==0)for(int c=0;c<4;c++){float expected=Math.round((c==3?.35f:rgb[c])*255)/255f;maxRoundtrip=Math.max(maxRoundtrip,Math.abs(pixel[c]-expected));if(Math.abs(pixel[c]-expected)>1e-5)throw new AssertionError("Photon packed tint roundtrip");}
+                    else for(int c=0;c<4;c++){if(!Float.isFinite(pixel[c]))throw new AssertionError("Nonfinite Photon water fog");results[enabled][tint*4+c]=pixel[c];}
+                }
+            }
+            shader.free();
+        }
+        float changed=0;
+        for(int c=0;c<4;c++){if(results[0][c]!=results[0][4+c]||results[0][c]!=results[0][8+c])throw new AssertionError("BIOME off must ignore tint");changed=Math.max(changed,Math.abs(results[1][c]-results[1][4+c]));}
+        if(changed<1e-4)throw new AssertionError("BIOME on tint negative control missing");
+        System.out.println("PHOTON_WATER_FUNCTION_PASS packedRoundtripMax="+maxRoundtrip+" biomeOffTintInvariant=true biomeOnMaxDifference="+changed+" layerDistance=8 fogOnly=true");
+    }
     static void actualCorners() {
         String source=ShaderLoader.parse("voxy:lod/gl46/quads3.vert");
         if(!source.contains("void main() {")||!source.contains("(getQuadCornerPos(quad, cornerId));"))throw new AssertionError("Production vertex source changed");
@@ -231,6 +288,7 @@ public final class WaterTintGpuPrototype {
             actual.free();
         }
         jointDraw(framebuffer,texture,indirect,indices,vao,colourBuffer,atlas,models);
+        if(System.getenv("PHOTON_ROOT")!=null)photonWaterFunctions(framebuffer,texture,vao);
         glDeleteTextures(atlas);glDeleteBuffers(models);
         glBindFramebuffer(GL_FRAMEBUFFER,0);glBindVertexArray(0);glUseProgram(0);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,0);glBindBufferBase(GL_SHADER_STORAGE_BUFFER,1,0);
