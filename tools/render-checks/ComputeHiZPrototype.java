@@ -169,6 +169,13 @@ public final class ComputeHiZPrototype {
         }
         glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
     }
+    static void buildD24WithExit(Shader initial,int depthFramebuffer,int base,int copyFramebuffer,int source,int target,int width,int height,boolean reverse,int sourceWidth,int sourceHeight) {
+        int framebuffer=glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        buildD24(initial,depthFramebuffer,base,copyFramebuffer,source,target,width,height,reverse);
+        glDepthFunc(reverse?GL_GEQUAL:GL_LEQUAL);glDisable(GL_DEPTH_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glViewport(0,0,sourceWidth,sourceHeight);glBindVertexArray(0);
+        glBindImageTexture(0,0,0,false,0,GL_READ_ONLY,GL_R32F);glBindImageTexture(1,0,0,false,0,GL_WRITE_ONLY,GL_R32F);
+    }
     public static void main(String[] args)throws Exception {
         if(!GLFW.glfwInit())throw new AssertionError("GLFW");
         GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
@@ -275,7 +282,12 @@ public final class ComputeHiZPrototype {
                     glTextureParameteri(tex,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTextureParameteri(tex,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
                 }
                 raster.buildMipChain(source,size[0],size[1]);
-                buildD24(initial,depthFramebuffer,base,framebuffer,source,target,w,h,reverse);
+                glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
+                buildD24WithExit(initial,depthFramebuffer,base,framebuffer,source,target,w,h,reverse,size[0],size[1]);
+                int[] viewport=new int[4];glGetIntegerv(GL_VIEWPORT,viewport);
+                if(glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING)!=framebuffer||!Arrays.equals(viewport,new int[]{0,0,size[0],size[1]})
+                        ||glGetInteger(GL_VERTEX_ARRAY_BINDING)!=0||glIsEnabled(GL_DEPTH_TEST)
+                        ||glGetInteger(GL_DEPTH_FUNC)!=(reverse?GL_GEQUAL:GL_LEQUAL))throw new AssertionError("HiZ exit state differs");
                 cullCompare(raster.getHizTextureId(),target,w,h,framebuffer);
                 for(int level=0;level<levels(w,h);level++) {
                     int lw=Math.max(1,w>>level),lh=Math.max(1,h>>level),sampled=texture(lw,lh);
