@@ -91,6 +91,54 @@ public class ModelUploadCheck {
         me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.waitForModels = true;me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.budgetModelUploads = false;
         for(int m=7;m<=10;m++){Object e=ctor.newInstance();field(entryType,"modelId").set(e,m);queue.add(e);}factory.processUploads(0);
         if(!queue.isEmpty())throw new AssertionError("Disabled path did not drain");
+        // Tool-only finite envelope: actual private ResultUploader objects and actual UploadStream.
+        // This does not add a safe producer handoff/reservation API to production ModelFactory.
+        var envelope=new ArrayList<Object>();
+        long streamBytes=0;
+        for(int model=12;model<=13;model++){
+            Object e=ctor.newInstance();field(entryType,"modelId").set(e,model);
+            var data=(MemoryBuffer)field(entryType,"model").get(e);data.zero();MemoryUtil.memPutInt(data.address+28,(model-12)*2);
+            var pixels=(MemoryBuffer)field(entryType,"texture").get(e);pixels.zero();
+            field(entryType,"biomeUploadIndex").set(e,(model-12)*2);
+            var tint=new MemoryBuffer(8).zero();field(entryType,"biomeUpload").set(e,tint);
+            envelope.add(e);ids[model]=model;track.invoke(factory,model);
+            streamBytes+=me.cortex.voxy.client.core.rendering.util.UploadStream.alignUpAlloc(64)+me.cortex.voxy.client.core.rendering.util.UploadStream.alignUpAlloc(8);
+        }
+        Object relocation=biomeCtor.newInstance(3,2);
+        var relocationColors=(MemoryBuffer)field(biomeType,"biomeColourBuffer").get(relocation);
+        var relocationPairs=(MemoryBuffer)field(biomeType,"modelBiomeIndexPairs").get(relocation);
+        for(int i=0;i<6;i++)MemoryUtil.memPutInt(relocationColors.address+i*4L,0xFF000020+i);
+        MemoryUtil.memPutLong(relocationPairs.address,12L);MemoryUtil.memPutLong(relocationPairs.address+8,13L|(3L<<32));
+        envelope.add(relocation);var frozen=List.copyOf(envelope);envelope.clear();
+        streamBytes+=me.cortex.voxy.client.core.rendering.util.UploadStream.alignUpAlloc(24)+2L*me.cortex.voxy.client.core.rendering.util.UploadStream.alignUpAlloc(4);
+        var stream=me.cortex.voxy.client.core.rendering.util.UploadStream.INSTANCE;
+        stream.commit();
+        if(!stream.canUpload(streamBytes))throw new AssertionError("Fixture finite transaction unavailable");
+        boolean oversized=false;try{stream.canUpload((1L<<26)+1);}catch(IllegalArgumentException expected){oversized=true;}
+        if(!oversized)throw new AssertionError("Oversized transaction did not fail fast");
+        long offsetBefore=field(stream.getClass(),"offset").getLong(stream);
+        var appendStarted=new CountDownLatch(1);var appendDone=new CountDownLatch(1);var appendFailure=new AtomicReference<Throwable>();
+        Thread producer=new Thread(()->{try{
+            appendStarted.await();
+            for(int model=14;model<=21;model++){Object e=ctor.newInstance();field(entryType,"modelId").set(e,model);queue.add(e);}
+        }catch(Throwable error){appendFailure.set(error);}finally{appendDone.countDown();}},"Frozen upload producer");
+        producer.start();appendStarted.countDown();appendDone.await();producer.join();
+        if(appendFailure.get()!=null)throw new AssertionError(appendFailure.get());
+        var uploader=loader.loadClass(name+"$ResultUploader");var upload=uploader.getDeclaredMethod("upload",ModelStore.class);upload.setAccessible(true);var free=uploader.getDeclaredMethod("free");free.setAccessible(true);
+        var completed=new IntArrayList(new int[]{12,13});
+        for(Object item:frozen){upload.invoke(item,store);free.invoke(item);}
+        long actualAligned=field(stream.getClass(),"offset").getLong(stream)-offsetBefore;
+        if(actualAligned!=streamBytes||frozen.size()!=3||queue.size()!=8)throw new AssertionError("Actual uploader bytes/frozen prefix changed: "+actualAligned+" / "+streamBytes);
+        if(factory._unsafeRawAccess()[12]!=-1||factory._unsafeRawAccess()[13]!=-1)throw new AssertionError("Envelope published before commit");
+        stream.commit();
+        ((ConcurrentLinkedDeque<IntArrayList>)field(type,"uploadedBatches").get(factory)).add(completed);publish.invoke(factory);
+        if(factory._unsafeRawAccess()[12]!=12||factory._unsafeRawAccess()[13]!=13)throw new AssertionError("Envelope post-commit acknowledgement failed");
+        var relocationRead=MemoryUtil.memAlloc(24);glGetNamedBufferSubData(colours.id,0,relocationRead);
+        for(int i=0;i<6;i++)if(relocationRead.getInt(i*4)!=0xFF000020+i)throw new AssertionError("Finite real color table differs");MemoryUtil.memFree(relocationRead);
+        var offsets=MemoryUtil.memAlloc(4);
+        for(int model=12;model<=13;model++){glGetNamedBufferSubData(models.id,model*64L+28,offsets);if(offsets.getInt(0)!=(model-12)*3)throw new AssertionError("Old stride survived relocation");}MemoryUtil.memFree(offsets);
+        Object pending;while((pending=queue.poll())!=null)free.invoke(pending);
+        System.out.println("FINITE_REAL_UPLOAD_PASS prefix=3 concurrent_tail=8 aligned_bytes="+actualAligned+" oversize_rejected commit_then_mapping colors_and_offsets_readback");
         models.free();colours.free();atlas.free();if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");
         GLFW.glfwDestroyWindow(w);GLFW.glfwTerminate();
         System.out.println("MODEL_UPLOAD_PASS budget/FIFO, pre-upload hidden mappings, duplicate before/after upload, one wake, metadata and four mips, atomic biome relocation with budgeted tail, disabled drain");
