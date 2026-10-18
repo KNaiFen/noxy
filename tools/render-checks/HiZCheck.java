@@ -20,7 +20,7 @@ public class HiZCheck {
     }
     static List<int[]> read(int texture,int width,int height){
         width=Integer.highestOneBit(width);height=Integer.highestOneBit(height);
-        int levels=32-Integer.numberOfLeadingZeros(Math.max(width,height)-1);var all=new ArrayList<int[]>();
+        int levels=Math.max(1,32-Integer.numberOfLeadingZeros(Math.max(width,height)-1));var all=new ArrayList<int[]>();
         for(int i=0;i<levels;i++){
             int n=Math.max(width>>i,1)*Math.max(height>>i,1);var data=MemoryUtil.memAllocFloat(n);
             glGetTextureImage(texture,i,GL_DEPTH_COMPONENT,GL_FLOAT,data);var bits=new int[n];
@@ -37,7 +37,7 @@ public class HiZCheck {
         for(int format:new int[]{GL_DEPTH24_STENCIL8,GL_DEPTH_COMPONENT32F})for(boolean reverse:new boolean[]{false,true}){
             Object baseline=type.getConstructor(RenderProperties.class,int.class).newInstance(new RenderProperties(true,reverse,false),format);
             Object optimized=type.getConstructor(RenderProperties.class,int.class).newInstance(new RenderProperties(true,reverse,false),format);
-            for(var size:new int[][]{{16,16},{17,9},{256,128},{1920,1080},{2560,1440},{16,16}}){
+            for(var size:new int[][]{{1,1},{1,8},{8,1},{16,16},{17,9},{256,128},{1920,1080},{2560,1440},{16,16},{1,1}}){
                 int src=source(size[0],size[1],reverse);enabled(false);build.invoke(baseline,src,size[0],size[1]);var before=read((int)get.invoke(baseline),size[0],size[1]);
                 enabled(true);build.invoke(optimized,src,size[0],size[1]);var after=read((int)get.invoke(optimized),size[0],size[1]);
                 for(int i=0;i<before.size();i++)if(!Arrays.equals(before.get(i),after.get(i)))throw new AssertionError("Mip differs "+i);

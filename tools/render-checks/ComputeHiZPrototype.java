@@ -134,6 +134,20 @@ public final class ComputeHiZPrototype {
         return new long[]{changes,extraCulls};
     }
     static int copyProgram;
+    static int cullProgram;
+    static void cullCompare(int raster,int candidate,int width,int height,int framebuffer) {
+        int output=glCreateTextures(GL_TEXTURE_2D);glTextureStorage2D(output,1,GL_R32F,256,1);
+        glNamedFramebufferTexture(framebuffer,GL_COLOR_ATTACHMENT0,output,0);glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
+        glViewport(0,0,256,1);glDisable(GL_DEPTH_TEST);glUseProgram(cullProgram);
+        glUniform1ui(glGetUniformLocation(cullProgram,"packedHizSize"),(width<<16)|height);
+        glBindVertexArray(GlVertexArray.STATIC_VAO);glBindSampler(0,0);
+        glBindTextureUnit(0,raster);glDrawArrays(GL_TRIANGLE_FAN,0,4);
+        glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);float[] before=new float[256];glGetTextureImage(output,0,GL_RED,GL_FLOAT,before);
+        glBindTextureUnit(0,candidate);glDrawArrays(GL_TRIANGLE_FAN,0,4);
+        glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);float[] after=new float[256];glGetTextureImage(output,0,GL_RED,GL_FLOAT,after);
+        if(!Arrays.equals(before,after))throw new AssertionError("Production HiZ cull decisions differ");
+        glDeleteTextures(output);
+    }
     static void buildD24(Shader initial,int depthFramebuffer,int base,int copyFramebuffer,int source,int target,int width,int height,boolean reverse) {
         glNamedFramebufferTexture(depthFramebuffer,GL_DEPTH_ATTACHMENT,base,0);
         glBindFramebuffer(GL_FRAMEBUFFER,depthFramebuffer);glViewport(0,0,width,height);
@@ -182,7 +196,7 @@ public final class ComputeHiZPrototype {
             var raster=new HiZBuffer(properties,GL_DEPTH_COMPONENT32F);
             var initial=Shader.make().apply(properties::apply).define("OUTPUT_COLOUR")
                     .add(ShaderType.VERTEX,"voxy:hiz/blit.vsh").add(ShaderType.FRAGMENT,"voxy:hiz/blit.fsh").compile();
-            for(int[] size:new int[][]{{2,2},{3,5},{1,8},{8,1},{17,9},{256,128},{1920,1080},{2560,1440},{2,2}}) for(boolean empty:new boolean[]{false,true}) {
+            for(int[] size:new int[][]{{1,1},{2,2},{3,5},{1,8},{8,1},{17,9},{256,128},{1920,1080},{2560,1440},{2,2}}) for(boolean empty:new boolean[]{false,true}) {
                 int w=Integer.highestOneBit(size[0]),h=Integer.highestOneBit(size[1]);
                 int source=HiZCheck.source(size[0],size[1],reverse),target=texture(w,h);
                 glTextureParameteri(source,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
@@ -241,7 +255,17 @@ public final class ComputeHiZPrototype {
             var raster=new HiZBuffer(properties,GL_DEPTH24_STENCIL8);
             var initial=Shader.make().apply(properties::apply).add(ShaderType.VERTEX,"voxy:hiz/blit.vsh")
                     .add(ShaderType.FRAGMENT,"voxy:hiz/blit.fsh").compile();
-            for(int[] size:new int[][]{{2,2},{1,8},{8,1},{17,9},{1920,1080},{2560,1440}}) {
+            String screenspace=Files.readString(Path.of("../../src/main/resources/assets/voxy/shaders/lod/hierarchical/screenspace.glsl"));
+            String cull=screenspace.substring(screenspace.indexOf("bool isCulledByHiz()"),screenspace.indexOf("//Returns if we should decend"));
+            int cv=glCreateShader(GL_VERTEX_SHADER),cf=glCreateShader(GL_FRAGMENT_SHADER);
+            glShaderSource(cv,"#version 450\nvoid main(){vec2 p=vec2[](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,1))[gl_VertexID];gl_Position=vec4(p*2-1,0,1);}");
+            glShaderSource(cf,"#version 450\n"+(reverse?"#define REDUCTION min\n#define NEAR 1.0\n#define USE_REVERSE_Z\n#define DEPTH_SCALAR_COMPARE_EQUAL(a,b) ((a)>=(b))\n":"#define REDUCTION max\n#define NEAR 0.0\n#define DEPTH_SCALAR_COMPARE_EQUAL(a,b) ((a)<=(b))\n")
+                    +"layout(binding=0)uniform sampler2D hizDepthSampler;uniform uint packedHizSize;vec3 _minBB,_maxBB;layout(location=0)out float result;\n"+cull
+                    +"\nvoid main(){uint i=uint(gl_FragCoord.x);vec2 lo=vec2(i%16u,i/16u)/20.0;vec2 hi=min(lo+vec2(float(i%7u+1u)/20.0),vec2(.999));float z=float((i*31u)%997u)/997.0;_minBB=vec3(lo,z);_maxBB=vec3(hi,z);result=isCulledByHiz()?1.0:0.0;}");
+            glCompileShader(cv);glCompileShader(cf);cullProgram=glCreateProgram();glAttachShader(cullProgram,cv);glAttachShader(cullProgram,cf);glLinkProgram(cullProgram);
+            if(glGetProgrami(cullProgram,GL_LINK_STATUS)==0)throw new AssertionError(glGetShaderInfoLog(cf)+glGetProgramInfoLog(cullProgram));
+            glDeleteShader(cv);glDeleteShader(cf);
+            for(int[] size:new int[][]{{1,1},{2,2},{1,8},{8,1},{17,9},{1920,1080},{2560,1440}}) {
                 int w=Integer.highestOneBit(size[0]),h=Integer.highestOneBit(size[1]);
                 int source=HiZCheck.source(size[0],size[1],reverse),target=texture(w,h),base=glCreateTextures(GL_TEXTURE_2D);
                 glTextureStorage2D(base,1,GL_DEPTH24_STENCIL8,w,h);
@@ -252,6 +276,7 @@ public final class ComputeHiZPrototype {
                 }
                 raster.buildMipChain(source,size[0],size[1]);
                 buildD24(initial,depthFramebuffer,base,framebuffer,source,target,w,h,reverse);
+                cullCompare(raster.getHizTextureId(),target,w,h,framebuffer);
                 for(int level=0;level<levels(w,h);level++) {
                     int lw=Math.max(1,w>>level),lh=Math.max(1,h>>level),sampled=texture(lw,lh);
                     glNamedFramebufferTexture(framebuffer,GL_COLOR_ATTACHMENT0,sampled,0);glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
@@ -275,13 +300,15 @@ public final class ComputeHiZPrototype {
                 glDeleteTextures(source);glDeleteTextures(target);glDeleteTextures(base);
             }
             initial.free();raster.free();
+            glDeleteProgram(cullProgram);
         }
         glDeleteFramebuffers(depthFramebuffer);
-        System.out.println("D24_MINIMAL_BASE_PASS cases=12 all sampler mip bits");
+        System.out.println("D24_MINIMAL_BASE_PASS cases=14 all sampler mip bits");
+        System.out.println("PRODUCTION_HIZ_CULL_PASS decisions=3584 (actual isCulledByHiz source; bounded screen boxes)");
         glDeleteFramebuffers(framebuffer);glDeleteProgram(compute);glDeleteProgram(copyProgram);
         if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");
         GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
         System.out.println("COMPUTE_HIZ_PROTOTYPE_PASS cases="+cases+" all mip bits raster/CPU, forward/reverse, narrow, resize");
-        System.out.println("NOT_VALIDATED 1x1 production allocation, full traversal, end-to-end performance");
+        System.out.println("NOT_VALIDATED full traversal, end-to-end performance");
     }
 }
