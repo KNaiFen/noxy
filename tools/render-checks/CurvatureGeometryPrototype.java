@@ -32,6 +32,27 @@ public final class CurvatureGeometryPrototype {
         for(double x=(Math.floor(start/step)+1)*step;x<end;x+=step)result.add(new Point(x,height,fixed));
         result.add(new Point(end,height,fixed));return result;
     }
+    static Point axisPoint(int axis,double along,double fixed,double other) {
+        return switch(axis) {
+            case 0 -> new Point(along,fixed,other);
+            case 1 -> new Point(fixed,along,other);
+            default -> new Point(fixed,other,along);
+        };
+    }
+    static List<Point> unitEdge(int axis,int start,int end,int fixed,int other,Snapshot snapshot) {
+        var result=new ArrayList<Point>();
+        for(int i=start;i<=end;i++)result.add(snapshot.bend(axisPoint(axis,i,fixed,other)));
+        return result;
+    }
+    static Point mix(Point a,Point b,double t) {
+        return new Point(a.x*(1-t)+b.x*t,a.y*(1-t)+b.y*t,a.z*(1-t)+b.z*t);
+    }
+    static double triangleError(Snapshot snapshot,Point a,Point b,Point c,double u,double v) {
+        Point p=new Point(a.x*(1-u-v)+b.x*u+c.x*v,a.y*(1-u-v)+b.y*u+c.y*v,a.z*(1-u-v)+b.z*u+c.z*v);
+        Point aa=snapshot.bend(a),bb=snapshot.bend(b),cc=snapshot.bend(c);
+        double interpolated=aa.y*(1-u-v)+bb.y*u+cc.y*v;
+        return Math.abs(snapshot.bend(p).y-interpolated);
+    }
     public static void main(String[] args) {
         var snapshot=new Snapshot(0,0,64,4096);
         int checks=0;
@@ -68,6 +89,33 @@ public final class CurvatureGeometryPrototype {
         if(maxInverseError>1e-10)throw new AssertionError("Inverse point mismatch");
         System.out.println("CURVATURE_GEOMETRY_PASS checks="+checks+" inverseMax="+maxInverseError+" chordMaxBlocks="+maxChordError);
         System.out.println("stableGrid=shared spacing; step32 worstBoundBlocks="+(32*32/(8.0*snapshot.radius)));
-        System.out.println("NOT_VALIDATED arbitrary T endpoints, production quads/shadow, pixel error, GPU cost, motion, publish order");
+        // Reference topology: integer endpoints, global unit cells, all three edge directions.
+        // This deliberately trades bounded but often prohibitive face count for exact shared vertices.
+        int seams=0;
+        for(int axis=0;axis<3;axis++)for(int scale:new int[]{1,2,4,8,16})for(int split=-2*scale+1;split<2*scale;split++) {
+            var whole=unitEdge(axis,-2*scale,2*scale,128,40,snapshot);
+            var parts=unitEdge(axis,-2*scale,split,128,40,snapshot);
+            parts.remove(parts.size()-1);parts.addAll(unitEdge(axis,split,2*scale,128,40,snapshot));
+            if(!whole.equals(parts))throw new AssertionError("Integer T seam axis="+axis+" scale="+scale+" split="+split);
+            seams++;
+        }
+        Point coarseA=snapshot.bend(new Point(0,40,128)),coarseB=snapshot.bend(new Point(16,40,128));
+        Point fineT=snapshot.bend(new Point(3,40,128));
+        double unsupportedTGap=Math.abs(fineT.y-mix(coarseA,coarseB,3/16.0).y);
+        if(unsupportedTGap<1e-8)throw new AssertionError("Non-grid T counterexample missing");
+        double unitTriangleMax=0;
+        for(int axis=0;axis<3;axis++)for(int x=-80;x<80;x+=7)for(int z=-80;z<80;z+=7) {
+            Point a=axisPoint(axis,x,40,z),b=axisPoint(axis,x+1,40,z),c=axisPoint(axis,x+1,40,z+1);
+            for(int u=0;u<=8;u++)for(int v=0;v<=8-u;v++)
+                unitTriangleMax=Math.max(unitTriangleMax,triangleError(snapshot,a,b,c,u/8.0,v/8.0));
+        }
+        // Drop has Hessian operator norm <=1/R, so error <= horizontal triangle diameter^2/(2R).
+        double triangleBound=1.0/snapshot.radius;
+        if(unitTriangleMax>triangleBound+1e-10)throw new AssertionError("Unit triangle curvature bound");
+        long lod16Quads=16L*16,greedy512Quads=512L*512,longObjectQuads=4096L*16;
+        System.out.println("UNIT_REFERENCE_PASS seams="+seams+" unitTriangleMax="+unitTriangleMax+" conservativeBound="+triangleBound);
+        System.out.println("COUNTEREXAMPLE step16 integerT3GapBlocks="+unsupportedTGap);
+        System.out.println("CAPACITY quads_per_16x16="+lod16Quads+" quads_per_512x512="+greedy512Quads+" quads_per_4096x16="+longObjectQuads);
+        System.out.println("NOT_PRODUCTION unit grid can cost 256x per unmerged L4 face; noninteger/rotated object seams, shaders/shadows, pixel/GPU cost, publish order unverified");
     }
 }
