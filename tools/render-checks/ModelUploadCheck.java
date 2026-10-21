@@ -80,13 +80,20 @@ public class ModelUploadCheck {
         MemoryBuffer pairs=(MemoryBuffer)field(biomeType,"modelBiomeIndexPairs").get(biome);MemoryUtil.memPutLong(pairs.address,1);
         Object before=ctor.newInstance();field(entryType,"modelId").set(before,11);queue.add(before);
         ((AtomicInteger)field(type,"biomeUploads").get(factory)).incrementAndGet();queue.add(biome);
-        for(int m=5;m<=6;m++){Object e=ctor.newInstance();field(entryType,"modelId").set(e,m);queue.add(e);}factory.processUploads(0);
+        for(int m=5;m<=6;m++){Object e=ctor.newInstance();field(entryType,"modelId").set(e,m);queue.add(e);}
+        Object laterBiome=biomeCtor.newInstance(3,1);
+        var laterColours=(MemoryBuffer)field(biomeType,"biomeColourBuffer").get(laterBiome);
+        for(int b=0;b<3;b++)MemoryUtil.memPutInt(laterColours.address+b*4L,0xFF667788+b);
+        var laterPairs=(MemoryBuffer)field(biomeType,"modelBiomeIndexPairs").get(laterBiome);MemoryUtil.memPutLong(laterPairs.address,1);
+        ((AtomicInteger)field(type,"biomeUploads").get(factory)).incrementAndGet();queue.add(laterBiome);
+        factory.processUploads(0);
         worker.submit(()->{try{publish.invoke(factory);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}}).get();worker.shutdown();
-        if(queue.size()!=2)throw new AssertionError("Relocation failed to respect the tail budget");
+        if(queue.size()!=3||((AtomicInteger)field(type,"biomeUploads").get(factory)).get()!=1)throw new AssertionError("Later relocation forced the first transaction past its budget");
         var colourRead=MemoryUtil.memAlloc(8);glGetNamedBufferSubData(colours.id,0,colourRead);
         if(colourRead.getInt(0)!=0xFF112233||colourRead.getInt(4)!=0xFF445566)throw new AssertionError("Relocated biome colours");MemoryUtil.memFree(colourRead);
-        factory.processUploads(0);if(queue.size()!=1)throw new AssertionError("New-stride tail did not resume");
-        factory.processUploads(0);if(!queue.isEmpty())throw new AssertionError("New-stride tail did not finish");
+        factory.processUploads(0);if(!queue.isEmpty())throw new AssertionError("Second old-stride prefix and relocation did not finish together");
+        var laterRead=MemoryUtil.memAlloc(12);glGetNamedBufferSubData(colours.id,0,laterRead);
+        for(int b=0;b<3;b++)if(laterRead.getInt(b*4)!=0xFF667788+b)throw new AssertionError("Second relocation colours");MemoryUtil.memFree(laterRead);
         // Disabled budget drains all entries and keeps original public mappings.
         me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.waitForModels = true;me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.budgetModelUploads = false;
         for(int m=7;m<=10;m++){Object e=ctor.newInstance();field(entryType,"modelId").set(e,m);queue.add(e);}factory.processUploads(0);

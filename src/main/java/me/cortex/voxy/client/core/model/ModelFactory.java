@@ -439,7 +439,7 @@ public class ModelFactory {
             // Models preceding a relocation use the old stride; complete through
             // that relocation atomically. Later models already use the new stride
             // and can wait for the next frame without exposing mismatched colours.
-            if (budgeted && this.biomeUploads.get() == 0 && System.nanoTime() >= deadline) break;
+            if (budgeted && (modelId == -1 || this.biomeUploads.get() == 0) && System.nanoTime() >= deadline) break;
             upload = this.uploadResults.poll();
         } while (upload != null);
         UploadStream.INSTANCE.commit();
