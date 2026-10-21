@@ -38,7 +38,7 @@ import static org.lwjgl.opengl.GL45C.glBindTextureUnit;
 import static org.lwjgl.opengl.GL45C.glTextureParameterf;
 
 public class NormalRenderPipeline extends AbstractRenderPipeline {
-    private final boolean beacons=me.cortex.voxy.client.core.beacon.SeenBeacons.enabled();
+    private final boolean beacons=me.cortex.voxy.client.core.beacon.SeenBeacons.enabled()&&!Minecraft.useShaderTransparency();
     public boolean hasBeacons(){return beacons;}
     private GlTexture colourTex;
     private GlTexture colourSSAOTex;
