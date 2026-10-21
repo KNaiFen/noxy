@@ -15,6 +15,7 @@ public final class SeenBeacons {
     public record Segment(int height, float red, float green, float blue) {}
     public static final class Entry {
         public final BlockPos pos;
+        public final int slot;
         public List<Segment> segments = List.of();
         public long version;
         public String reason="created";
@@ -22,10 +23,11 @@ public final class SeenBeacons {
         public int observedSectionCount;
         public long observationEpoch;
         BeaconBlockEntity live;
-        Entry(BlockPos pos) { this.pos = pos; }
+        Entry(BlockPos pos,int slot) { this.pos = pos;this.slot=slot; }
     }
     private static ClientLevel world;
     private static final Map<BlockPos, Entry> entries = new LinkedHashMap<>();
+    private static final Entry[] retained=new Entry[MAX_RECORDS];
     private static final Set<BlockPos> vanilla = new HashSet<>();
     private static final Set<Long> unloaded = new HashSet<>();
     public static long frame, captures, changes;
@@ -37,7 +39,7 @@ public final class SeenBeacons {
     private SeenBeacons() {}
     public static void world(ClientLevel next) {
         if (world == next) return;
-        world = next; entries.clear(); vanilla.clear(); unloaded.clear(); captures = changes = recordRejections = recordEvictions = 0;lastRejected=Map.of();
+        world = next; entries.clear();Arrays.fill(retained,null); vanilla.clear(); unloaded.clear(); captures = changes = recordRejections = recordEvictions = 0;lastRejected=Map.of();
     }
     public static void capture(BeaconBlockEntity beacon) {
         if (!ENABLED || !(beacon.getLevel() instanceof ClientLevel level)) return;
@@ -48,15 +50,17 @@ public final class SeenBeacons {
         if(resident==null||resident.getBlockEntity(pos)!=beacon){if(entry!=null){entry.live=null;entry.reason="unobservable-tick";}return;}
         captures++;unloaded.remove(net.minecraft.world.level.ChunkPos.asLong(pos.getX()>>4,pos.getZ()>>4));
         if (entry == null) {
-            entry = new Entry(pos.immutable());entry.observationEpoch=frame;
+            entry = new Entry(pos.immutable(),entries.size());entry.observationEpoch=frame;
             if (entries.size() == MAX_RECORDS) {
                 var worst=Collections.max(entries.values(),RETENTION);
                 if(RETENTION.compare(entry,worst)>=0){recordRejections++;lastRejected=Map.of("pos",pos.toShortString(),"epoch",frame,"status","RECORD_LIMIT_EXCEEDED");return;}
+                entry=new Entry(entry.pos,worst.slot);entry.observationEpoch=frame;
                 var oldest=worst.pos;entries.remove(oldest);recordEvictions++;
                 long chunk=net.minecraft.world.level.ChunkPos.asLong(oldest.getX()>>4,oldest.getZ()>>4);
                 if(entries.keySet().stream().noneMatch(p->net.minecraft.world.level.ChunkPos.asLong(p.getX()>>4,p.getZ()>>4)==chunk))unloaded.remove(chunk);
             }
             entries.put(entry.pos, entry);
+            retained[entry.slot]=entry;
         }
         entry.live = beacon;entry.observationEpoch=frame;
         var sections = beacon.getBeamSections();
@@ -86,18 +90,6 @@ public final class SeenBeacons {
     public static void begin(ClientLevel level) {
         if (!ENABLED) return;
         world(level); frame++; vanilla.clear(); vanillaCount = lodCount = 0;
-        if (level == null) return;
-        for (var entry : entries.values()) {
-            if(unloaded.contains(net.minecraft.world.level.ChunkPos.asLong(entry.pos.getX()>>4,entry.pos.getZ()>>4)))continue;
-            var chunk = level.getChunkSource().getChunk(entry.pos.getX() >> 4, entry.pos.getZ() >> 4, ChunkStatus.FULL, false);
-            if (chunk == null) { entry.live = null; continue; }
-            var current = chunk.getBlockEntity(entry.pos);
-            if (current instanceof BeaconBlockEntity && current != entry.live) {
-                // A loaded replacement must publish its own getter before the old observation can draw.
-                entry.live = current instanceof BeaconBlockEntity beacon ? beacon : null;
-                if (!entry.segments.isEmpty()||!entry.snapshotStatus.equals("INACTIVE")) { entry.segments = List.of();entry.snapshotStatus="INACTIVE"; entry.version++; changes++;entry.reason="replacement-beacon"; }
-            }
-        }
     }
     public static void unload(int x, int z) {
         if(!ENABLED)return;
@@ -120,12 +112,9 @@ public final class SeenBeacons {
         // Only retained observations need native ownership exclusion; rejected positions have no LOD candidate.
         if (ENABLED && beacon.getLevel() == world && entries.containsKey(beacon.getBlockPos()) && !beacon.getBeamSections().isEmpty()) vanilla.add(beacon.getBlockPos());
     }
-    public static Collection<Entry> distant() {
-        vanillaCount = vanilla.size();
-        var result = new ArrayList<Entry>();
-        for (var entry : entries.values()) if (!entry.segments.isEmpty() && !vanilla.contains(entry.pos)) result.add(entry);
-        lodCount = result.size(); return result;
-    }
+    public static Entry observation(int slot){return retained[slot];}
+    public static boolean nativeOwner(Entry entry){return vanilla.contains(entry.pos);}
+    public static void renderedCounts(int distant){vanillaCount=vanilla.size();lodCount=distant;}
     public static Map<String, Object> diagnostics() {
         var sources = new ArrayList<Map<String,Object>>();
         entries.values().stream().sorted(RETENTION).forEach(entry->sources.add(Map.of("pos",entry.pos.toShortString(),"version",entry.version,"segments",entry.segments,"live",entry.live!=null,"vanilla",vanilla.contains(entry.pos),"lod",!entry.segments.isEmpty()&&!vanilla.contains(entry.pos),"reason",entry.reason,"snapshotStatus",entry.snapshotStatus,"observedSectionCount",entry.observedSectionCount,"observationEpoch",entry.observationEpoch)));

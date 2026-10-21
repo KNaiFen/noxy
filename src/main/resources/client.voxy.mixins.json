@@ -49,6 +49,7 @@
     "minecraft.MixinBeaconObservation",
     "minecraft.MixinBeaconOwnership",
     "minecraft.MixinBeaconChunk",
+    "minecraft.MixinBeaconChanges",
     "minecraft.MixinBeaconFrame",
     "minecraft.MixinMinecraft",
     "minecraft.MixinRenderSystem",

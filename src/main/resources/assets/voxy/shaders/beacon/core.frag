@@ -6,7 +6,7 @@ layout(binding=3) uniform sampler2D earlyDepth;
 layout(location=4) uniform mat4 inverseSource;
 layout(location=8) uniform mat4 inverseTerrain;
 layout(location=12) uniform vec2 screenSize;
-layout(location=15) uniform vec3 segmentColour;
+flat in vec3 segmentColour;
 in vec2 uv;
 out vec4 colour;
 void main(){

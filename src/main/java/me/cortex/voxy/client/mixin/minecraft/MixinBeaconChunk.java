@@ -10,10 +10,13 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.function.Consumer;
 
 @Mixin(ClientChunkCache.class)
 public class MixinBeaconChunk {
+    @Inject(method="drop",at=@At("HEAD"))
+    private void noxy$unload(int x,int z,CallbackInfo ci){SeenBeacons.unload(x,z);}
     @Inject(method="replaceWithPacketData",at=@At("RETURN"))
     private void noxy$completeChunk(int x,int z,FriendlyByteBuf data,CompoundTag heightmaps,Consumer<ClientboundLevelChunkPacketData.BlockEntityTagOutput> consumer,CallbackInfoReturnable<LevelChunk> ci) {
         if(ci.getReturnValue()!=null)SeenBeacons.loaded(ci.getReturnValue());

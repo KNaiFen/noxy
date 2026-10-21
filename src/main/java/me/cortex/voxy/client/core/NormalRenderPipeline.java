@@ -49,9 +49,13 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
     private GlTexture earlySourceDepth;
     private NormalBeaconCore beaconCore;
     private int lateSource,lateWidth,lateHeight;
+    private final int[] lateBuffers=new int[5];
+    private final Matrix4f lateInverse=new Matrix4f();
+    private final float[] lateMatrix=new float[16];
 
     public void renderBeaconsAfterBlockEntities(Viewport<?> viewport,float partial) {
-        int[] buffers=new int[5];for(int i=0;i<5;i++)buffers[i]=glGetIntegeri(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING,i+1);
+        for(int i=0;i<5;i++)lateBuffers[i]=glGetIntegeri(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING,i+1);
+        int beaconBuffer=glGetIntegeri(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING,8);
         int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
         if(beaconCore==null)beaconCore=new NormalBeaconCore(properties);
         beaconCore.render(viewport,colourSSAOTex.id,fb.getDepthTex().id,source,earlySourceDepth.id,partial);
@@ -62,7 +66,8 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
         org.lwjgl.opengl.GL20C.glUseProgram(0);glEnable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);
         com.mojang.blaze3d.platform.GlStateManager._glBindVertexArray(0);
         for(int i=0;i<8;i++){com.mojang.blaze3d.platform.GlStateManager._activeTexture(GL_TEXTURE0+i);com.mojang.blaze3d.platform.GlStateManager._bindTexture(0);glBindSampler(i,0);}
-        for(int i=0;i<5;i++)org.lwjgl.opengl.GL30C.glBindBufferBase(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER,i+1,buffers[i]);
+        for(int i=0;i<5;i++)org.lwjgl.opengl.GL30C.glBindBufferBase(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER,i+1,lateBuffers[i]);
+        org.lwjgl.opengl.GL30C.glBindBufferBase(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER,8,beaconBuffer);
     }
 
     protected NormalRenderPipeline(RenderProperties properties, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {
@@ -193,7 +198,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
     public void bindLateTranslucent(int program,Viewport<?> view) {
         if(earlySourceDepth==null)return;
         glBindTextureUnit(6,org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME));glBindTextureUnit(7,earlySourceDepth.id);glBindSampler(6,0);glBindSampler(7,0);
-        org.lwjgl.opengl.GL41C.glProgramUniformMatrix4fv(program,60,false,new Matrix4f(view.vanillaProjection).invert().get(new float[16]));org.lwjgl.opengl.GL41C.glProgramUniformMatrix4fv(program,64,false,new Matrix4f(view.projection).invert().get(new float[16]));org.lwjgl.opengl.GL41C.glProgramUniform2f(program,68,view.width,view.height);
+        org.lwjgl.opengl.GL41C.glProgramUniformMatrix4fv(program,60,false,lateInverse.set(view.vanillaProjection).invert().get(lateMatrix));org.lwjgl.opengl.GL41C.glProgramUniformMatrix4fv(program,64,false,lateInverse.set(view.projection).invert().get(lateMatrix));org.lwjgl.opengl.GL41C.glProgramUniform2f(program,68,view.width,view.height);
     }
 
     @Override
