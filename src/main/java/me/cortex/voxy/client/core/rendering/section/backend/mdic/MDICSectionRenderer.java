@@ -141,6 +141,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         translucentFrag = translucentFrag==null?frag:translucentFrag;
 
         this.translucentTerrainShader = tryCompilePatchedOrNormal(builder.define("TRANSLUCENT"), translucentFrag, frag);
+        if(me.cortex.voxy.client.core.beacon.SeenBeacons.ENABLED&&pipeline instanceof me.cortex.voxy.client.core.NormalRenderPipeline&&org.lwjgl.opengl.GL20C.glGetUniformLocation(this.translucentTerrainShader.id(),"beaconScreen")!=68)throw new IllegalStateException("Beacon late-depth shader fallback");
         this.opaqueRadiusLocation=org.lwjgl.opengl.GL20C.glGetUniformLocation(this.terrainShader.id(),"distantRadiusSquared");
         this.translucentRadiusLocation=org.lwjgl.opengl.GL20C.glGetUniformLocation(this.translucentTerrainShader.id(),"distantRadiusSquared");
         if(this.opaqueRadiusLocation<0||this.translucentRadiusLocation<0)throw new IllegalStateException("LOD radius uniform missing");
@@ -266,6 +267,8 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         glBindVertexArray(GlVertexArray.STATIC_VAO);//Needs to be before binding
         this.pipeline.setupAndBindTranslucent(viewport);
         this.bindRenderingBuffers(viewport);
+
+        if(me.cortex.voxy.client.core.beacon.SeenBeacons.ENABLED&&pipeline instanceof me.cortex.voxy.client.core.NormalRenderPipeline normal)normal.bindLateTranslucent(this.translucentTerrainShader.id(),viewport);
 
         glMemoryBarrier(GL_COMMAND_BARRIER_BIT|GL_SHADER_STORAGE_BARRIER_BIT);//Barrier everything is needed
         glProvokingVertex(GL_FIRST_VERTEX_CONVENTION);

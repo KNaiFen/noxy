@@ -128,7 +128,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         this.postOpaquePreTranslucent(viewport, sourceFrameBuffer);
         GPUTiming.INSTANCE.marker("RT");
 
-        if (!this.deferTranslucency) {
+        if (!this.deferTranslucency && !(this instanceof NormalRenderPipeline && me.cortex.voxy.client.core.beacon.SeenBeacons.ENABLED)) {
             rs.renderTranslucent(viewport);
         }
         GPUTiming.INSTANCE.marker();

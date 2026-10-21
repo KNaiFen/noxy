@@ -46,6 +46,10 @@
     "minecraft.MixinGameRenderer",
     // "minecraft.MixinGlDebug",
     "minecraft.MixinLevelRenderer",
+    "minecraft.MixinBeaconObservation",
+    "minecraft.MixinBeaconOwnership",
+    "minecraft.MixinBeaconChunk",
+    "minecraft.MixinBeaconFrame",
     "minecraft.MixinMinecraft",
     "minecraft.MixinRenderSystem",
 //? if 1.21.1

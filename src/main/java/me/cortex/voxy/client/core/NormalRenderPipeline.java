@@ -46,12 +46,30 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
     private final FullscreenBlit finalBlit;
 
     private final SSAO ssao;
+    private GlTexture earlySourceDepth;
+    private NormalBeaconCore beaconCore;
+    private int lateSource,lateWidth,lateHeight;
+
+    public void renderBeaconsAfterBlockEntities(Viewport<?> viewport,float partial) {
+        int[] buffers=new int[5];for(int i=0;i<5;i++)buffers[i]=glGetIntegeri(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING,i+1);
+        int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        if(beaconCore==null)beaconCore=new NormalBeaconCore(properties);
+        beaconCore.render(viewport,colourSSAOTex.id,fb.getDepthTex().id,source,earlySourceDepth.id,partial);
+        beaconCore.merge(fb.framebuffer.id);
+        glEnable(GL_STENCIL_TEST);glStencilFunc(GL_EQUAL,1,255);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
+        ((me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer)sectionRenderer).renderTranslucent(viewport);
+        finish(viewport,lateSource,lateWidth,lateHeight);
+        org.lwjgl.opengl.GL20C.glUseProgram(0);glEnable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);
+        com.mojang.blaze3d.platform.GlStateManager._glBindVertexArray(0);
+        for(int i=0;i<8;i++){com.mojang.blaze3d.platform.GlStateManager._activeTexture(GL_TEXTURE0+i);com.mojang.blaze3d.platform.GlStateManager._bindTexture(0);glBindSampler(i,0);}
+        for(int i=0;i<5;i++)org.lwjgl.opengl.GL30C.glBindBufferBase(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER,i+1,buffers[i]);
+    }
 
     protected NormalRenderPipeline(RenderProperties properties, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {
         super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, false);
         this.useEnvFog = VoxyConfig.CONFIG.useEnvironmentalFog;
         this.finalBlit = new FullscreenBlit(properties, "voxy:post/blit_texture_depth_cutout.frag",
-                a->a.defineIf("USE_ENV_FOG", this.useEnvFog).define("EMIT_COLOUR").define("OBJECT_DEPTH"));
+                a->a.defineIf("USE_ENV_FOG", this.useEnvFog).define("EMIT_COLOUR").define("OBJECT_DEPTH").defineIf("BEACON_CORE", me.cortex.voxy.client.core.beacon.SeenBeacons.ENABLED));
 
 
         this.ssao = SSAO.createSSAO(properties, VoxyConfig.CONFIG.getSSAOMode());
@@ -59,6 +77,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     protected int setup(Viewport<?> viewport, int sourceFB, int srcWidth, int srcHeight) {
+        if(beaconCore!=null)beaconCore.beginFrame();
         if (this.colourTex == null || this.colourTex.getHeight() != viewport.height || this.colourTex.getWidth() != viewport.width) {
             if (this.colourTex != null) {
                 this.colourTex.free();
@@ -101,7 +120,9 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
         this.finalBlit.bind();
         int objectDepth = this.objectFrameDepth();
         glUniform1i(9, objectDepth != 0 ? 1 : 0);
-        if (objectDepth != 0) {
+        int coreDepth=beaconCore==null?0:beaconCore.depthTexture();
+        if(me.cortex.voxy.client.core.beacon.SeenBeacons.ENABLED){glUniform1i(12,coreDepth!=0?1:0);glBindTextureUnit(5,coreDepth);glBindSampler(5,0);}
+        if (objectDepth != 0 || coreDepth != 0) {
             glBindTextureUnit(4, objectDepth);
             glBindSampler(4, 0);
             boolean zeroToOne = glGetInteger(org.lwjgl.opengl.GL45C.GL_CLIP_DEPTH_MODE) == org.lwjgl.opengl.GL45C.GL_ZERO_TO_ONE;
@@ -145,6 +166,12 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
             glDisable(GL_STENCIL_TEST);
             glDisable(GL_DEPTH_TEST);
         }
+        if(me.cortex.voxy.client.core.beacon.SeenBeacons.ENABLED) {
+            lateSource=sourceFrameBuffer;lateWidth=srcWidth;lateHeight=srcHeight;
+            int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(sourceFrameBuffer,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+            if(earlySourceDepth==null||earlySourceDepth.getWidth()!=srcWidth||earlySourceDepth.getHeight()!=srcHeight){if(earlySourceDepth!=null)earlySourceDepth.free();earlySourceDepth=new GlTexture().store(GL_DEPTH_COMPONENT32F,1,srcWidth,srcHeight);}
+            org.lwjgl.opengl.GL43C.glCopyImageSubData(source,GL_TEXTURE_2D,0,0,0,0,earlySourceDepth.id,GL_TEXTURE_2D,0,0,0,0,srcWidth,srcHeight,1);
+        }
         //glBlitNamedFramebuffer(this.fbSSAO.id, sourceFrameBuffer, 0,0, viewport.width, viewport.height, 0,0, viewport.width, viewport.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
 
@@ -158,8 +185,20 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
         glBindFramebuffer(GL_FRAMEBUFFER, this.fbSSAO.id);
     }
 
+    @Override public String patchTranslucentShader(me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer<?,?> renderer,String input) {
+        if(!me.cortex.voxy.client.core.beacon.SeenBeacons.ENABLED)return null;
+        return input.replace("#version 460 core", "#version 460 core\n#undef PATCHED_SHADER").replace("void main() {", "layout(binding=6) uniform sampler2D beaconLateSource;\nlayout(binding=7) uniform sampler2D beaconEarlySource;\nlayout(location=60) uniform mat4 beaconInverseSource;\nlayout(location=64) uniform mat4 beaconInverseTerrain;\nlayout(location=68) uniform vec2 beaconScreen;\nvoid main() {\nivec2 beaconPixel=ivec2(gl_FragCoord.xy);float beaconNow=texelFetch(beaconLateSource,beaconPixel,0).r;float beaconOld=texelFetch(beaconEarlySource,beaconPixel,0).r;if(beaconNow!=beaconOld&&beaconNow!=1.){vec2 ndc=gl_FragCoord.xy/beaconScreen*2.-1.;vec4 a=beaconInverseSource*vec4(ndc,beaconNow*2.-1.,1.);vec4 b=beaconInverseTerrain*vec4(ndc,gl_FragCoord.z,1.);if(b.z/b.w<a.z/a.w)discard;}");
+    }
+
+    public void bindLateTranslucent(int program,Viewport<?> view) {
+        if(earlySourceDepth==null)return;
+        glBindTextureUnit(6,org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME));glBindTextureUnit(7,earlySourceDepth.id);glBindSampler(6,0);glBindSampler(7,0);
+        org.lwjgl.opengl.GL41C.glProgramUniformMatrix4fv(program,60,false,new Matrix4f(view.vanillaProjection).invert().get(new float[16]));org.lwjgl.opengl.GL41C.glProgramUniformMatrix4fv(program,64,false,new Matrix4f(view.projection).invert().get(new float[16]));org.lwjgl.opengl.GL41C.glProgramUniform2f(program,68,view.width,view.height);
+    }
+
     @Override
     public void free() {
+        if(beaconCore!=null)beaconCore.free();if(earlySourceDepth!=null)earlySourceDepth.free();
         this.finalBlit.delete();
         this.ssao.free();
         this.fbSSAO.free();

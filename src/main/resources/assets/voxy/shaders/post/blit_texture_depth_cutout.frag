@@ -8,6 +8,10 @@ layout(binding = 4) uniform sampler2D objectDepthTex;
 layout(location = 9) uniform bool objectDepthActive;
 layout(location = 10) uniform vec2 objectDepthToNdc;
 layout(location = 11) uniform float objectSourceClear;
+#ifdef BEACON_CORE
+layout(binding = 5) uniform sampler2D beaconDepthTex;
+layout(location = 12) uniform bool beaconDepthActive;
+#endif
 #endif
 
 #ifdef EMIT_COLOUR
@@ -75,6 +79,10 @@ void main() {
 #ifdef OBJECT_DEPTH
     float objectDepth = objectDepthActive ? texture(objectDepthTex, UV.xy).r : FAR;
     bool objectSurface = objectDepth != FAR && abs(objectDepth - depth) <= 2.0 / 16777215.0;
+#ifdef BEACON_CORE
+    float beaconDepth = beaconDepthActive ? texture(beaconDepthTex, UV.xy).r : FAR;
+    objectSurface = objectSurface || (beaconDepth != FAR && abs(beaconDepth - depth) <= 2.0 / 16777215.0);
+#endif
     if (objectSurface) {
         vec4 view = invProjMat * vec4(UV.xy * 2.0 - 1.0, depth * objectDepthToNdc.x + objectDepthToNdc.y, 1.0);
         point = view.xyz / view.w;
