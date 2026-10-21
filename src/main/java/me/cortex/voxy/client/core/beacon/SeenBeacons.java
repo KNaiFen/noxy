@@ -39,7 +39,7 @@ public final class SeenBeacons {
     private SeenBeacons() {}
     public static void world(ClientLevel next) {
         if (world == next) return;
-        world = next; entries.clear();Arrays.fill(retained,null); vanilla.clear(); unloaded.clear(); captures = changes = recordRejections = recordEvictions = 0;lastRejected=Map.of();
+        world = next; entries.clear();Arrays.fill(retained,null); vanilla.clear(); unloaded.clear(); captures = changes = recordRejections = recordEvictions = 0;vanillaCount=lodCount=0;lastRejected=Map.of();
     }
     public static void capture(BeaconBlockEntity beacon) {
         if (!enabled() || !(beacon.getLevel() instanceof ClientLevel level)) return;
