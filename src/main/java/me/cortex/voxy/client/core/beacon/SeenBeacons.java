@@ -88,7 +88,7 @@ public final class SeenBeacons {
         //? }
     }
     public static void begin(ClientLevel level) {
-        if (!enabled()) {world(null);return;}
+        if (!enabled()) {world(level);vanilla.clear();vanillaCount=lodCount=0;return;}
         world(level); frame++; vanilla.clear(); vanillaCount = lodCount = 0;
     }
     public static void unload(int x, int z) {
