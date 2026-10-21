@@ -63,12 +63,13 @@ final class NormalBeaconCore {
         SeenBeacons.renderedCounts(count);rendered=false;if(count==0)return;
         rendered=true;
         depth.resize(view.width,view.height);glNamedFramebufferTexture(depth.framebuffer.id,GL_COLOR_ATTACHMENT0,colour,0);depth.framebuffer.verify();depth.clear(1);
-        glBindFramebuffer(GL_FRAMEBUFFER,depth.framebuffer.id);glDisable(GL_STENCIL_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glDepthMask(true);
+        glBindFramebuffer(GL_FRAMEBUFFER,depth.framebuffer.id);glDisable(GL_STENCIL_TEST);glEnable(GL_BLEND);glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);glDisable(GL_CULL_FACE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(true);
         shader.bind();glBindVertexArray(me.cortex.voxy.client.core.gl.GlVertexArray.STATIC_VAO);
         glBindTextureUnit(0,Minecraft.getInstance().getTextureManager().getTexture(BeaconRenderer.BEAM_LOCATION).getId());glBindSampler(0,sampler);
         glBindTextureUnit(1,source);glBindTextureUnit(2,terrain);glBindTextureUnit(3,snapshot);for(int i=1;i<4;i++)glBindSampler(i,0);
         glUniformMatrix4fv(4,false,transform.set(view.vanillaProjection).invert().get(matrix));glUniformMatrix4fv(8,false,transform.set(view.projection).invert().get(matrix));
         glUniform2f(12,view.width,view.height);
+        boolean zeroToOne=glGetInteger(GL_CLIP_DEPTH_MODE)==GL_ZERO_TO_ONE;glUniform2f(16,zeroToOne?1:2,zeroToOne?0:-1);
         float tick=Math.floorMod(Minecraft.getInstance().level.getGameTime(),40)+partial;glUniform2f(13,(float)Math.toRadians(tick*2.25-45),-tick*.2f);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER,8,descriptions.id);
         for(int index=0;index<count;index++) {
@@ -77,6 +78,7 @@ final class NormalBeaconCore {
             glUniform1ui(14,owner.slot*SeenBeacons.MAX_CAPTURE_SEGMENTS);glDrawArraysInstanced(GL_TRIANGLES,0,24,owner.segments.size());draws++;
         }
         for(int i=0;i<4;i++){glBindTextureUnit(i,0);glBindSampler(i,0);}
+        glDisable(GL_BLEND);
         glBindFramebuffer(GL_FRAMEBUFFER,0);
     }
     void merge(int framebuffer) {

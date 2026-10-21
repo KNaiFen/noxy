@@ -10,7 +10,7 @@ import java.util.*;
 
 /** Session-only observations from actual client beacon ticks. Never requests a chunk. */
 public final class SeenBeacons {
-    public static final boolean ENABLED = Boolean.getBoolean("noxy.beaconCorePrototype");
+    public static boolean enabled(){return me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.distantBeacons;}
     public static final int MAX_RECORDS=256, MAX_CAPTURE_SEGMENTS=16;
     public record Segment(int height, float red, float green, float blue) {}
     public static final class Entry {
@@ -42,7 +42,7 @@ public final class SeenBeacons {
         world = next; entries.clear();Arrays.fill(retained,null); vanilla.clear(); unloaded.clear(); captures = changes = recordRejections = recordEvictions = 0;lastRejected=Map.of();
     }
     public static void capture(BeaconBlockEntity beacon) {
-        if (!ENABLED || !(beacon.getLevel() instanceof ClientLevel level)) return;
+        if (!enabled() || !(beacon.getLevel() instanceof ClientLevel level)) return;
         world(level);
         var pos = beacon.getBlockPos(); var entry = entries.get(pos);
         var resident=level.getChunkSource().getChunk(pos.getX()>>4,pos.getZ()>>4,ChunkStatus.FULL,false);
@@ -88,15 +88,15 @@ public final class SeenBeacons {
         //? }
     }
     public static void begin(ClientLevel level) {
-        if (!ENABLED) return;
+        if (!enabled()) {world(null);return;}
         world(level); frame++; vanilla.clear(); vanillaCount = lodCount = 0;
     }
     public static void unload(int x, int z) {
-        if(!ENABLED)return;
+        if(!enabled())return;
         for(var entry:entries.values())if(entry.pos.getX()>>4==x&&entry.pos.getZ()>>4==z){entry.live=null;unloaded.add(net.minecraft.world.level.ChunkPos.asLong(x,z));}
     }
     public static void loaded(net.minecraft.world.level.chunk.LevelChunk chunk) {
-        if(!ENABLED)return;
+        if(!enabled())return;
         unloaded.remove(chunk.getPos().toLong());
         for(var entry:entries.values())if(entry.pos.getX()>>4==chunk.getPos().x&&entry.pos.getZ()>>4==chunk.getPos().z){
             entry.live=null;
@@ -104,13 +104,13 @@ public final class SeenBeacons {
         }
     }
     public static void changed(BlockPos pos, BlockState state) {
-        if(!ENABLED||state.is(Blocks.BEACON))return;
+        if(!enabled()||state.is(Blocks.BEACON))return;
         var entry=entries.get(pos);
         if(entry!=null&&(!entry.segments.isEmpty()||!entry.snapshotStatus.equals("INACTIVE"))){entry.live=null;entry.segments=List.of();entry.snapshotStatus="INACTIVE";entry.version++;changes++;entry.reason="block-state:"+state;}
     }
     public static void vanilla(BeaconBlockEntity beacon) {
         // Only retained observations need native ownership exclusion; rejected positions have no LOD candidate.
-        if (ENABLED && beacon.getLevel() == world && entries.containsKey(beacon.getBlockPos()) && !beacon.getBeamSections().isEmpty()) vanilla.add(beacon.getBlockPos());
+        if (enabled() && beacon.getLevel() == world && entries.containsKey(beacon.getBlockPos()) && !beacon.getBeamSections().isEmpty()) vanilla.add(beacon.getBlockPos());
     }
     public static Entry observation(int slot){return retained[slot];}
     public static boolean nativeOwner(Entry entry){return vanilla.contains(entry.pos);}

@@ -2,10 +2,12 @@
 layout(location=0) uniform mat4 mvp;
 layout(location=13) uniform vec2 animation;
 layout(location=14) uniform uint segmentBase;
+layout(location=12) uniform vec2 screenSize;
 struct Segment {vec4 heights;vec4 colour;};
 layout(binding=8,std430) readonly buffer Descriptions {Segment segments[];};
 out vec2 uv;
 flat out vec3 segmentColour;
+out float coverage;
 void main(){
     Segment segment=segments[segmentBase+uint(gl_InstanceID)];vec2 heights=segment.heights.xy;segmentColour=segment.colour.rgb;
     const int corners[6]=int[6](0,1,2,2,1,3);
@@ -14,4 +16,17 @@ void main(){
     vec3 position=vec3(cos(angle)*.2,mix(heights.x,heights.y,float(corner>>1)),sin(angle)*.2);
     uv=vec2(float(corner&1),(position.y-heights.x)*2.5+animation.y);
     gl_Position=mvp*vec4(position,1);
+    vec4 axis=mvp*vec4(0,position.y,0,1);
+    float left=1e30,right=-1e30;
+    for(int i=0;i<4;i++){
+        float a=-animation.x+float(i)*1.57079632679;
+        vec4 clip=mvp*vec4(cos(a)*.2,position.y,sin(a)*.2,1);
+        float x=clip.x/clip.w;left=min(left,x);right=max(right,x);
+    }
+    float width=(right-left)*screenSize.x*.5;
+    coverage=clamp(width,0.,1.);
+    if(width<1.&&axis.w>0.){
+        float center=(left+right)*.5;
+        gl_Position.x=(center+(gl_Position.x/gl_Position.w-center)/width)*gl_Position.w;
+    }
 }

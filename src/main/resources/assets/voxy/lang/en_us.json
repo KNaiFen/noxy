@@ -42,6 +42,8 @@
   "voxy.config.noxy.terrainShadows": "Distant terrain shadows",
   "voxy.config.noxy.terrainShadows.tooltip": "Enable distant terrain shadows with supported shader packs, increasing shadow rendering cost. Applying rebuilds distant terrain and reloads the shader pack once.",
   "voxy.config.noxy.fullDistanceDepth": "Full-distance depth",
+  "voxy.config.noxy.distantBeacons": "Distant beacons",
+  "voxy.config.noxy.distantBeacons.tooltip": "Show previously observed beacon cores in this session. Retains 256 observations, draws up to 32 columns with 16 colour segments each, and approximates subpixel coverage. Applying rebuilds distant terrain.",
   "voxy.config.noxy.fullDistanceDepth.tooltip": "Provide full distant terrain depth to compatible post-processing or upscaling paths, potentially increasing depth processing cost. Applying rebuilds distant terrain and reloads the shader pack once.",
 
   "voxy.config.general.enabled": "Enable Noxy",

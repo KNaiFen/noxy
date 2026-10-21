@@ -37,6 +37,7 @@ public final class NoxyRenderConfig {
     @SerializedName("noxy.spreadShadowUpdates") public volatile boolean spreadShadowUpdates = true;
     @SerializedName("noxy.incrementalSeasonUpdates") public volatile boolean incrementalSeasonUpdates = true;
     @SerializedName("diagnostics.rebuildDiagnostics") public volatile boolean rebuildDiagnostics = false;
+    @SerializedName("features.distantBeacons") public volatile boolean distantBeacons = false;
 
     public void save() {
         var path = VoxyCommon.getPlatformUtil().getConfigDir().resolve("noxy-render.json");

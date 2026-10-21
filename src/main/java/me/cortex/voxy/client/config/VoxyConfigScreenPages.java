@@ -296,6 +296,7 @@ public abstract class VoxyConfigScreenPages {
                 OptionGroup.createBuilder()
                         .add(renderToggle("terrainShadows", v -> config.terrainShadows = v, () -> config.terrainShadows, true))
                         .add(renderToggle("fullDistanceDepth", v -> config.fullDistanceDepth = v, () -> config.fullDistanceDepth, true))
+                        .add(renderToggle("distantBeacons", v -> config.distantBeacons = v, () -> config.distantBeacons, true))
                         .build()));
     }
 

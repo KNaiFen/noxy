@@ -42,6 +42,8 @@
   "voxy.config.noxy.terrainShadows": "远景地形阴影",
   "voxy.config.noxy.terrainShadows.tooltip": "为支持的光影包启用远景地形投影，增加阴影绘制成本。保存后统一重建远景并重载光影包。",
   "voxy.config.noxy.fullDistanceDepth": "完整远景深度",
+  "voxy.config.noxy.distantBeacons": "远景信标",
+  "voxy.config.noxy.distantBeacons.tooltip": "显示当前会话已观察的远景信标核心。最多保存256根，每帧绘制32根，每根最多16色段；亚像素采用覆盖近似。保存后重建远景。",
   "voxy.config.noxy.fullDistanceDepth.tooltip": "向兼容的后处理或超分辨率路径提供完整远景深度，可能增加深度处理成本。保存后统一重建远景并重载光影包。",
 
   "voxy.config.general.enabled": "启用 Noxy",

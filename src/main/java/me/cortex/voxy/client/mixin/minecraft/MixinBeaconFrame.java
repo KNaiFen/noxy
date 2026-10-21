@@ -17,7 +17,7 @@ public class MixinBeaconFrame {
     private void begin(CallbackInfo ci){SeenBeacons.begin(Minecraft.getInstance().level);}
     @Inject(method="renderLevel",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;endBatch(Lnet/minecraft/client/renderer/RenderType;)V",ordinal=23,shift=At.Shift.AFTER))
     private void late(CallbackInfo ci){
-        if(!SeenBeacons.ENABLED||IrisUtil.irisShaderPackEnabled()||Minecraft.useShaderTransparency())return;
+        if(!SeenBeacons.enabled()||IrisUtil.irisShaderPackEnabled()||Minecraft.useShaderTransparency())return;
         var system=((IGetVoxyRenderSystem)this).voxy$getRenderSystem();
         if(system!=null&&system.getViewport()!=null&&system.getPipeline() instanceof NormalRenderPipeline normal)normal.renderBeaconsAfterBlockEntities(system.getViewport(),Minecraft.getInstance().getFrameTime());
     }
