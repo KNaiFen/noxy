@@ -227,7 +227,7 @@ public class IrisVoxyRenderPipelineData {
                 }
             };//Writes all the uniforms to the locations
         }
-        return new StructLayout(pos*4, structLayout, updater);//*4 since each slot is 4 bytes
+        return new StructLayout((pos+3&~3)*4, structLayout, updater);// std140 blocks include trailing 16-byte alignment
     }
 
     private static LongConsumer createWriter(long offset, FunctionReturn ret, CachedUniform uniform) {
