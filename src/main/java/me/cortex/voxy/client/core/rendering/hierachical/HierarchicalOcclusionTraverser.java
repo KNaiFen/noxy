@@ -99,7 +99,9 @@ public class HierarchicalOcclusionTraverser {
         this.nodeManager.setTLNAddRemoveCallbacks(this::addTLN, this::remTLN);
     }
 
+    private me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature curvature;
     public void lateStageCompile(AbstractRenderPipeline pipeline) {
+        this.curvature=pipeline.worldCurvature();
         String taa = pipeline.taaFunction("getTAA");
         var scr = ShaderLoader.parse("voxy:lod/hierarchical/traversal_dev.comp");
         if (taa != null) {
@@ -107,6 +109,7 @@ public class HierarchicalOcclusionTraverser {
             this.pipeline = pipeline;
         }
         this.traversal = Shader.makeAuto(PRINTF_processor)
+            .defineIf("CURVATURE_WORLD",this.curvature.enabled())
             .apply(pipeline.properties::apply)
             .defineIf("DEBUG", HIERARCHICAL_SHADER_DEBUG)
             .define("MAX_ITERATIONS", MAX_ITERATIONS)
@@ -256,6 +259,7 @@ public class HierarchicalOcclusionTraverser {
         //UploadStream.INSTANCE.commit(); //Done inside traversal
 
         this.traversal.bind();
+        if(this.curvature.enabled())org.lwjgl.opengl.GL20C.glUniform4f(20,this.curvature.protectedRadiusBlocks(),this.curvature.inverseTwoRadius(),1,0);
         this.bindings(viewport);
 
         //Bind shader uniforms for taa if we have a pipeline

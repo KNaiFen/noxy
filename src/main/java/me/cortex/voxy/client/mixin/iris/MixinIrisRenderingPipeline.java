@@ -71,12 +71,20 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
     private void voxy$injectViewportSetup(CallbackInfo ci) {
         if (this.pipeline != null && this.pipeline.thePipeline != null) {
             var shadows = this.pipeline.thePipeline.getShadows();
-            if (shadows != null) shadows.publish();
+            if (shadows != null&&!this.pipeline.thePipeline.usesCurvatureShadowReference()) shadows.publish();
         }
         if (IrisUtil.CAPTURED_VIEWPORT_PARAMETERS != null) {
             var renderer = ((IGetVoxyRenderSystem) Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
             if (renderer != null) {
-                IrisUtil.CAPTURED_VIEWPORT_PARAMETERS.apply(renderer);
+                var viewport=IrisUtil.CAPTURED_VIEWPORT_PARAMETERS.apply(renderer);
+                if(this.pipeline!=null&&this.pipeline.thePipeline!=null&&this.pipeline.thePipeline.needsAccurateCurvatureShadows(viewport))
+                    this.pipeline.thePipeline.prepareAccurateCurvatureShadows(viewport,
+                            //? if 1.20.1 {
+                            net.irisshaders.iris.shadows.ShadowRenderer.createShadowModelView(((IrisRenderingPipeline)(Object)this).getSunPathRotation(),0).last().pose());
+                            //? } else {
+                            // Iris 1.8 adds near/far arguments; its model-view rotation does not use either plane.
+                            net.irisshaders.iris.shadows.ShadowRenderer.createShadowModelView(((IrisRenderingPipeline)(Object)this).getSunPathRotation(),0,0,0).last().pose());
+                            //? }
             }
         }
     }

@@ -25,6 +25,11 @@ import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL33.*;
 
 public class IrisShaderPatch {
+    /** Immutable shader-pack request; the pipeline publishes its effective parameters. */
+    public record WorldCurvature(int contract,boolean enabled,float radiusBlocks,float protectedRadiusBlocks) {
+        public static final WorldCurvature OFF=new WorldCurvature(0,false,0,0);
+        public float inverseTwoRadius(){return enabled?1/(2*radiusBlocks):0;}
+    }
     public static final int VERSION = ((IntSupplier)()->1).getAsInt();
     public static final int SHADER_DEFINE_VERSION = 2;
 
@@ -162,6 +167,7 @@ public class IrisShaderPatch {
     }
 
     private static class PatchGson extends ShadowOptions {
+        public WorldCurvature worldCurvature;
         public int version;//TODO maybe replace with semver?
         public int[] opaqueDrawBuffers;
         public int[] translucentDrawBuffers;
@@ -234,6 +240,7 @@ public class IrisShaderPatch {
     }
 
     public ShadowOptions getShadowOptions() { return this.patchData; }
+    public WorldCurvature getWorldCurvature() { return this.patchData.worldCurvature==null?WorldCurvature.OFF:this.patchData.worldCurvature; }
 
     public boolean skipShaderDepthHackFix() { return this.patchData.skipShaderDepthHackFix; }
     public Int2ObjectMap<String> getSSBOs() {

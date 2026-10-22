@@ -17,6 +17,16 @@ layout(location = 144) uniform mat4 previousPartMvp[16];
 layout(location = 0) out vec3 worldNormal;
 layout(location = 1) out vec2 objectUv;
 layout(location = 2) out flat vec2 objectJitter;
+#ifdef OBJECT_CURVATURE
+layout(location=225) uniform mat4 objectRelativeModel;
+layout(location=229) uniform mat4 objectViewProjection;
+layout(location=233) uniform mat4 previousRelativeModel;
+layout(location=237) uniform mat4 previousViewProjection;
+layout(location=5) out vec3 objectDisplayPosition;
+#define CURVATURE_PARAMETER_LOCATION 241
+#import <voxy:lod/curvature.glsl>
+vec3 objectBend(vec3 p){return curvatureBend(p);}
+#endif
 #ifdef OBJECT_MOTION
 layout(location = 3) out vec4 previousObjectClip;
 layout(location = 4) out flat int historyValid;
@@ -25,12 +35,19 @@ vec2 objectTaaShift();
 void main() {
     int part = int(partIndex);
     gl_Position = (objectPartCount == 0 ? objectMvp : objectPartMvp[part]) * vec4(position, 1.0);
+#ifdef OBJECT_CURVATURE
+    objectDisplayPosition=objectBend(((objectPartCount==0?objectRelativeModel:objectPartMvp[part])*vec4(position,1.0)).xyz);
+    gl_Position=objectViewProjection*vec4(objectDisplayPosition,1.0);
+#endif
     objectJitter = objectTaaShift();
     gl_Position.xy += objectJitter * gl_Position.w;
     worldNormal = (objectPartCount == 0 ? objectNormal : objectPartNormal[part]) * normal;
     objectUv = uv + (objectPartCount == 0 ? vec2(0.0) : objectPartUvOffset[part]);
 #ifdef OBJECT_MOTION
     previousObjectClip = (objectPartCount == 0 ? previousObjectMvp : previousPartMvp[part]) * vec4(position, 1.0);
+#ifdef OBJECT_CURVATURE
+    previousObjectClip=previousViewProjection*vec4(objectBend(((objectPartCount==0?previousRelativeModel:previousPartMvp[part])*vec4(position,1.0)).xyz),1.0);
+#endif
     historyValid = objectHistoryValid;
 #endif
 }

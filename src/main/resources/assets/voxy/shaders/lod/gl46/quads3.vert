@@ -24,6 +24,10 @@
 #import <voxy:lod/block_model.glsl>
 #import <voxy:lod/gl46/bindings.glsl>
 #import <voxy:lod/quad_util.glsl>
+#ifdef CURVATURE_WORLD
+#import <voxy:lod/curvature.glsl>
+layout(location=10) out vec3 curvatureDisplayPosition;
+#endif
 
 layout(location = 0) out flat uvec4 interData;
 layout(location = 2) out flat uint distantLevel;
@@ -59,6 +63,14 @@ distantLevel = getLoDLevel(pos);
 
     uint cornerId = gl_VertexID&3;
 
+    #ifdef CURVATURE_WORLD
+    vec2 mask=vec2((cornerId>>1)&1u,cornerId&1u)*quad.lodScale;
+    vec3 worldOriginal=quad.basePoint+swizzelDataAxis(quad.axis,vec3(quad.quadSizeAddin*mask,0));
+    vec3 worldDisplay=curvatureBend(worldOriginal-cameraSubPos);curvatureDisplayPosition=worldDisplay;
+    distantXZ=worldOriginal.xz-cameraSubPos.xz;
+    gl_Position=MVP*vec4(worldDisplay+cameraSubPos,1);gl_Position.xy+=taaOffset*gl_Position.w;
+    #else
+
     distantXZ = quad.basePoint.xz + swizzelDataAxis(quad.axis, vec3(quad.quadSizeAddin * vec2((gl_VertexID >> 1) & 1, gl_VertexID & 1) * quad.lodScale, 0)).xz - cameraSubPos.xz;
     gl_Position =
     #ifdef USE_NV_JANK
@@ -67,6 +79,7 @@ distantLevel = getLoDLevel(pos);
     #endif
     #endif
     (getQuadCornerPos(quad, cornerId));
+    #endif
 
 
     #ifndef USE_NV_BARRY

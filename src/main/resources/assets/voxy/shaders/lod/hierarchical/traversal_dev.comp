@@ -142,7 +142,11 @@ void traverse(in UnpackedNode node) {
     #ifdef LOD_SHADOW_TRAVERSAL
     if (shadowLod >= 0) {
         vec3 basePos = vec3(((node.pos<<node.lodLevel)-camSecPos)<<5)-camSubSecPos;
+        #ifdef CURVATURE_WORLD
+        _frustumCulled=outsideCurvedFrustum(frustum,basePos,basePos+float(32<<node.lodLevel));
+        #else
         _frustumCulled = outsideFrustum(frustum, basePos, float(32<<node.lodLevel));
+        #endif
     } else
     #endif
     setupScreenspace(node);

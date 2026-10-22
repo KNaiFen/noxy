@@ -12,3 +12,15 @@ bool outsideFrustum(in Frustum frustum, vec3 pos, float size) {
            testPlane(frustum.planes[2], pos, size) && testPlane(frustum.planes[3], pos, size) &&
            testPlane(frustum.planes[4], pos, size));//Dont need to test far plane
 }
+
+#ifdef CURVATURE_WORLD
+#import <voxy:lod/curvature.glsl>
+bool outsideCurvedFrustum(in Frustum frustum,vec3 low,vec3 high) {
+    curvatureBounds(low,high);
+    for(int plane=0;plane<5;plane++) {
+        vec4 p=frustum.planes[plane];
+        if(dot(p.xyz,mix(high,low,lessThan(p.xyz,vec3(0)))) < -p.w)return true;
+    }
+    return false;
+}
+#endif

@@ -13,6 +13,9 @@ layout(local_size_x = 128) in;
 
 #import <voxy:lod/section.glsl>
 #import <voxy:lod/gl46/bindings.glsl>
+#ifdef CURVATURE_WORLD
+#import <voxy:lod/curvature.glsl>
+#endif
 
 //https://github.com/KhronosGroup/GLSL/blob/master/extensions/ext/GL_EXT_shader_16bit_storage.txt
 // adds support for uint8_t which can use for compact visibility buffer
@@ -89,6 +92,17 @@ void main() {
         msk |= uint((((counts.z>>16)&0xFFFFu)!=0) && (relative.z<1 ))<<3;
         msk |= uint(((counts.w      &0xFFFFu)!=0) && (relative.x>-1))<<4;
         msk |= uint((((counts.w>>16)&0xFFFFu)!=0) && (relative.x<1 ))<<5;
+#ifdef CURVATURE_WORLD
+        // Preserve directional buckets; only horizontal face tangents change under F.
+        float scale=float(1u<<detail);
+        vec3 low=cornerPos-scale;
+        vec3 high=cornerPos+33.0*scale;
+        vec2 closest=max(low.xz,vec2(0))+min(high.xz,vec2(0));
+        vec2 farthest=max(abs(low.xz),abs(high.xz));
+        msk&=~3u;
+        msk|=uint((counts.y&65535u)!=0u&&high.y>=curvatureTangentHeight(length(farthest)))<<0;
+        msk|=uint((counts.y>>16)!=0u&&low.y<=curvatureTangentHeight(length(closest)))<<1;
+#endif
 
         msk |= uint(((counts.x>>16)&0xFFFFu)!=0)<<6;
 

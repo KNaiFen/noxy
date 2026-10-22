@@ -81,6 +81,25 @@ vec2 getBaseUV() {
 
 
 #ifdef PATCHED_SHADER
+#ifdef CURVATURE_WORLD
+layout(location=10) in vec3 curvatureDisplayPosition;
+vec3 curvatureTriangleNormal;
+#endif
+vec3 voxy_curvature_triangle_normal() {
+#ifdef CURVATURE_WORLD
+    return curvatureTriangleNormal;
+#else
+    return vec3(0.0);
+#endif
+}
+// Evaluated after Iris has preprocessed the external patch, with this draw's builder defines.
+bool voxy_curvature_fragment() {
+#ifdef CURVATURE_WORLD
+    return true;
+#else
+    return false;
+#endif
+}
 struct VoxyFragmentParameters {
     //TODO: pass in derivative data
     vec4 sampledColour;
@@ -117,6 +136,9 @@ vec4 computeColour(vec2 texturePos, vec4 colour) {
 
 
 void main() {
+#if defined CURVATURE_WORLD && defined PATCHED_SHADER
+    curvatureTriangleNormal=normalize(cross(dFdx(curvatureDisplayPosition),dFdy(curvatureDisplayPosition)));
+#endif
     //vec2 uv = vec2(0);
     //Tile is the tile we are in
     vec2 tile;

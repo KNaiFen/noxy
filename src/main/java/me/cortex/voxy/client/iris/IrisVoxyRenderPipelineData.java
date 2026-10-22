@@ -43,6 +43,8 @@ import static org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER;
 public class IrisVoxyRenderPipelineData {
     public IrisVoxyRenderPipeline thePipeline;
     public final ShadowOptions shadowOptions;
+    public final IrisShaderPatch.WorldCurvature worldCurvature;
+    public final org.joml.Vector4f worldCurvatureUniform=new org.joml.Vector4f();
     public final int[] opaqueDrawTargets;
     public final int[] translucentDrawTargets;
     private final String opaquePatch;
@@ -62,6 +64,7 @@ public class IrisVoxyRenderPipelineData {
     private IrisVoxyRenderPipelineData(IrisShaderPatch patch, int[] opaqueDrawTargets, int[] translucentDrawTargets, StructLayout uniformSet, Runnable blendingSetup, ImageSet imageSet, SSBOSet ssboSet) {
         this.opaqueDrawTargets = opaqueDrawTargets;
         this.shadowOptions = patch.getShadowOptions();
+        this.worldCurvature = patch.getWorldCurvature();
         this.translucentDrawTargets = translucentDrawTargets;
         this.opaquePatch = patch.getPatchOpaqueSource();
         this.translucentPatch = patch.getPatchTranslucentSource();

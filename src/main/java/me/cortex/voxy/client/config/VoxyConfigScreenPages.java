@@ -122,6 +122,7 @@ public abstract class VoxyConfigScreenPages {
                         .setBinding((s, v) -> {
                             // Value stored as float fraction
                             s.sectionRenderDistance = (((float)v) / 16.0f);
+                            storage.reload = true;
 
                             var vrsh = (IGetVoxyRenderSystem) Minecraft.getInstance().levelRenderer;
                             if (vrsh != null) {

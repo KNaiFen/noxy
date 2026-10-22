@@ -47,6 +47,8 @@ import static org.lwjgl.opengl.GL45C.glBindTextureUnit;
 
 public abstract class AbstractRenderPipeline extends TrackedObject {
     public final RenderProperties properties;
+    private final me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature worldCurvature;
+    public final me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature worldCurvature(){return this.worldCurvature;}
     private final BooleanSupplier frexStillHasWork;
 
     private final AsyncNodeManager nodeManager;
@@ -69,8 +71,9 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         glSamplerParameteri(DEPTH_SAMPLER, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     }
 
-    protected AbstractRenderPipeline(RenderProperties properties, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier, boolean deferTranslucency) {
+    protected AbstractRenderPipeline(RenderProperties properties, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier, boolean deferTranslucency, me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature worldCurvature) {
         this.properties = properties;
+        this.worldCurvature = worldCurvature;
         this.frexStillHasWork = frexSupplier;
         this.nodeManager = nodeManager;
         this.nodeCleaner = nodeCleaner;

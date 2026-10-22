@@ -31,8 +31,13 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     @Override public int objectColourOutputs() { return this.data.opaqueDrawTargets.length; }
     private final LodShadowRenderer shadows;
     private final HierarchicalOcclusionTraverser shadowTraversal;
+    private final boolean curvatureShadowReference;
+    public boolean usesCurvatureShadowReference(){return this.curvatureShadowReference;}
 
     public LodShadowRenderer getShadows() { return this.shadows; }
+    public boolean needsAccurateCurvatureShadows(Viewport<?> viewport) {
+        return this.worldCurvature().enabled()&&this.shadows!=null&&(this.curvatureShadowReference||this.shadows.needsCurvatureRefresh(viewport));
+    }
     private final FullscreenBlit depthBlit;
     public final DepthFramebuffer fbTranslucent = new DepthFramebuffer(this.fb.getFormat());
 
@@ -41,8 +46,11 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final GlBuffer shaderUniforms;
 
     public IrisVoxyRenderPipeline(RenderProperties properties, IrisVoxyRenderPipelineData data, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {
-        super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, data.shouldDeferTranslucency());
+        super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, data.shouldDeferTranslucency(), effectiveCurvature(data));
         this.data = data;
+        var curvature=this.worldCurvature();
+        this.curvatureShadowReference=curvature.enabled()&&Boolean.getBoolean("voxy.prototype.curvatureShadowReference");
+        if(curvature.enabled())this.data.worldCurvatureUniform.set(curvature.protectedRadiusBlocks(),curvature.inverseTwoRadius(),1,0);
         if (this.data.thePipeline != null) {
             throw new IllegalStateException("Pipeline data already bound");
         }
@@ -83,7 +91,25 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         this.depthBlit = new FullscreenBlit(properties, "voxy:post/blit_texture_depth_cutout.frag");
         this.shadowTraversal = traversal;
         this.shadows = NoxyRenderConfig.CONFIG.terrainShadows && data.shadowOptions.lodShadowResolution != 0
-                ? new LodShadowRenderer(data.shadowOptions) : null;
+                ? new LodShadowRenderer(data.shadowOptions,this.worldCurvature()) : null;
+    }
+
+    private static me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature effectiveCurvature(IrisVoxyRenderPipelineData data) {
+        var requested=data.worldCurvature;
+        if(!requested.enabled())return me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature.OFF;
+        String reason=null;
+        if(requested.contract()!=1||requested.radiusBlocks()!=32768||requested.protectedRadiusBlocks()!=256)
+            reason="unsupported contract; requires contract1, radius32768, protection base256 / 不支持的合同，要求合同1、半径32768、基础保护范围256";
+        else if(me.cortex.voxy.client.config.VoxyConfig.CONFIG.sectionRenderDistance>4)
+            reason="LOD render distance exceeds2048 blocks / LOD渲染距离超过2048格";
+        else if(data.resolutionScale[0]!=1||data.resolutionScale[1]!=1)
+            reason="requires native resolution / 需要原生分辨率";
+        if(reason!=null){
+            me.cortex.voxy.common.Logger.warn("World curvature disabled / 世界曲率已关闭: "+reason);
+            return me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature.OFF;
+        }
+        float protection=Math.max(256,16*(net.minecraft.client.Minecraft.getInstance().options.getEffectiveRenderDistance()+2));
+        return new me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature(1,true,32768,protection);
     }
 
     @Override
@@ -177,7 +203,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     protected void finish(Viewport<?> viewport, int sourceFrameBuffer, int srcWidth, int srcHeight) {
-        if (this.shadows != null) {
+        if (this.shadows != null && !this.curvatureShadowReference) {
             this.shadows.render(viewport, this.shadowTraversal,
                     (BasicSectionGeometryData) this.sectionRenderer.getGeometryManager(), this.sectionRenderer.getModelStore());
         }
@@ -194,6 +220,10 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         }
     }
 
+
+    public void prepareAccurateCurvatureShadows(Viewport<?> viewport,Matrix4f currentLight) {
+        if(this.shadows!=null)this.shadows.renderAccurate(viewport,this.shadowTraversal,(BasicSectionGeometryData)this.sectionRenderer.getGeometryManager(),this.sectionRenderer.getModelStore(),currentLight);
+    }
 
     @Override
     public void bindUniforms() {

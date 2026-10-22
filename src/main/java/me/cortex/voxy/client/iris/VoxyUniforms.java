@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 import static net.irisshaders.iris.gl.uniform.UniformUpdateFrequency.PER_FRAME;
 
 public class VoxyUniforms {
+    private static final Vector4f NO_CURVATURE=new Vector4f();
 
     public static Matrix4f getViewProjection() {//This is 1 frame late ;-; cries, since the update occurs _before_ the voxy render pipeline
         var getVrs = (IGetVoxyRenderSystem) Minecraft.getInstance().levelRenderer;
@@ -51,6 +52,14 @@ public class VoxyUniforms {
     }
 
     public static void addUniforms(UniformHolder uniforms) {
+        uniforms.uniform4f(PER_FRAME,"vx_lod_shadow_curvature",()->{
+            var pipeline=Iris.getPipelineManager().getPipelineNullable();
+            if(!(pipeline instanceof IGetIrisVoxyPipelineData provider))return NO_CURVATURE;
+            var data=provider.voxy$getPipelineData();
+            return data==null?NO_CURVATURE:data.worldCurvatureUniform;
+        }).uniform3f(PER_FRAME,"vx_lod_shadow_curvature_center",()->{
+            var shadow=currentShadows();return shadow==null?new Vector3f():shadow.getCurvatureCenterFromCamera();
+        });
         uniforms.uniform2f(PER_FRAME, "vx_lod_shadow_voxel_sizes", () -> {
             var shadow = currentShadows();
             return shadow == null ? new Vector2f(16, 4) : shadow.getVoxelSizes();

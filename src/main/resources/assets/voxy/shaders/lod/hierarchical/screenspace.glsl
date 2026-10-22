@@ -66,7 +66,13 @@ void setupScreenspace(in UnpackedNode node) {
 
     vec3 basePos = vec3(((node.pos<<node.lodLevel)-camSecPos)<<5)-camSubSecPos;
 
+    #ifdef CURVATURE_WORLD
+    vec3 curvedLow=basePos,curvedHigh=basePos+float(32<<node.lodLevel);
+    _frustumCulled=outsideCurvedFrustum(frustum,curvedLow,curvedHigh);
+    curvatureBounds(curvedLow,curvedHigh);
+    #else
     _frustumCulled = outsideFrustum(frustum, basePos, float(32<<node.lodLevel));
+    #endif
 
     //Fast exit
     if (_frustumCulled) {
@@ -74,8 +80,13 @@ void setupScreenspace(in UnpackedNode node) {
     }
 
     //TODO: CHECK THIS IS AT ALL RIGHT
+    #ifdef CURVATURE_WORLD
+    vec4 P000=MVP*vec4(curvedLow,1);
+    mat3x4 Axis=mat3x4(MVP[0]*(curvedHigh.x-curvedLow.x),MVP[1]*(curvedHigh.y-curvedLow.y),MVP[2]*(curvedHigh.z-curvedLow.z));
+    #else
     vec4 P000 = MVP * vec4(basePos, 1);
     mat3x4 Axis = mat3x4(MVP)*float(32<<node.lodLevel);
+    #endif
     vec4 P100 = Axis[0] + P000;
     vec4 P001 = Axis[2] + P000;
     vec4 P101 = Axis[2] + P100;
@@ -83,6 +94,13 @@ void setupScreenspace(in UnpackedNode node) {
     vec4 P110 = Axis[1] + P100;
     vec4 P011 = Axis[1] + P001;
     vec4 P111 = Axis[1] + P101;
+
+    #ifdef CURVATURE_WORLD
+    // A box crossing the camera plane has no bounded eight-corner perspective divide.
+    if(min(min(min(P000.w,P100.w),min(P001.w,P101.w)),min(min(P010.w,P110.w),min(P011.w,P111.w)))<=0.0) {
+        _minBB=vec3(0);_maxBB=vec3(1);_screenSize=1e30;return;
+    }
+    #endif
 
     //vec4 P000 = MVP * vec4(basePos, 1);
     //vec4 P100 = MVP * vec4(basePos+vec3(1,0,0)*(32<<node.lodLevel), 1);

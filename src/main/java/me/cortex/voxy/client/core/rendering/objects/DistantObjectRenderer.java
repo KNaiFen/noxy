@@ -14,6 +14,7 @@ import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
+import org.joml.Vector3d;
 import org.joml.Vector4fc;
 import org.lwjgl.system.MemoryStack;
 
@@ -25,6 +26,8 @@ import static org.lwjgl.opengl.GL45C.*;
 
 /** Opaque/cutout objects share scene colour, but never the terrain's placeholder depth/stencil. */
 public final class DistantObjectRenderer extends TrackedObject {
+    private final boolean worldCurvatureEnabled;
+    private final me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature curvature;
     /** texture=0 selects white. Scene owns resources; nonzero historyKey identifies one stable part/draw.
      * Change its key on teleports, ownership or appearance changes; zero opts out of motion history. */
     public record Instance(ObjectMesh mesh, double x, double y, double z, Matrix4fc local,
@@ -70,6 +73,10 @@ public final class DistantObjectRenderer extends TrackedObject {
     private long frame;
     private static final class History {
         final Matrix4f mvp = new Matrix4f();
+        final Matrix4f relative,viewProjection;
+        final Vector3d camera;
+        History(boolean curved){this.relative=curved?new Matrix4f():null;this.viewProjection=curved?new Matrix4f():null;this.camera=curved?new Vector3d():null;}
+        int width,height;
         Matrix4f[] parts;
         ObjectMesh mesh;
         int texture;
@@ -91,7 +98,7 @@ public final class DistantObjectRenderer extends TrackedObject {
     public DistantObjectRenderer(AbstractRenderPipeline pipeline) {
         this(pipeline.properties, pipeline.taaFunction("objectTaaShift"),
                 pipeline.patchObjectShader(ShaderLoader.parse("voxy:objects/object.frag")), pipeline.objectColourOutputs(),
-                pipeline instanceof me.cortex.voxy.client.core.IrisVoxyRenderPipeline);
+                pipeline instanceof me.cortex.voxy.client.core.IrisVoxyRenderPipeline,pipeline.worldCurvature());
         this.bridgeSource = pipeline instanceof me.cortex.voxy.client.core.IrisVoxyRenderPipeline;
     }
 
@@ -101,10 +108,11 @@ public final class DistantObjectRenderer extends TrackedObject {
     }
 
     public DistantObjectRenderer(RenderProperties properties, String taa, String patchedFragment, boolean motionEnabled) {
-        this(properties, taa, patchedFragment, 1, motionEnabled);
+        this(properties, taa, patchedFragment, 1, motionEnabled,me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature.OFF);
     }
 
-    private DistantObjectRenderer(RenderProperties properties, String taa, String patchedFragment, int colourOutputs, boolean motionEnabled) {
+    private DistantObjectRenderer(RenderProperties properties, String taa, String patchedFragment, int colourOutputs, boolean motionEnabled, me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature curvature) {
+        this.curvature=curvature;this.worldCurvatureEnabled=curvature.enabled();
         this.properties = properties;
         this.motionLocation = colourOutputs;
         this.motionEnabled = motionEnabled;
@@ -115,6 +123,7 @@ public final class DistantObjectRenderer extends TrackedObject {
         this.shader = Shader.make().apply(properties::apply)
                 .define("OBJECT_MOTION_LOCATION", colourOutputs)
                 .defineIf("OBJECT_MOTION", motionEnabled)
+                .defineIf("OBJECT_CURVATURE", this.worldCurvatureEnabled)
                 .defineIf("OBJECT_TAA", taa != null).defineIf("OBJECT_PATCH", patchedFragment != null)
                 .addSource(ShaderType.VERTEX, vertex)
                 .addSource(ShaderType.FRAGMENT, patchedFragment == null
@@ -163,7 +172,12 @@ public final class DistantObjectRenderer extends TrackedObject {
             float x = (float)(instance.x - viewport.cameraX) + instance.local.m30();
             float y = (float)(instance.y - viewport.cameraY) + instance.local.m31();
             float z = (float)(instance.z - viewport.cameraZ) + instance.local.m32();
-            if (viewport.frustum.testSphere(x, y, z, radius)) this.visible.add(instance);
+            if(this.worldCurvatureEnabled){
+                float nearest=(float)Math.hypot(Math.max(Math.abs(x)-radius,0),Math.max(Math.abs(z)-radius,0));
+                float farthest=(float)Math.hypot(Math.abs(x)+radius,Math.abs(z)+radius);
+                float lowDrop=Math.max(farthest-this.curvature.protectedRadiusBlocks(),0),highDrop=Math.max(nearest-this.curvature.protectedRadiusBlocks(),0);
+                if(viewport.frustum.testAab(x-radius,y-radius-lowDrop*lowDrop*this.curvature.inverseTwoRadius(),z-radius,x+radius,y+radius-highDrop*highDrop*this.curvature.inverseTwoRadius(),z+radius))this.visible.add(instance);
+            }else if (viewport.frustum.testSphere(x, y, z, radius)) this.visible.add(instance);
         }
         if (this.visible.isEmpty()) return;
         this.rendered = true;
@@ -247,6 +261,12 @@ public final class DistantObjectRenderer extends TrackedObject {
                 int partCount = instance.mesh.parts;
                 boolean valid = previous != null && previous.frame == this.frame - 1 && previous.mesh == instance.mesh && previous.texture == instance.texture
                         && (previous.parts == null ? 0 : previous.parts.length) == partCount;
+                boolean curved=this.worldCurvatureEnabled;
+                if(curved){
+                    valid&=previous!=null&&previous.width==viewport.width&&previous.height==viewport.height&&previous.camera.distanceSquared(viewport.cameraX,viewport.cameraY,viewport.cameraZ)<=64*64;
+                    glUniform4f(241,this.curvature.protectedRadiusBlocks(),this.curvature.inverseTwoRadius(),1,0);glUniformMatrix4fv(225,false,this.relative.get(matrix));glUniformMatrix4fv(229,false,viewport.MVP.get(matrix));
+                    if(this.motionEnabled){glUniformMatrix4fv(233,false,(valid?previous.relative:this.relative).get(matrix));glUniformMatrix4fv(237,false,(valid?previous.viewProjection:viewport.MVP).get(matrix));}
+                }
                 glUniform1i(29, partCount);
                 if (this.motionEnabled) {
                     glUniform1i(28, valid ? 1 : 0);
@@ -260,11 +280,12 @@ public final class DistantObjectRenderer extends TrackedObject {
                     partMatrices.clear().limit(partCount * 16); partNormals.clear().limit(partCount * 9);
                     if (this.motionEnabled) previousMatrices.clear().limit(partCount * 16);
                     for (int part = 0; part < partCount; part++) {
-                        this.mvp.mul(instance.parts[part], this.partTransform).get(part * 16, partMatrices);
+                        // Curved palettes remain camera-relative until the vertex shader bends each part.
+                        (curved?this.relative:this.mvp).mul(instance.parts[part], this.partTransform).get(part * 16, partMatrices);
                         this.partTransform.set(instance.local).mul(instance.parts[part]).normal(this.normal).get(part * 9, partNormals);
                         if (this.motionEnabled) {
                             if (valid) previous.parts[part].get(part * 16, previousMatrices);
-                            else this.mvp.mul(instance.parts[part], this.partTransform).get(part * 16, previousMatrices);
+                            else (curved?this.relative:this.mvp).mul(instance.parts[part], this.partTransform).get(part * 16, previousMatrices);
                         }
                     }
                     glUniformMatrix4fv(32, false, partMatrices);
@@ -282,8 +303,9 @@ public final class DistantObjectRenderer extends TrackedObject {
                 glBindVertexArray(instance.mesh.vao);
                 glDrawArrays(GL_TRIANGLES, 0, instance.mesh.vertices);
                 if (this.motionEnabled && instance.historyKey != 0) {
-                    if (previous == null) { previous = new History(); this.history.put(instance.historyKey, previous); }
+                    if (previous == null) { previous = new History(curved); this.history.put(instance.historyKey, previous); }
                     previous.mvp.set(this.mvp); previous.mesh = instance.mesh; previous.texture = instance.texture; previous.frame = this.frame;
+                    if(curved){previous.relative.set(this.relative);previous.viewProjection.set(viewport.MVP);previous.camera.set(viewport.cameraX,viewport.cameraY,viewport.cameraZ);previous.width=viewport.width;previous.height=viewport.height;}
                     if (partCount != 0) {
                         if (previous.parts == null || previous.parts.length != partCount) {
                             previous.parts = new Matrix4f[partCount];

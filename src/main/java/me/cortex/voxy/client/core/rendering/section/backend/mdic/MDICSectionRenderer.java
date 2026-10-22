@@ -47,6 +47,8 @@ import static org.lwjgl.opengl.NVRepresentativeFragmentTest.GL_REPRESENTATIVE_FR
 
 //Uses MDIC to render the sections
 public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, BasicSectionGeometryData> {
+    private final boolean worldCurvatureEnabled;
+    private final me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature curvature;
     public static final Factory<MDICViewport, BasicSectionGeometryData> FACTORY = AbstractSectionRenderer.Factory.create(MDICSectionRenderer.class);
 
     public static final int OPAQUE_DRAW_COUNT = 400_000;//in draw calls
@@ -59,17 +61,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
     private final Shader translucentTerrainShader;
     private final int opaqueRadiusLocation,translucentRadiusLocation;
 
-    private final Shader commandGenShader = Shader.make()
-            .define("TRANSLUCENT_WRITE_BASE", 1024)
-            .define("TEMPORAL_OFFSET", TEMPORAL_OFFSET)
-
-            .define("TRANSLUCENT_DISTANCE_BUFFER_BINDING", 7)
-
-            .defineIf("HAS_STATISTICS", RenderStatistics.enabled)
-            .defineIf("STATISTICS_BUFFER_BINDING", RenderStatistics.enabled, STATISTICS_BUFFER_BINDING)
-
-            .add(ShaderType.COMPUTE, "voxy:lod/gl46/cmdgen.comp")
-            .compile();
+    private final Shader commandGenShader;
 
     private final Shader prepShader = Shader.make()
             .add(ShaderType.COMPUTE, "voxy:lod/gl46/prep.comp")
@@ -108,6 +100,19 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
     public MDICSectionRenderer(AbstractRenderPipeline pipeline, ModelStore modelStore, BasicSectionGeometryData geometryData) {
         super(pipeline.properties, modelStore, geometryData);
         this.pipeline = pipeline;
+        this.curvature=pipeline.worldCurvature();this.worldCurvatureEnabled=this.curvature.enabled();
+        this.commandGenShader = Shader.make()
+            .defineIf("CURVATURE_WORLD",this.worldCurvatureEnabled)
+            .define("TRANSLUCENT_WRITE_BASE", 1024)
+            .define("TEMPORAL_OFFSET", TEMPORAL_OFFSET)
+
+            .define("TRANSLUCENT_DISTANCE_BUFFER_BINDING", 7)
+
+            .defineIf("HAS_STATISTICS", RenderStatistics.enabled)
+            .defineIf("STATISTICS_BUFFER_BINDING", RenderStatistics.enabled, STATISTICS_BUFFER_BINDING)
+
+            .add(ShaderType.COMPUTE, "voxy:lod/gl46/cmdgen.comp")
+            .compile();
         //The pipeline can be used to transform the renderer in abstract ways
 
         String vertex = ShaderLoader.parse("voxy:lod/gl46/quads3.vert");
@@ -116,6 +121,8 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
             vertex += "\n"+taa;//inject it at the end
         }
         var builder = Shader.make()
+                .defineIf("CURVATURE_WORLD",this.worldCurvatureEnabled)
+                .defineIf("PATCHED_SHADER_ALLOW_DERIVATIVES",this.worldCurvatureEnabled)
                 .apply(this.properties::apply)
                 .defineIf("TAA_PATCH", taa != null)
                 .defineIf("DEBUG_RENDER", false)
@@ -148,6 +155,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
 
         if (this.pipeline.hasTAA()) {
             this.cullShader = Shader.make()
+                    .defineIf("CURVATURE_WORLD",this.worldCurvatureEnabled)
                     .apply(this.properties::apply)
                     .addSource(ShaderType.VERTEX, ShaderLoader.parse("voxy:lod/gl46/cull/raster.vert")+"\n\n\n\n"+pipeline.taaFunction("getTAA"))
                     .define("TAA")
@@ -155,6 +163,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
                     .compile();
         } else {
             this.cullShader = Shader.make()
+                    .defineIf("CURVATURE_WORLD",this.worldCurvatureEnabled)
                     .apply(this.properties::apply)
                     .add(ShaderType.VERTEX, "voxy:lod/gl46/cull/raster.vert")
                     .add(ShaderType.FRAGMENT, "voxy:lod/gl46/cull/raster.frag")
@@ -217,6 +226,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(this.properties.closerEqualDepthCompare());
         this.terrainShader.bind();
+        if(this.worldCurvatureEnabled)org.lwjgl.opengl.GL20C.glUniform4f(20,this.curvature.protectedRadiusBlocks(),this.curvature.inverseTwoRadius(),1,0);
         glBindVertexArray(GlVertexArray.STATIC_VAO);//Needs to be before binding
         this.pipeline.setupAndBindOpaque(viewport);
         this.bindRenderingBuffers(viewport);
@@ -272,6 +282,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
 
         glMemoryBarrier(GL_COMMAND_BARRIER_BIT|GL_SHADER_STORAGE_BARRIER_BIT);//Barrier everything is needed
         glProvokingVertex(GL_FIRST_VERTEX_CONVENTION);
+        if(this.worldCurvatureEnabled)org.lwjgl.opengl.GL20C.glUniform4f(20,this.curvature.protectedRadiusBlocks(),this.curvature.inverseTwoRadius(),1,0);
         glMultiDrawElementsIndirectCountARB(GL_TRIANGLES, GL_UNSIGNED_SHORT, TRANSLUCENT_OFFSET*5*4, 4*4, Math.min(this.geometryManager.getSectionCount(), TRANSLUCENT_DRAW_COUNT), 0);
 
         glEnable(GL_CULL_FACE);
@@ -305,6 +316,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         GPUTiming.INSTANCE.marker("OT");
         {//Test occlusion
             this.cullShader.bind();
+            if(this.worldCurvatureEnabled)org.lwjgl.opengl.GL20C.glUniform4f(20,this.curvature.protectedRadiusBlocks(),this.curvature.inverseTwoRadius(),1,0);
             if (this.pipeline.hasTAA()) this.pipeline.bindUniforms();//Used for shader TAA
             if (Capabilities.INSTANCE.repFragTest) {
                 glEnable(GL_REPRESENTATIVE_FRAGMENT_TEST_NV);
@@ -335,6 +347,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         {//Generate the commands
             this.distanceCountBuffer.zeroRange(0, 1024*4);
             this.commandGenShader.bind();
+            if(this.worldCurvatureEnabled)org.lwjgl.opengl.GL20C.glUniform4f(20,this.curvature.protectedRadiusBlocks(),this.curvature.inverseTwoRadius(),1,0);
             glBindBufferBase(GL_UNIFORM_BUFFER, 0, this.uniform.id);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, viewport.drawCallBuffer.id);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, viewport.drawCountCallBuffer.id);

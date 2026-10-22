@@ -14,6 +14,9 @@ layout(location = 22) uniform float sourceClearDepth;
 layout(location = 0) in vec3 worldNormal;
 layout(location = 1) in vec2 objectUv;
 layout(location = 2) in flat vec2 objectJitter;
+#ifdef OBJECT_CURVATURE
+layout(location=5) in vec3 objectDisplayPosition;
+#endif
 #ifdef OBJECT_MOTION
 layout(location = 3) in vec4 previousObjectClip;
 layout(location = 4) in flat int historyValid;
@@ -34,6 +37,9 @@ layout(location = 0) out vec4 outColour;
 #endif
 
 void main() {
+#ifdef OBJECT_CURVATURE
+    vec3 curvedNormal=normalize(cross(dFdx(objectDisplayPosition),dFdy(objectDisplayPosition)));
+#endif
     vec2 uv = gl_FragCoord.xy / objectSize;
     float nearDepth = texture(sourceDepth, uv * sourceUvScale).r;
     if (nearDepth != sourceClearDepth) {
@@ -54,6 +60,9 @@ void main() {
     objectMotion = vec4(motion, 0.0, valid ? 1.0 : -1.0);
 #endif
     vec3 normal = normalize(worldNormal);
+#ifdef OBJECT_CURVATURE
+    normal=curvedNormal;
+#endif
     if (!gl_FrontFacing) normal = -normal;
 #ifdef OBJECT_PATCH
     noxy_emitObjectFragment(NoxyObjectFragmentParameters(colour, normal, objectLight, objectMaterial));

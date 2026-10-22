@@ -11,6 +11,9 @@
 #import <voxy:lod/section.glsl>
 #import <voxy:lod/gl46/bindings.glsl>
 #import <voxy:lod/quad_util.glsl>
+#ifdef CURVATURE_WORLD
+#import <voxy:lod/curvature.glsl>
+#endif
 out vec3 shadow_point;
 flat out vec3 inward;
 void main() {
@@ -22,5 +25,9 @@ void main() {
         vec3(quad.quadSizeAddin * mask, 0));
     uint face = extractFace(quadData[uint(gl_VertexID) / 4u]);
     inward = swizzelDataAxis(quad.axis, vec3(0, 0, (face & 1u) == 0u ? 0.01 : -0.01));
+    #ifdef CURVATURE_WORLD
+    gl_Position=MVP*vec4(curvatureBend(shadow_point-cameraSubPos)+cameraSubPos,1);
+    #else
     gl_Position = MVP * vec4(shadow_point, 1);
+    #endif
 }
