@@ -147,6 +147,20 @@ void setupQuad(out QuadData quad, const in Quad rawQuad, uvec2 sPos, bool genera
     #else
     quad.quadSizeAddin = faceSize.yw + quadSize - 1;
     #endif
+    if (hasFlatWaterSurface(rawQuad)) {
+        float indentation = extractFaceIndentation(model.faceData[1]);
+        float inset = float(extractWaterTopInset(rawQuad));
+        if (face == 1u) {
+            quad.basePoint.y += indentation * (lodScale - 1.0) - inset;
+        } else {
+            float shrink = (inset + indentation) / lodScale;
+            #ifdef USE_SINGLE_TRI
+            shrink *= 2.0;
+            #endif
+            if (quad.axis == 1u) quad.quadSizeAddin.y -= shrink;
+            else quad.quadSizeAddin.x -= shrink;
+        }
+    }
     quad.uvCorner = faceSize.xz;
 }
 

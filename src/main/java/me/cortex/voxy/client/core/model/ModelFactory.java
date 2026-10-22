@@ -129,6 +129,8 @@ public class ModelFactory {
     // this has an issue with scaffolding i believe tho, so maybe make it a probability to render??? idk
     private final long[] metadataCache;
     private final int[] fluidStateLUT;
+    private final boolean[] waterModels = new boolean[1 << 16];
+    private final byte[] sourceWaterBlocks = new byte[1 << 20];
 
     //Provides a map from id -> model id as multiple ids might have the same internal model id
     private final int[] idMappings;
@@ -593,6 +595,7 @@ public class ModelFactory {
             if (possibleDuplicate != -1) {//Duplicate found
                 this.idMappings[blockId] = possibleDuplicate;
                 modelId = possibleDuplicate;
+                if (blockState.is(Blocks.WATER)) this.waterModels[modelId] = true;
                 //Remove from flight
                 this.blockStatesInFlightLock.lock();
                 if (!this.blockStatesInFlight.remove(blockId)) {
@@ -611,6 +614,7 @@ public class ModelFactory {
 
         if (isFluid) {
             this.fluidStateLUT[modelId] = modelId;
+            this.waterModels[modelId] = blockState.is(Blocks.WATER);
         } else if (clientFluidStateId != -1) {
             this.fluidStateLUT[modelId] = clientFluidStateId;
         }
@@ -1114,6 +1118,17 @@ public class ModelFactory {
             throw new IdNotYetComputedException(clientBlockStateId, false);
         }
         return map;
+    }
+
+    public boolean isWaterModel(int modelId) { return this.waterModels[modelId]; }
+
+    public boolean isSourceWaterBlock(int blockId) {
+        byte known = this.sourceWaterBlocks[blockId];
+        if (known == 0) {
+            known = (byte) (me.cortex.voxy.common.world.other.FlatWaterSummary.fromState(this.mapper.getBlockStateFromBlockId(blockId)) == 2 ? 2 : 1);
+            this.sourceWaterBlocks[blockId] = known;
+        }
+        return known == 2;
     }
 
     public final long getModelMetadataFromClientId(int clientId) {

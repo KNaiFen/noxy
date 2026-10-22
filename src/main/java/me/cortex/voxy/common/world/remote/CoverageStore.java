@@ -17,7 +17,7 @@ public final class CoverageStore {
     private static final Map<Path,DatabaseHandle> databases=new HashMap<>();
     private static final class DatabaseHandle {
         final CompletableFuture<CoverageDatabase> database;int references=1;
-        DatabaseHandle(Path path){database=CompletableFuture.supplyAsync(()->{var db=new CoverageDatabase(path,8L<<20);migrate(path.resolveSibling(path.getFileName().toString().replaceFirst("\\.rocksdb$","")),db);return db;});}
+        DatabaseHandle(Path path){database=CompletableFuture.supplyAsync(()->{var db=new CoverageDatabase(path,8L<<20);migrate(path.resolveSibling(path.getFileName().toString().replaceFirst("\\.rocksdb$","")),db);migrateWaterSummary(db);return db;});}
     }
     public static synchronized CompletableFuture<CoverageDatabase> openDatabase(Path path){
         path=path.toAbsolutePath().normalize();var handle=databases.get(path);
@@ -537,6 +537,31 @@ public final class CoverageStore {
             for(int i=0;i<live.meshFaces.length();i++)live.meshFaces.set(i,generation);
         }
     }
+    private static void migrateWaterSummary(CoverageDatabase db) {
+        byte[] marker = {5,3};
+        if (db.contains(marker)) return;
+        byte[] after = null;
+        while (true) {
+            var page = db.keys(1, after, 16);
+            var batch = new HashMap<byte[], byte[]>();
+            for (byte[] key : page.keys()) {
+                byte[] raw = db.get(key);
+                for (int i = 0; i < 32768; i++) {
+                    int at = 1 + i * 9;
+                    if ((raw[at] & 7) < 5) raw[at] |= REFRESH_PENDING;
+                }
+                long id = ByteBuffer.wrap(key, 1, 8).getLong();
+                batch.put(key, raw);
+                batch.put(directoryKey(id), Directory.fromCoverage(raw, ny(id) * 32).encode());
+                after = key;
+            }
+            db.batch(batch);
+            if (page.exhausted()) break;
+        }
+        db.put(marker, new byte[]{1});
+        db.sync();
+    }
+
     private static void migrate(Path path,CoverageDatabase db) {
         if(!Files.exists(path)||db.get(new byte[]{2})!=null)return;
         try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(path)))) {

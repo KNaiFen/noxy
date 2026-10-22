@@ -11,6 +11,7 @@ import me.cortex.voxy.common.world.WorldEngine;
 import me.cortex.voxy.common.world.WorldSection;
 import me.cortex.voxy.common.world.other.Mapper;
 import me.cortex.voxy.common.world.other.Mipper;
+import me.cortex.voxy.common.world.other.FlatWaterSummary;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import org.lwjgl.system.MemoryUtil;
 
@@ -44,6 +45,13 @@ public class RenderDataFactory {
     private final int[] opaqueMasks = new int[32*32];
     private final int[] nonOpaqueMasks = new int[32*32];
     private final int[] fluidMasks = new int[32*32];//Used to separately mesh fluids, allowing for fluid + blockstate
+    private final int[] flatWaterXRows = new int[32*32];
+    private final int[] flatWaterOpaqueXRows = new int[32*32];
+    private final byte[] flatWaterCodes = new byte[32*32*32];
+    private final int[] flatWaterSurfaceMasks = new int[32*32];
+    private final int[] flatWaterSurfaceXRows = new int[32*32];
+    private final byte[] flatWaterSurfaceRowCodes = new byte[32*32];
+    private final byte[] flatWaterSurfaceXRowCodes = new byte[32*32];
 
 
     //TODO: emit directly to memory buffer instead of long arrays
@@ -63,6 +71,15 @@ public class RenderDataFactory {
 
     private int quadCount = 0;
     private boolean isCoarse;
+    private WorldSection waterSection;
+    private boolean hasFlatWater;
+    private boolean hasFlatWaterSurface;
+    private int waterCode(long voxel) {
+        int code = FlatWaterSummary.code(voxel);
+        if (code == 0 && this.waterSection.lvl == 0 && !Mapper.isAir(voxel)
+                && this.modelMan.isSourceWaterBlock(Mapper.getBlockId(voxel))) return 2;
+        return code;
+    }
     private WorldSection snowSection;
     private me.cortex.voxy.client.compat.SeasonalSnow seasonalSnow;
 
@@ -260,10 +277,12 @@ public class RenderDataFactory {
         long partialFluid = 0;
 
         int neighborAcquireMskAndFlags = 0;//-+x, -+z, -+y
+        int waterScale = 1 << this.waterSection.lvl;
         int i = 0;
         for (int q = 0; q < 512; q++) {
             for (int j = 0; j < 64; i++, j++) {
                 long block = rawSectionData[i];//Get the block mapping
+                int flatWaterCode = FlatWaterSummary.code(block);
                 if (Mapper.isAir(block)) {//If it is air, just emit lighting
                     sectionData[i * 2] = (block & (0xFFL << 56)) >>> 1;
                     sectionData[i * 2 + 1] = 0;
@@ -279,6 +298,15 @@ public class RenderDataFactory {
                         //TODO: cache the results of this, then link it to `block` do same optimization as SaveLoadSystem3
 
                         long modelMetadata = this.modelMan.getModelMetadataFromClientId(modelId);
+                        if ((ModelQueries._isFluid(modelMetadata) | ModelQueries._containsFluid(modelMetadata)) != 0) {
+                            if (flatWaterCode == 0 && this.waterSection.lvl == 0
+                                    && this.modelMan.isSourceWaterBlock(Mapper.getBlockId(block))) flatWaterCode = 2;
+                            if (flatWaterCode > 1) {
+                                this.hasFlatWater = true;
+                                if (!this.hasFlatWaterSurface) this.hasFlatWaterSurface = flatWaterCode <= waterScale
+                                        || i < 31 * 1024 && FlatWaterSummary.code(rawSectionData[i + 1024]) == 1;
+                            }
+                        }
 
                         sectionData[i * 2] = packPartialQuadData(modelId, block, modelMetadata);
                         sectionData[i * 2 + 1] = modelMetadata;
@@ -289,6 +317,7 @@ public class RenderDataFactory {
                         partialFluid |= ModelQueries._containsFluid(modelMetadata)<<j;
                     }
                 }
+                this.flatWaterCodes[i] = (byte) flatWaterCode;
             }
             if (notEmpty != 0) {
                 long nonOpaque = (notEmpty^opaque)&~pureFluid;
@@ -577,6 +606,236 @@ public class RenderDataFactory {
         this.blockMesher.doAuxiliaryFaceOffset = true;
     }
 
+    private long fluidNeighbor(int index, int face) {
+        int x = index & 31, y = index >>> 10, z = (index >>> 5) & 31;
+        return switch (face) {
+            case 0 -> y == 0 ? this.neighboringFaces[2048 + z * 32 + x] : this.waterSection._unsafeGetRawDataArray()[index - 1024];
+            case 1 -> y == 31 ? this.neighboringFaces[3072 + z * 32 + x] : this.waterSection._unsafeGetRawDataArray()[index + 1024];
+            case 2 -> z == 0 ? this.neighboringFaces[4096 + y * 32 + x] : this.waterSection._unsafeGetRawDataArray()[index - 32];
+            case 3 -> z == 31 ? this.neighboringFaces[5120 + y * 32 + x] : this.waterSection._unsafeGetRawDataArray()[index + 32];
+            case 4 -> x == 0 ? this.neighboringFaces[y * 32 + z] : this.waterSection._unsafeGetRawDataArray()[index - 1];
+            case 5 -> x == 31 ? this.neighboringFaces[1024 + y * 32 + z] : this.waterSection._unsafeGetRawDataArray()[index + 1];
+            default -> throw new IllegalArgumentException();
+        };
+    }
+
+    /** The proof-aware path also owns unknown fluids in this section, keeping both sides of mixed boundaries. */
+    private void generateFlatWaterFluidGeometry() {
+        long[] raw = this.waterSection._unsafeGetRawDataArray();
+        int scale = 1 << this.waterSection.lvl;
+        int[] xRows = this.flatWaterXRows;
+        Arrays.fill(xRows,0);
+        Arrays.fill(this.flatWaterSurfaceMasks,0);
+        if (!this.hasFlatWaterSurface) {
+            for (int z = 0; z < 32 && !this.hasFlatWaterSurface; z++) {
+                int mask = this.fluidMasks[31 * 32 + z];
+                while (mask != 0) {
+                    int x = Integer.numberOfTrailingZeros(mask);mask &= mask - 1;
+                    if (this.flatWaterCodes[31 * 1024 + z * 32 + x] > 1
+                            && this.waterCode(this.neighboringFaces[3072 + z * 32 + x]) == 1) {
+                        this.hasFlatWaterSurface = true;break;
+                    }
+                }
+            }
+        }
+        if (!this.hasFlatWaterSurface) {
+            for (int axis = 0; axis < 2; axis++) {
+                this.blockMesher.axis = axis;
+                this.generateYZFluidInnerGeometry(axis);
+            }
+            this.generateXInnerFluidGeometry();
+            for (var mesher : this.xAxisMeshers) mesher.finish();
+            for (int y = 0; y < 32; y++) for (int z = 0; z < 32; z++) {
+                int mask = this.fluidMasks[y * 32 + z];
+                xRows[y] |= (mask & 1) << z;
+                xRows[31 * 32 + y] |= (mask >>> 31) << z;
+            }
+        } else {
+        Arrays.fill(this.flatWaterSurfaceXRows,0);
+        Arrays.fill(this.flatWaterOpaqueXRows,0);
+        Arrays.fill(this.flatWaterSurfaceRowCodes,(byte)0);
+        Arrays.fill(this.flatWaterSurfaceXRowCodes,(byte)0);
+        for (int y = 0; y < 32; y++) for (int z = 0; z < 32; z++) {
+            int opaque = this.opaqueMasks[y * 32 + z];
+            while (opaque != 0) {
+                int x = Integer.numberOfTrailingZeros(opaque);opaque &= opaque - 1;
+                this.flatWaterOpaqueXRows[x * 32 + y] |= 1 << z;
+            }
+            int mask = this.fluidMasks[y * 32 + z];
+            while (mask != 0) {
+                int x = Integer.numberOfTrailingZeros(mask);mask &= mask - 1;xRows[x * 32 + y] |= 1 << z;
+                int index = y * 1024 + z * 32 + x, code = this.flatWaterCodes[index];
+                if (code > 1 && (code - 1 < scale || this.waterCode(this.fluidNeighbor(index,1)) == 1)) {
+                    this.flatWaterSurfaceMasks[y * 32 + z] |= 1 << x;
+                    this.flatWaterSurfaceXRows[x * 32 + y] |= 1 << z;
+                    int rowCode = this.flatWaterSurfaceRowCodes[y * 32 + z];
+                    this.flatWaterSurfaceRowCodes[y * 32 + z] = (byte) (rowCode == 0 || rowCode == code ? code : -1);
+                    int xRowCode = this.flatWaterSurfaceXRowCodes[x * 32 + y];
+                    this.flatWaterSurfaceXRowCodes[x * 32 + y] = (byte) (xRowCode == 0 || xRowCode == code ? code : -1);
+                }
+            }
+        }
+        this.generateFlatWaterFluidInnerGeometry(scale);
+        }
+        for (int face = 0; face < 6; face++) {
+            int axis = face >>> 1;
+            this.blockMesher.axis = axis;
+            this.blockMesher.doAuxiliaryFaceOffset = false;
+            int layer = (face & 1) == 0 ? 0 : 31;
+                this.blockMesher.auxiliaryPosition = layer;
+                for (int row = 0; row < 32; row++) {
+                    int rowMask = axis == 0 ? this.fluidMasks[layer * 32 + row]
+                            : axis == 1 ? this.fluidMasks[row * 32 + layer] : xRows[layer * 32 + row];
+                    int previous = -1;
+                    while (rowMask != 0) {
+                        int column = Integer.numberOfTrailingZeros(rowMask);
+                        rowMask &= rowMask - 1;
+                        this.blockMesher.skip(column - previous - 1);previous = column;
+                        // X meshers swizzle the scan's vertical and horizontal dimensions on emission.
+                        int index = axis == 0 ? (layer * 1024 + row * 32 + column)
+                                : axis == 1 ? (row * 1024 + layer * 32 + column)
+                                : (row * 1024 + column * 32 + layer);
+                        long voxel = raw[index], neighbor = this.fluidNeighbor(index, face);
+                        int code = this.flatWaterCodes[index], other = this.waterCode(neighbor);
+                        boolean certified = code > 1, partialTop = certified && code - 1 < scale;
+                        if (axis == 0 && certified && other > 1 && (face == 1 && !partialTop || face == 0 && other - 1 == scale)) {
+                            this.blockMesher.skip(1);continue;
+                        }
+                        boolean surface = (this.flatWaterSurfaceMasks[index >>> 5] & (1 << (index & 31))) != 0;
+                        boolean otherSurfaceKnown = other > 1 && (other - 1 < scale || (index >>> 10) < 31);
+                        boolean otherSurface = other > 1 && other - 1 < scale;
+                        if (axis != 0 && other > 1) {
+                            if (!otherSurface && otherSurfaceKnown) {
+                                int base = axis == 1 ? 4096 + (face & 1) * 1024 : (face & 1) * 1024;
+                                long aboveOther = this.neighboringFaces[base + (index >>> 10) * 32 + 32 + (axis == 1 ? index & 31 : (index >>> 5) & 31)];
+                                otherSurface = this.waterCode(aboveOther) == 1;
+                            }
+                            if (certified && other == code && otherSurfaceKnown && surface == otherSurface) {this.blockMesher.skip(1);continue;}
+                        }
+                        int model = (int) (this.sectionData[index * 2] >>> 26) & 65535;
+                        long metadata = this.sectionData[index * 2 + 1];
+                        if (ModelQueries.containsFluid(metadata)) {
+                            model = this.modelMan.getFluidClientStateId(model);
+                            metadata = this.modelMan.getModelMetadataFromClientId(model);
+                        }
+                        int neighborModel = Mapper.isAir(neighbor) ? 0 : this.modelMan.getModelId(Mapper.getBlockId(neighbor));
+                        long neighborMetadata = neighborModel == 0 ? 0 : this.modelMan.getModelMetadataFromClientId(neighborModel);
+                        boolean neighborFluid = ModelQueries.isFluid(neighborMetadata) || ModelQueries.containsFluid(neighborMetadata);
+                        boolean visible;
+                        if (face == 1 && partialTop) visible = true;
+                        else if (face == 0 && other > 1 && other - 1 < scale) visible = true;
+                        else if (axis != 0 && (certified || other > 1)) {
+                            visible = true;
+                            if (!neighborFluid && this.canCullNeighborFace(neighbor,face)
+                                    && ModelQueries.faceOccludes(neighborMetadata, face ^ 1)) visible = false;
+                        } else if (axis == 0 && certified && other > 1) {
+                            visible = face == 0 ? other - 1 != scale : false;
+                        } else {
+                            visible = true;
+                            if (!Mapper.isAir(neighbor) && this.canCullNeighborFace(neighbor,face)) {
+                                if (ModelQueries.containsFluid(neighborMetadata)) neighborModel = this.modelMan.getFluidClientStateId(neighborModel);
+                                visible = !((axis == 0 || !this.modelMan.isWaterModel(model)) && ModelQueries.cullsSame(metadata) && neighborModel == model)
+                                        && !ModelQueries.faceOccludes(neighborMetadata, face ^ 1);
+                            }
+                        }
+                        if (!visible) { this.blockMesher.skip(1);continue; }
+                        long quad = packPartialQuadData(model,voxel,metadata);
+                        quad = (quad & ~LM) | ((neighbor & (255L << 56)) >>> 1) | (face & 1);
+                        if (surface && (face == 1 || axis != 0)) {
+                            quad |= Long.MIN_VALUE | ((long) (scale - (code - 1)) << 42);
+                            // Auxiliary bits are stripped by emitQuad; distinguish vertical cells while merging horizontally.
+                            if (axis != 0) quad |= (long) (index >>> 10) << 3;
+                        }
+                        this.blockMesher.putNext(applyQuadLight(quad,metadata));
+                    }
+                    this.blockMesher.skip(31 - previous);
+                    this.blockMesher.endRow();
+                }
+                this.blockMesher.finish();
+        }
+        this.blockMesher.doAuxiliaryFaceOffset = true;
+    }
+
+    private void generateFlatWaterFluidInnerGeometry(int scale) {
+        long[] raw = this.waterSection._unsafeGetRawDataArray();
+        var positive = this.blockMesher;
+        var negative = this.seondaryblockMesher;
+        positive.doAuxiliaryFaceOffset = negative.doAuxiliaryFaceOffset = false;
+        for (int axis = 0; axis < 3; axis++) {
+            positive.axis = negative.axis = axis;
+            int step = axis == 0 ? 1024 : axis == 1 ? 32 : 1;
+            for (int layer = 0; layer < 31; layer++) {
+                positive.auxiliaryPosition = layer;
+                negative.auxiliaryPosition = layer + 1;
+                int cSkip = 0;
+                for (int row = 0; row < 32; row++) {
+                    int rowA = axis == 0 ? layer * 32 + row : axis == 1 ? row * 32 + layer : layer * 32 + row;
+                    int rowB = rowA + (axis == 0 ? 32 : axis == 1 ? 1 : 32);
+                    int fluidA = axis == 2 ? this.flatWaterXRows[rowA] : this.fluidMasks[rowA];
+                    int fluidB = axis == 2 ? this.flatWaterXRows[rowB] : this.fluidMasks[rowB];
+                    int opaqueA = axis == 2 ? this.flatWaterOpaqueXRows[rowA] : this.opaqueMasks[rowA];
+                    int opaqueB = axis == 2 ? this.flatWaterOpaqueXRows[rowB] : this.opaqueMasks[rowB];
+                    int surfaceA = axis == 2 ? this.flatWaterSurfaceXRows[rowA] : this.flatWaterSurfaceMasks[rowA];
+                    int surfaceB = axis == 2 ? this.flatWaterSurfaceXRows[rowB] : this.flatWaterSurfaceMasks[rowB];
+                    int candidates = ((fluidA | opaqueA) ^ (fluidB | opaqueB)) & (fluidA | fluidB);
+                    if (axis == 0) candidates |= surfaceA & fluidA;
+                    else {
+                        int extra = (surfaceA | surfaceB) & fluidA & fluidB;
+                        byte[] codes = axis == 2 ? this.flatWaterSurfaceXRowCodes : this.flatWaterSurfaceRowCodes;
+                        if (codes[rowA] > 1 && codes[rowA] == codes[rowB]) extra &= ~(surfaceA & surfaceB);
+                        candidates |= extra;
+                    }
+                    if (candidates == 0) {cSkip += 32;continue;}
+                    positive.skip(cSkip);negative.skip(cSkip);cSkip = 0;
+                    int previous = -1;
+                    while (candidates != 0) {
+                        int column = Integer.numberOfTrailingZeros(candidates);candidates &= candidates - 1;
+                        positive.skip(column - previous - 1);negative.skip(column - previous - 1);previous = column;
+                        int a = axis == 0 ? layer * 1024 + row * 32 + column
+                                : axis == 1 ? row * 1024 + layer * 32 + column : row * 1024 + column * 32 + layer;
+                        int b = a + step;
+                        int codeA = this.flatWaterCodes[a], codeB = this.flatWaterCodes[b];
+                        boolean surfA = (surfaceA & (1 << column)) != 0, surfB = (surfaceB & (1 << column)) != 0;
+                        boolean isFluidA = (fluidA & (1 << column)) != 0, isFluidB = (fluidB & (1 << column)) != 0;
+                        int modelA = (int) (this.sectionData[a * 2] >>> 26) & 65535;
+                        int modelB = (int) (this.sectionData[b * 2] >>> 26) & 65535;
+                        long metadataA = this.sectionData[a * 2 + 1], metadataB = this.sectionData[b * 2 + 1];
+                        if (ModelQueries.containsFluid(metadataA)) {modelA = this.modelMan.getFluidClientStateId(modelA);metadataA = this.modelMan.getModelMetadataFromClientId(modelA);}
+                        if (ModelQueries.containsFluid(metadataB)) {modelB = this.modelMan.getFluidClientStateId(modelB);metadataB = this.modelMan.getModelMetadataFromClientId(modelB);}
+                        for (int side = 0; side < 2; side++) {
+                            var mesher = side == 0 ? positive : negative;
+                            boolean selfFluid = side == 0 ? isFluidA : isFluidB, otherFluid = side == 0 ? isFluidB : isFluidA;
+                            int code = side == 0 ? codeA : codeB, other = side == 0 ? codeB : codeA;
+                            boolean surface = side == 0 ? surfA : surfB, otherSurface = side == 0 ? surfB : surfA;
+                            int face = axis * 2 + (side == 0 ? 1 : 0);
+                            long metadata = side == 0 ? metadataA : metadataB, neighborMetadata = side == 0 ? metadataB : metadataA;
+                            boolean visible = selfFluid;
+                            if (visible && axis == 0 && code > 1 && other > 1
+                                    && (side == 0 && code - 1 == scale || side == 1 && other - 1 == scale)) visible = false;
+                            else if (visible && axis != 0 && otherFluid && (code > 1 && other == code && surface == otherSurface || !surface && !otherSurface)) visible = false;
+                            else if (visible && (face == 1 && code > 1 && code - 1 < scale || face == 0 && other > 1 && other - 1 < scale)) visible = true;
+                            else if (visible) visible = !otherFluid && !ModelQueries.isFullyOpaque(neighborMetadata)
+                                    && !ModelQueries.faceOccludes(neighborMetadata,face ^ 1) || axis != 0 && otherFluid && (code > 1 || other > 1);
+                            if (!visible) {mesher.skip(1);continue;}
+                            int index = side == 0 ? a : b;
+                            long quad = packPartialQuadData(side == 0 ? modelA : modelB,raw[index],metadata);
+                            quad = (quad & ~LM) | ((raw[side == 0 ? b : a] & (255L << 56)) >>> 1) | (face & 1);
+                            if (surface && (face == 1 || axis != 0)) {
+                                quad |= Long.MIN_VALUE | ((long) (scale - (code - 1)) << 42);
+                                if (axis != 0) quad |= (long) (index >>> 10) << 3;
+                            }
+                            mesher.putNext(applyQuadLight(quad,metadata));
+                        }
+                    }
+                    positive.skip(31 - previous);negative.skip(31 - previous);
+                    positive.endRow();negative.endRow();
+                }
+                positive.finish();negative.finish();
+            }
+        }
+        positive.doAuxiliaryFaceOffset = negative.doAuxiliaryFaceOffset = true;
+    }
+
     private void generateYZFluidInnerGeometry(int axis) {
         for (int layer = 0; layer < 31; layer++) {
             this.blockMesher.auxiliaryPosition = layer;
@@ -716,7 +975,7 @@ public class RenderDataFactory {
                             if (ModelQueries.containsFluid(meta)) {
                                 modelId = this.modelMan.getFluidClientStateId(modelId);
                             }
-                            if (ModelQueries.cullsSame(Am)) {
+                            if ((axis == 0 || !this.modelMan.isWaterModel((int)(A >>> 26) & 65535)) && ModelQueries.cullsSame(Am)) {
                                 if (modelId == ((A>>26)&0xFFFF)) {
                                     this.blockMesher.skip(1);
                                     continue;
@@ -925,7 +1184,7 @@ public class RenderDataFactory {
                 this.generateYZOpaqueOuterGeometry(axis);
             }
 
-            if ((flags & 2) != 0) {
+            if ((flags & 2) != 0 && !this.hasFlatWater) {
                 this.generateYZFluidInnerGeometry(axis);
                 this.generateYZFluidOuterGeometry(axis);
             }
@@ -1370,11 +1629,8 @@ public class RenderDataFactory {
                             modelId = this.modelMan.getFluidClientStateId(modelId);
                         }
 
-                        if (ModelQueries.cullsSame(Am)) {
-                            if (modelId == ((A>>26)&0xFFFF)) {
-                                oki = false;
-                            }
-                        }
+                        if (!this.modelMan.isWaterModel((int)(A >>> 26) & 65535) && ModelQueries.cullsSame(Am)
+                                && modelId == ((A >>> 26) & 65535)) oki = false;
                     }
 
                     if (oki) {
@@ -1434,11 +1690,8 @@ public class RenderDataFactory {
                             modelId = this.modelMan.getFluidClientStateId(modelId);
                         }
 
-                        if (ModelQueries.cullsSame(Am)) {
-                            if (modelId == ((A>>26)&0xFFFF)) {
-                                oki = false;
-                            }
-                        }
+                        if (!this.modelMan.isWaterModel((int)(A >>> 26) & 65535) && ModelQueries.cullsSame(Am)
+                                && modelId == ((A >>> 26) & 65535)) oki = false;
                     }
 
                     if (oki) {
@@ -1676,7 +1929,7 @@ public class RenderDataFactory {
                 mesher.finish();
             }
         }
-        if ((flags & 2) != 0) {
+        if ((flags & 2) != 0 && !this.hasFlatWater) {
             this.generateXInnerFluidGeometry();
             this.generateXOuterFluidGeometry();
 
@@ -1751,6 +2004,9 @@ public class RenderDataFactory {
         var mesh=generateMesh0(section,coverage);mesh.stamp(coverage,generation);return mesh;
     }
     private BuiltSection generateMesh0(WorldSection section, me.cortex.voxy.common.world.remote.CoverageStore coverage) {
+        this.waterSection = section;
+        this.hasFlatWater = false;
+        this.hasFlatWaterSurface = false;
         this.snowSection = this.seasonalSnow != null && this.seasonalSnow.snowEnabled ? section : null;
         // Coarse representatives alone cannot certify coverage of finer neighbours.
         this.isCoarse = section.lvl != 0;
@@ -1758,7 +2014,7 @@ public class RenderDataFactory {
         // semantics, but avoid preparing 32K models and running every face mesher.
         boolean air = true;
         for (long voxel : section._unsafeGetRawDataArray()) {
-            if (!Mapper.isAir(voxel)) { air = false; break; }
+            if (!Mapper.isAir(voxel)) { air = false;break; }
         }
         if (air) return BuiltSection.emptyWithChildren(section.key,
                 me.cortex.voxy.common.world.remote.RemoteLodWorld.renderChildren(section, true));
@@ -1826,6 +2082,7 @@ public class RenderDataFactory {
         try {
             this.generateYZFaces(flags);
             this.generateXFaces(flags);
+            if (this.hasFlatWater && (flags & 2) != 0) this.generateFlatWaterFluidGeometry();
         } catch (IdNotYetComputedException e) {
             e.auxBitMsk = neighborMsk;
             e.auxData = this.neighboringFaces;

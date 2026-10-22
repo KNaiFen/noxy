@@ -3,6 +3,7 @@ package me.cortex.voxy.common.voxelization;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import me.cortex.voxy.common.world.other.Mapper;
 import me.cortex.voxy.common.world.other.Mipper;
+import me.cortex.voxy.common.world.other.FlatWaterSummary;
 import net.caffeinemc.mods.lithium.common.world.chunk.LithiumHashPalette;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import net.minecraft.core.BlockPos;
@@ -64,8 +65,15 @@ public class WorldConversionFactory {
                         | ((blockLight == null ? 0 : blockLight.get(0, 0, 0)) << 4);
                 long value = state.isAir() ? Mapper.airWithLight((byte) light)
                         : Mapper.composeMappingId((byte) light, mapper.getIdForBlockState(state), mapper.getIdForBiome(biome));
+                int code = FlatWaterSummary.fromState(state);
+                value = FlatWaterSummary.withCode(value, code);
                 java.util.Arrays.fill(section.section, 0, 4096, value);
-                java.util.Arrays.fill(section.section, 4096, section.section.length, Mipper.withFullFaceMask(value));
+                for (int level = 1; level <= 4; level++) {
+                    int levelCode = code == 2 ? (1 << level) + 1 : code;
+                    int start = VoxelizedSection.getBaseIndexForLevel(level);
+                    java.util.Arrays.fill(section.section, start, start + (4096 >> (level * 3)),
+                            FlatWaterSummary.withCode(Mipper.withFullFaceMask(value), levelCode));
+                }
                 section.lvl0NonAirCount = state.isAir() ? 0 : 4096;
                 return section;
             }
@@ -100,7 +108,7 @@ public class WorldConversionFactory {
                         blockCache.put(state, blockId);
                     }
                 }
-                pc[i] = blockId;
+                pc[i] = blockId | (state == null ? 0 : FlatWaterSummary.fromState(state) << 20);
             }
             return true;
         }
@@ -119,7 +127,7 @@ public class WorldConversionFactory {
                         blockCache.put(state, blockId);
                     }
                 }
-                pc[i] = blockId;
+                pc[i] = blockId | (state == null ? 0 : FlatWaterSummary.fromState(state) << 20);
             }
         } else if (vp instanceof HashMapPalette<BlockState> pal) {
             //var map = pal.map;
@@ -136,7 +144,7 @@ public class WorldConversionFactory {
                         blockCache.put(state, blockId);
                     }
                 }
-                pc[i] = blockId;
+                pc[i] = blockId | (state == null ? 0 : FlatWaterSummary.fromState(state) << 20);
             }
 
         } else if (vp instanceof SingleValuePalette<BlockState>) {
@@ -149,7 +157,7 @@ public class WorldConversionFactory {
                     blockCache.put(state, blockId);
                 }
             }
-            pc[0] = blockId;
+            pc[0] = blockId | (state == null ? 0 : FlatWaterSummary.fromState(state) << 20);
         } else {
             if (!(LITHIUM_INSTALLED && setupLithiumLocalPallet(vp, blockCache, mapper, pc))) {
                 throw new IllegalStateException("Unknown palette type: " + vp);
@@ -233,28 +241,30 @@ public class WorldConversionFactory {
                 if (bps == null) {
                     bId = pc[Math.min((int) (sample & MSK), pcc)];
                 } else {
-                    bId = stateMapper.getIdForBlockState(bps.valueFor((int) (sample&MSK)));
+                    var state = bps.valueFor((int) (sample&MSK));
+                    bId = stateMapper.getIdForBlockState(state) | (FlatWaterSummary.fromState(state) << 20);
                 }
                 sample >>>= eBits;
 
                 byte light = lightSupplier.supply(i&0xF, (i>>8)&0xF, (i>>4)&0xF);
-                nonZeroCnt += (bId != 0)?1:0;
-                data[i] = Mapper.composeMappingId(light, bId, biomes[Integer.compress(i,0b1100_1100_1100)]);
+                nonZeroCnt += ((bId & 0xfffff) != 0)?1:0;
+                data[i] = FlatWaterSummary.withCode(Mapper.composeMappingId(light, bId & 0xfffff, biomes[Integer.compress(i,0b1100_1100_1100)]), bId >>> 20);
             }
         } else {
             if (!(blockContainer.data.storage() instanceof ZeroBitStorage)) {
                 throw new IllegalStateException();
             }
-            int bId = pc[0];
+            int code = pc[0] >>> 20;
+            int bId = pc[0] & 0xfffff;
             if (bId == 0) {//Its air
                 for (int i = 0; i <= 0xFFF; i++) {
-                    data[i] = Mapper.airWithLight(lightSupplier.supply(i&0xF, (i>>8)&0xF, (i>>4)&0xF));
+                    data[i] = FlatWaterSummary.withCode(Mapper.airWithLight(lightSupplier.supply(i&0xF, (i>>8)&0xF, (i>>4)&0xF)), code);
                 }
             } else {
                 nonZeroCnt = 4096;
                 for (int i = 0; i <= 0xFFF; i++) {
                     byte light = lightSupplier.supply(i&0xF, (i>>8)&0xF, (i>>4)&0xF);
-                    data[i] = Mapper.composeMappingId(light, bId, biomes[Integer.compress(i,0b1100_1100_1100)]);
+                    data[i] = FlatWaterSummary.withCode(Mapper.composeMappingId(light, bId, biomes[Integer.compress(i,0b1100_1100_1100)]), code);
                 }
             }
         }

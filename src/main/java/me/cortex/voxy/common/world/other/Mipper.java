@@ -47,7 +47,13 @@ public class Mipper {
     //TODO: instead of opacity only, add a level to see if the visual bounding box allows for seeing through top down etc
     public static long mip(long I000, long I100, long I001, long I101,
                            long I010, long I110, long I011, long I111,
-                          Mapper mapper) {
+                           Mapper mapper, int childSize) {
+        return FlatWaterSummary.withCode(mipRepresentative(I000, I100, I001, I101, I010, I110, I011, I111, mapper),
+                FlatWaterSummary.merge(childSize, I000, I100, I001, I101, I010, I110, I011, I111));
+    }
+
+    private static long mipRepresentative(long I000, long I100, long I001, long I101,
+                                         long I010, long I110, long I011, long I111, Mapper mapper) {
         // Uniform blocks dominate underground; preserve the existing mask directly.
         long difference = (I000 ^ I111) | (I100 ^ I111) | (I001 ^ I111) | (I101 ^ I111)
                 | (I010 ^ I111) | (I110 ^ I111) | (I011 ^ I111);

@@ -38,7 +38,7 @@ public class SnapshotConversionCheck {
         int sky=0,block=0;for(long value:v){int light=Mapper.getLightId(value);sky+=light&15;block+=light>>>4;}
         return Mapper.withLight(v[7]&~127L,(block/8<<4)|((sky+7)/8))|64;
     }
-    static long mip(long[] v,Mapper m){return Mipper.mip(v[0],v[4],v[1],v[5],v[2],v[6],v[3],v[7],m);}
+    static long mip(long[] v,Mapper m){return Mipper.mip(v[0],v[4],v[1],v[5],v[2],v[6],v[3],v[7],m,1);}
     static void benchmark(Mapper mapper)throws Exception{
         var biomeIds=new IdMapper<Holder<Biome>>();biomeIds.add(biomeA);
         var biomes=new PalettedContainer<>(biomeIds,biomeA,PalettedContainer.Strategy.SECTION_BIOMES);

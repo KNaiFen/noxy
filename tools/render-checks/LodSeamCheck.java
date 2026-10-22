@@ -41,8 +41,8 @@ public class LodSeamCheck {
         @Override public int getBlockStateOpacity(int block) { return block == 0 ? 0 : 15; }
     }
     static long stone = Mapper.composeMappingId((byte)15, 1, 0);
-    static long mip(long[] children, Mapper mapper) {
-        return Mipper.mip(children[0],children[1],children[2],children[3],children[4],children[5],children[6],children[7],mapper);
+    static long mip(long[] children, Mapper mapper, int childSize) {
+        return Mipper.mip(children[0],children[1],children[2],children[3],children[4],children[5],children[6],children[7],mapper,childSize);
     }
     static void stone(WorldSection section, int[] xyz, long voxel) {
         section._unsafeGetRawDataArray()[WorldSection.getIndex(xyz[0], xyz[1], xyz[2])] = voxel;
@@ -62,7 +62,7 @@ public class LodSeamCheck {
                             int top = 32 + (int)(14 * Math.sin(cx * .075) + 10 * Math.cos(cz * .055));
                             if (cy < top) children[i] = Mapper.composeMappingId((byte)15, cy == top - 1 ? 2 : 1, 0);
                         }
-                        long voxel = mip(children, mapper);
+                        long voxel = mip(children, mapper, 1);
                         section._unsafeGetRawDataArray()[WorldSection.getIndex(x,y,z)] = scene.startsWith("legacy") ? voxel & ~127L : voxel;
                     } else if (scene.equals("solid") || gy < height) section._unsafeGetRawDataArray()[WorldSection.getIndex(x,y,z)] =
                             Mapper.composeMappingId((byte)15, scene.equals("terrain") && gy == height - 1 ? 2 : 1, 0)
@@ -102,7 +102,7 @@ public class LodSeamCheck {
             int calls = 500000; long checksum = 0; long[] times = new long[9];
             for (int round = -3; round < times.length; round++) {
                 long start = System.nanoTime();
-                for (int i = 0; i < calls; i++) checksum += mip(inputs[i & 255], mapper) & ~127L;
+                for (int i = 0; i < calls; i++) checksum += mip(inputs[i & 255], mapper, scene.endsWith("parent") ? 2 : 1) & ~127L;
                 if (round >= 0) times[round] = System.nanoTime() - start;
             }
             Arrays.sort(times);
@@ -116,6 +116,8 @@ public class LodSeamCheck {
         field(ModelFactory.class, "metadataCache").set(models, new long[]{0, (64L << 48) | 0x070707070707L,
                 (64L << 48) | 0x070707070707L, (34L << 48) | 0x040404040404L, (50L << 48) | 0x040404040404L});
         field(ModelFactory.class, "fluidStateLUT").set(models, new int[5]);
+        field(ModelFactory.class, "waterModels").set(models, new boolean[5]);
+        field(ModelFactory.class, "sourceWaterBlocks").set(models, new byte[]{1,1,1,1,1});
         var world = (World)unsafe.allocateInstance(World.class); world.sections = new HashMap<>();
         var factory = new RenderDataFactory(world, models, false);
         var mapper = (SolidMapper)unsafe.allocateInstance(SolidMapper.class);
@@ -163,8 +165,8 @@ public class LodSeamCheck {
             long[] children = new long[8];
             int childBit = v == 1 ? 2 : v == 2 ? 1 : 0;
             for (int i = 0; i < 8; i++) if (((i >> childBit) & 1) == 0) children[i] = solid;
-            long partial = mip(children, mapper);
-            for (int i = 1; i < level; i++) { Arrays.fill(children, partial); partial = mip(children, mapper); }
+            long partial = mip(children, mapper, 1);
+            for (int i = 1; i < level; i++) { Arrays.fill(children, partial); partial = mip(children, mapper, 1 << i); }
             for (int f = 0; f < 6; f++) if (Mipper.canOccludeFace(partial, f) != (f == v * 2))
                 throw new AssertionError("Incorrect source coverage " + level + "/" + face + "/" + f);
             voxel = new int[]{8, 8, 8}; voxel[axis] = side == 0 ? 31 : 0;

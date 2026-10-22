@@ -20,6 +20,8 @@ public class MeshPassCheck {
         field(ModelFactory.class,"renderMappings").set(models,new int[]{0,1,2,3,4});
         field(ModelFactory.class,"metadataCache").set(models,new long[]{0,(64L<<48)|0x070707070707L,(2L<<48)|0x040404040404L,(18L<<48)|0x040404040404L,(8L<<48)|0x040404040404L});
         field(ModelFactory.class,"fluidStateLUT").set(models,new int[]{0,0,0,3,3});
+        field(ModelFactory.class,"waterModels").set(models,new boolean[5]);
+        field(ModelFactory.class,"sourceWaterBlocks").set(models,new byte[]{1,1,1,1,1});
         var world=(World)unsafe.allocateInstance(World.class);world.neighbor=WorldSection._createRawUntrackedUnsafeSection(0,0,0,0);world.neighbor.acquire();
         Arrays.fill(world.neighbor._unsafeGetRawDataArray(),Mapper.airWithLight((byte)15));
         var section=WorldSection._createRawUntrackedUnsafeSection(0,0,0,0);section.acquire();
