@@ -30,6 +30,13 @@ public class IrisShaderPatch {
         public static final WorldCurvature OFF=new WorldCurvature(0,false,0,0);
         public float inverseTwoRadius(){return enabled?1/(2*radiusBlocks):0;}
     }
+    private static class WorldCurvatureJson {
+        int contract;
+        boolean enabled;
+        float radiusBlocks;
+        float protectedRadiusBlocks;
+        WorldCurvature value(){return enabled?new WorldCurvature(contract,true,radiusBlocks,protectedRadiusBlocks):WorldCurvature.OFF;}
+    }
     public static final int VERSION = ((IntSupplier)()->1).getAsInt();
     public static final int SHADER_DEFINE_VERSION = 2;
 
@@ -167,7 +174,7 @@ public class IrisShaderPatch {
     }
 
     private static class PatchGson extends ShadowOptions {
-        public WorldCurvature worldCurvature;
+        public WorldCurvatureJson worldCurvature;
         public int version;//TODO maybe replace with semver?
         public int[] opaqueDrawBuffers;
         public int[] translucentDrawBuffers;
@@ -240,7 +247,7 @@ public class IrisShaderPatch {
     }
 
     public ShadowOptions getShadowOptions() { return this.patchData; }
-    public WorldCurvature getWorldCurvature() { return this.patchData.worldCurvature==null?WorldCurvature.OFF:this.patchData.worldCurvature; }
+    public WorldCurvature getWorldCurvature() { return this.patchData.worldCurvature==null?WorldCurvature.OFF:this.patchData.worldCurvature.value(); }
 
     public boolean skipShaderDepthHackFix() { return this.patchData.skipShaderDepthHackFix; }
     public Int2ObjectMap<String> getSSBOs() {
