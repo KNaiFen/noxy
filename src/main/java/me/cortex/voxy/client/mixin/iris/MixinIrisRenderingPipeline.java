@@ -71,7 +71,7 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
     private void voxy$injectViewportSetup(CallbackInfo ci) {
         if (this.pipeline != null && this.pipeline.thePipeline != null) {
             var shadows = this.pipeline.thePipeline.getShadows();
-            if (shadows != null&&!this.pipeline.thePipeline.usesCurvatureShadowReference()) shadows.publish();
+            if (shadows != null) shadows.publish();
         }
         if (IrisUtil.CAPTURED_VIEWPORT_PARAMETERS != null) {
             var renderer = ((IGetVoxyRenderSystem) Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();

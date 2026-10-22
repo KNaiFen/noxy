@@ -32,12 +32,10 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     @Override public int objectColourOutputs() { return this.data.opaqueDrawTargets.length; }
     private final LodShadowRenderer shadows;
     private final HierarchicalOcclusionTraverser shadowTraversal;
-    private final boolean curvatureShadowReference;
-    public boolean usesCurvatureShadowReference(){return this.curvatureShadowReference;}
 
     public LodShadowRenderer getShadows() { return this.shadows; }
     public boolean needsAccurateCurvatureShadows(Viewport<?> viewport) {
-        return this.worldCurvature().enabled()&&this.shadows!=null&&(this.curvatureShadowReference||this.shadows.needsCurvatureRefresh(viewport));
+        return this.worldCurvature().enabled()&&this.shadows!=null&&this.shadows.needsCurvatureRefresh(viewport);
     }
     private final FullscreenBlit depthBlit;
     public final DepthFramebuffer fbTranslucent = new DepthFramebuffer(this.fb.getFormat());
@@ -58,7 +56,6 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         this.data = data;
         this.beacons=SeenBeacons.enabled()&&data.beaconCore;
         var curvature=this.worldCurvature();
-        this.curvatureShadowReference=curvature.enabled()&&Boolean.getBoolean("voxy.prototype.curvatureShadowReference");
         if(curvature.enabled())this.data.worldCurvatureUniform.set(curvature.protectedRadiusBlocks(),curvature.inverseTwoRadius(),1,0);
         if (this.data.thePipeline != null) {
             throw new IllegalStateException("Pipeline data already bound");
@@ -214,7 +211,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     protected void finish(Viewport<?> viewport, int sourceFrameBuffer, int srcWidth, int srcHeight) {
-        if (this.shadows != null && !this.curvatureShadowReference) {
+        if (this.shadows != null) {
             this.shadows.render(viewport, this.shadowTraversal,
                     (BasicSectionGeometryData) this.sectionRenderer.getGeometryManager(), this.sectionRenderer.getModelStore());
         }
