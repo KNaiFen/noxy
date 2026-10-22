@@ -32,6 +32,7 @@ public abstract class MixinStandardMacros {
             define((List<StringPair>) list, "VOXY", Integer.toString(IrisShaderPatch.SHADER_DEFINE_VERSION));
             define((List<StringPair>) list, "NOXY", "1");
             define((List<StringPair>) list, "NOXY_WORLD_POSITION");
+            define((List<StringPair>) list, "NOXY_WORLD_CURVATURE_SUPPORT");
             define((List<StringPair>) list, "NOXY_OBJECT_MOTION", "1");
             define((List<StringPair>) list, "VOXY_SHADOWS_WORLD_POSITION");
             if (FullDepth.available()) {
