@@ -59,6 +59,7 @@ public class IrisVoxyRenderPipelineData {
     public final String TAA;
     public final boolean useViewportDims;
     public final boolean deferTranslucency;
+    public final boolean beaconCore;
     public boolean skipShaderDepthHackFix;
 
     private IrisVoxyRenderPipelineData(IrisShaderPatch patch, int[] opaqueDrawTargets, int[] translucentDrawTargets, StructLayout uniformSet, Runnable blendingSetup, ImageSet imageSet, SSBOSet ssboSet) {
@@ -78,6 +79,7 @@ public class IrisVoxyRenderPipelineData {
         this.resolutionScale = patch.getRenderScale();
         this.useViewportDims = patch.useViewportDims();
         this.deferTranslucency = patch.deferedTranslucentRendering();
+        this.beaconCore=patch.supportsBeaconCore()&&this.objectPatch!=null&&opaqueDrawTargets.length==1&&this.resolutionScale[0]==1&&this.resolutionScale[1]==1;
         this.skipShaderDepthHackFix = patch.skipShaderDepthHackFix();
     }
 

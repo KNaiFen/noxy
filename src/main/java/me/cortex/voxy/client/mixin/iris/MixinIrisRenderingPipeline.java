@@ -89,6 +89,20 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
         }
     }
 
+    @Inject(method="beginTranslucents",at=@At("HEAD"),remap=false)
+    private void voxy$beaconCore(CallbackInfo ci){
+        if(this.pipeline==null||this.pipeline.thePipeline==null||!this.pipeline.thePipeline.hasBeacons())return;
+        var renderer=((IGetVoxyRenderSystem)Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
+        if(renderer!=null&&renderer.getViewport()!=null)this.pipeline.thePipeline.renderBeaconsBeforeTranslucents(renderer.getViewport(),Minecraft.getInstance().getFrameTime());
+    }
+
+    @Inject(method="beginTranslucents",at=@At(value="INVOKE",target="Lnet/irisshaders/iris/targets/RenderTargets;copyPreTranslucentDepth()V",shift=At.Shift.AFTER),remap=false)
+    private void voxy$beaconTranslucents(CallbackInfo ci){
+        if(this.pipeline==null||this.pipeline.thePipeline==null||!this.pipeline.thePipeline.hasBeacons())return;
+        var renderer=((IGetVoxyRenderSystem)Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
+        if(renderer!=null&&renderer.getViewport()!=null)this.pipeline.thePipeline.renderBeaconTranslucents(renderer.getViewport());
+    }
+
     @Override
     public IrisShaderPatch voxy$getPatchData() {
         return this.patchData;

@@ -190,6 +190,7 @@ public class IrisShaderPatch {
         public Int2ObjectOpenHashMap<BlendState> blending;
         public String taaOffset;
         public boolean excludeLodsFromVanillaDepth;
+        public boolean beaconCore;
         public float[] renderScale;
         public boolean useViewportDims;
         public boolean skipShaderDepthHackFix;
@@ -282,6 +283,7 @@ public class IrisShaderPatch {
     public boolean emitToVanillaDepth() {
         return !this.patchData.excludeLodsFromVanillaDepth;
     }
+    public boolean supportsBeaconCore(){return this.patchData.beaconCore;}
 
     public float[] getRenderScale() {
         if (this.patchData.renderScale == null || this.patchData.renderScale.length==0) {

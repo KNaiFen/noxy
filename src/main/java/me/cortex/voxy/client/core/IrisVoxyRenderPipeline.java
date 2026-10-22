@@ -1,6 +1,7 @@
 package me.cortex.voxy.client.core;
 
 import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.core.beacon.SeenBeacons;
 import me.cortex.voxy.client.core.rendering.shadow.LodShadowRenderer;
 import me.cortex.voxy.client.core.rendering.section.geometry.BasicSectionGeometryData;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
@@ -44,10 +45,18 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final FullscreenBlit shaderDepthHackFixTransformBlit;
 
     private final GlBuffer shaderUniforms;
+    private NormalBeaconCore beaconCore;
+    private int beaconSource;
+    private int beaconUniformBinding;
+    private final int[] beaconBindings=new int[10];
+    private final boolean beacons;
+    public boolean hasBeacons(){return this.beacons;}
 
     public IrisVoxyRenderPipeline(RenderProperties properties, IrisVoxyRenderPipelineData data, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {
-        super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, data.shouldDeferTranslucency(), effectiveCurvature(data));
+        super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, data.shouldDeferTranslucency()||
+                SeenBeacons.enabled()&&data.beaconCore, effectiveCurvature(data));
         this.data = data;
+        this.beacons=SeenBeacons.enabled()&&data.beaconCore;
         var curvature=this.worldCurvature();
         this.curvatureShadowReference=curvature.enabled()&&Boolean.getBoolean("voxy.prototype.curvatureShadowReference");
         if(curvature.enabled())this.data.worldCurvatureUniform.set(curvature.protectedRadiusBlocks(),curvature.inverseTwoRadius(),1,0);
@@ -119,6 +128,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     public void free() {
+        if(this.beaconCore!=null)this.beaconCore.free();
         if (this.shadows != null) this.shadows.free();
         if (this.data.thePipeline != this) {
             throw new IllegalStateException();
@@ -152,6 +162,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     protected int setup(Viewport<?> viewport, int sourceFramebuffer, int srcWidth, int srcHeight) {
+        if(this.beaconCore!=null)this.beaconCore.beginFrame();
         this.fb.resize(viewport.width, viewport.height);
         this.fbTranslucent.resize(viewport.width, viewport.height);
 
@@ -218,6 +229,41 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
             glDisable(GL_STENCIL_TEST);
             glDisable(GL_DEPTH_TEST);
         }
+        if(this.beacons)this.beaconSource=sourceFrameBuffer;
+    }
+
+    /** Before Iris copies opaque depth and runs deferred lighting, after native beam ownership is known. */
+    public void renderBeaconsBeforeTranslucents(Viewport<?> viewport,float partial){
+        if(!this.beacons)return;
+        for(int i=0;i<this.beaconBindings.length;i++)this.beaconBindings[i]=glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING,i);
+        this.beaconUniformBinding=glGetIntegeri(GL_UNIFORM_BUFFER_BINDING,UNIFORM_BINDING_POINT);
+        int source=glGetNamedFramebufferAttachmentParameteri(this.beaconSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        glViewport(0,0,viewport.width,viewport.height);
+        if(this.beaconCore==null)this.beaconCore=new NormalBeaconCore(this.properties,this);
+        this.doBindings();
+        this.beaconCore.render(viewport,this.data.opaqueDrawTargets[0],this.fb.getDepthTex().id,source,0,partial);
+        this.beaconCore.merge(this.fb.framebuffer.id);
+        this.beaconCore.merge(this.fbTranslucent.framebuffer.id);
+        this.beaconCore.bridgeSource(viewport,this.beaconSource);
+        this.restoreBeaconState();
+    }
+
+    public void renderBeaconTranslucents(Viewport<?> viewport){
+        if(!this.beacons)return;
+        for(int i=0;i<this.beaconBindings.length;i++)this.beaconBindings[i]=glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING,i);
+        this.beaconUniformBinding=glGetIntegeri(GL_UNIFORM_BUFFER_BINDING,UNIFORM_BINDING_POINT);
+        glEnable(GL_STENCIL_TEST);glStencilFunc(GL_EQUAL,1,255);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
+        ((AbstractSectionRenderer)this.sectionRenderer).renderTranslucent(viewport);
+        this.restoreBeaconState();
+    }
+
+    private void restoreBeaconState(){
+        glBindFramebuffer(GL_FRAMEBUFFER,this.beaconSource);glUseProgram(0);glEnable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);
+        com.mojang.blaze3d.platform.GlStateManager._glBindVertexArray(0);
+        for(int i=0;i<12;i++){com.mojang.blaze3d.platform.GlStateManager._activeTexture(GL_TEXTURE0+i);com.mojang.blaze3d.platform.GlStateManager._bindTexture(0);glBindSampler(i,0);}
+        for(int i=0;i<this.beaconBindings.length;i++)glBindBufferBase(GL_SHADER_STORAGE_BUFFER,i,this.beaconBindings[i]);
+        glBindBufferBase(GL_UNIFORM_BUFFER,UNIFORM_BINDING_POINT,this.beaconUniformBinding);
+        glDepthFunc(GL_LEQUAL);glEnable(GL_CULL_FACE);
     }
 
 
