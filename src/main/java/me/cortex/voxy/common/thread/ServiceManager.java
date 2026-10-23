@@ -20,7 +20,7 @@ public class ServiceManager {
         }
 
         long rand(long size) {
-            return (this.seed = HashCommon.mix(this.seed))%size;
+            return Long.remainderUnsigned(this.seed = HashCommon.mix(this.seed),size);
         }
     }
 
@@ -73,8 +73,7 @@ public class ServiceManager {
             if (services.length == 0) return 1;
             if (this.totalJobs.get()==0) return 1;
             long totalWeight = 0;
-            int shiftFactor = (ctx.shiftFactor++)&Integer.MAX_VALUE;//We cycle and shift the starting service when choosing to prevent bias
-            int c = shiftFactor;
+            int shiftFactor = ((ctx.shiftFactor++)&Integer.MAX_VALUE)%services.length;
             Service selectedService = null;
             for (int i = 0; i < services.length; i++) {
                 var service = services[i];
@@ -82,13 +81,11 @@ public class ServiceManager {
                     Thread.yield();
                     continue outer;//We need to refetch the array and start over
                 }
-                boolean sc = c--<=0;
                 if (!service.canRun()) {
                     skipMsk |= 1L<<i;
                     continue;
                 }
                 long jc = service.numJobs();
-                if (sc&&jc!=0&&selectedService==null) selectedService=service;
                 totalWeight += jc * service.weight;
             }
             if (totalWeight == 0) return skipMsk!=0?3:2;
@@ -101,11 +98,12 @@ public class ServiceManager {
                     skipMsk |= 1L<<i;
                     continue;
                 }
-                sample -= service.numJobs() * service.weight;
-                if (sample<=0) {
+                long weight=service.numJobs()*service.weight;
+                if(sample<weight){
                     selectedService = service;
                     break;
                 }
+                sample-=weight;
             }
 
             if (selectedService == null) {
