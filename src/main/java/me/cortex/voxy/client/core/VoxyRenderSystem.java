@@ -103,20 +103,23 @@ public class VoxyRenderSystem {
         // than timeout, we keep the world acquired
         world.acquireRef();
         Logger.info("Creating Voxy render system");
-
-        if (Minecraft.getInstance().options.renderDistance().get()<3) {
-            String msg = "Voxy: Having a vanilla render distance of 2 can cause rare culling near the edge of your screen issues, please use 3 or more";
-            Logger.warn(msg);
-            Minecraft.getInstance().getChatListener().handleSystemMessage(Component.literal(msg), false);
-        }
-
-        //Fking HATE EVERYTHING AAAAAAAAAAAAAAAA
+        var rollback = new java.util.ArrayDeque<Runnable>();
+        rollback.push(world::releaseRef);
         int[] oldBufferBindings = new int[10];
-        for (int i = 0; i < oldBufferBindings.length; i++) {
-            oldBufferBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
-        }
+        boolean capturedBindings = false;
 
         try {
+            if (Minecraft.getInstance().options.renderDistance().get()<3) {
+                String msg = "Voxy: Having a vanilla render distance of 2 can cause rare culling near the edge of your screen issues, please use 3 or more";
+                Logger.warn(msg);
+                Minecraft.getInstance().getChatListener().handleSystemMessage(Component.literal(msg), false);
+            }
+
+            for (int i = 0; i < oldBufferBindings.length; i++) {
+                oldBufferBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
+            }
+            capturedBindings = true;
+
             //wait for opengl to be finished, this should hopefully ensure all memory allocations are free
             glFinish();
             glFinish();
@@ -127,23 +130,25 @@ public class VoxyRenderSystem {
             var backendFactory = getRenderBackendFactory();
             {
                 this.modelService = new ModelBakerySubsystem(world.getMapper());
+                rollback.push(this.modelService::shutdown);
                 this.renderGen = new RenderGenerationService(world, this.modelService, sm, IUsesMeshlets.class.isAssignableFrom(backendFactory.clz()));
+                rollback.push(this.renderGen::shutdown);
 
-                this.geometryData = new BasicSectionGeometryData(1<<20, RenderResourceReuse.getOrCreateGeometryBuffer());
+                var geometryBuffer = RenderResourceReuse.getOrCreateGeometryBuffer();
+                rollback.push(() -> RenderResourceReuse.giveBackGeometryBuffer(geometryBuffer));
+                this.geometryData = new BasicSectionGeometryData(1<<20, geometryBuffer);
+                rollback.push(this.geometryData::free);
 
                 this.nodeManager = new AsyncNodeManager(1 << 21, this.geometryData, this.renderGen);
+                rollback.push(this.nodeManager::stop);
                 this.nodeCleaner = new NodeCleaner(this.nodeManager);
+                rollback.push(this.nodeCleaner::free);
                 this.traversal = new HierarchicalOcclusionTraverser(this.nodeManager, this.nodeCleaner, this.renderGen);
-
-                world.setDirtyCallback(this.nodeManager::worldEvent);
-
-                Arrays.stream(world.getMapper().getBiomeEntries()).forEach(this.modelService::addBiome);
-                world.getMapper().setBiomeCallback(this.modelService::addBiome);
-
-                this.nodeManager.start();
+                rollback.push(this.traversal::free);
             }
 
             this.pipeline = RenderPipelineFactory.createPipeline(this.properties, this.nodeManager, this.nodeCleaner, this.traversal, this::frexStillHasWork);
+            rollback.push(this.pipeline::free);
             this.pipeline.setupExtraModelBakeryData(this.modelService);//Configure the model service
 
             //Late stage traversal compile for shaders with taa
@@ -153,6 +158,7 @@ public class VoxyRenderSystem {
             var sectionRenderer = backendFactory.create(this.pipeline, this.modelService.getStore(), this.geometryData);
             this.pipeline.setSectionRenderer(sectionRenderer);
             this.viewportSelector = new ViewportSelector<>(sectionRenderer::createViewport);
+            rollback.push(this.viewportSelector::free);
 
             {
                 int minSec = Minecraft.getInstance().level.getMinSection() >> 5;
@@ -174,6 +180,7 @@ public class VoxyRenderSystem {
             }
 
             this.chunkBoundRenderer = new ChunkBoundRenderer(this.pipeline);
+            rollback.push(this.chunkBoundRenderer::free);
             var sodium = net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer.instanceNullable();
             if (sodium != null) {
                 var manager = ((me.cortex.voxy.client.mixin.sodium.AccessorSodiumWorldRenderer) sodium).getRenderSectionManager();
@@ -186,21 +193,29 @@ public class VoxyRenderSystem {
                 }
             }
 
+            // Publish callbacks and start traversal only after all shaders are ready.
+            rollback.push(() -> {world.setDirtyCallback(null);world.getMapper().setBiomeCallback(null);});
+            Arrays.stream(world.getMapper().getBiomeEntries()).forEach(this.modelService::addBiome);
+            world.getMapper().setBiomeCallback(this.modelService::addBiome);
+            world.setDirtyCallback(this.nodeManager::worldEvent);
             Logger.info("Voxy render system created with " + this.geometryData.getMaxCapacity() + " geometry capacity, using pipeline '" + this.pipeline.getClass().getSimpleName() + "' with renderer '" + sectionRenderer.getClass().getSimpleName() + "'");
             me.cortex.voxy.common.DiagnosticLog.event("noxy","RENDER created pipeline={} renderer={} geometry_capacity_bytes={} gpu_vendor={} gpu_renderer={} gl_version={}",this.pipeline.getClass().getSimpleName(),sectionRenderer.getClass().getSimpleName(),this.geometryData.getMaxCapacity(),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_VENDOR),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_VERSION));
-        } catch (RuntimeException e) {
-            world.releaseRef();//If something goes wrong, we must release the world first
+            this.modelService.start();
+            this.nodeManager.start();
+        } catch (RuntimeException | Error e) {
+            while(!rollback.isEmpty())try{rollback.pop().run();}catch(RuntimeException | Error cleanup){e.addSuppressed(cleanup);}
             throw e;
-        }
-
-        for (int i = 0; i < oldBufferBindings.length; i++) {
-            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, oldBufferBindings[i]);
-        }
-
-        for (int i = 0; i < 12; i++) {
-            GlStateManager._activeTexture(GlConst.GL_TEXTURE0+i);
-            GlStateManager._bindTexture(0);
-            glBindSampler(i, 0);
+        } finally {
+            if(capturedBindings){
+                for (int i = 0; i < oldBufferBindings.length; i++) {
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, oldBufferBindings[i]);
+                }
+                for (int i = 0; i < 12; i++) {
+                    GlStateManager._activeTexture(GlConst.GL_TEXTURE0+i);
+                    GlStateManager._bindTexture(0);
+                    glBindSampler(i, 0);
+                }
+            }
         }
     }
 

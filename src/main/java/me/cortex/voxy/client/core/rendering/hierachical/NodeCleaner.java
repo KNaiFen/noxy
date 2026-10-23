@@ -34,7 +34,19 @@ public class NodeCleaner {
     static final int OUTPUT_COUNT = 256;
 
 
-    private final AutoBindingShader sorter = Shader.makeAuto(PrintfDebugUtil.PRINTF_processor)
+    private final AutoBindingShader sorter;
+    private final AutoBindingShader resultTransformer;
+    private final AutoBindingShader batchClear;
+    final GlBuffer visibilityBuffer;
+    private final GlBuffer outputBuffer;
+    private final AsyncNodeManager nodeManager;
+    int visibilityId = 0;
+
+    public NodeCleaner(AsyncNodeManager nodeManager) {
+        this.nodeManager = nodeManager;
+        var rollback=new java.util.ArrayDeque<Runnable>();
+        try {
+        this.sorter = Shader.makeAuto(PrintfDebugUtil.PRINTF_processor)
             .define("WORK_SIZE", SORTING_WORKER_SIZE)
             .define("ELEMS_PER_THREAD", WORK_PER_THREAD)
             .define("OUTPUT_SIZE", OUTPUT_COUNT)
@@ -43,8 +55,9 @@ public class NodeCleaner {
             .define("NODE_DATA_BINDING", 3)
             .add(ShaderType.COMPUTE, "voxy:lod/hierarchical/cleaner/sort_visibility.comp")
             .compile();
+        rollback.push(this.sorter::free);
 
-    private final AutoBindingShader resultTransformer = Shader.makeAuto()
+        this.resultTransformer = Shader.makeAuto()
             .define("OUTPUT_SIZE", OUTPUT_COUNT)
             .define("MIN_ID_BUFFER_BINDING", 0)
             .define("NODE_BUFFER_BINDING", 1)
@@ -52,24 +65,19 @@ public class NodeCleaner {
             .define("VISIBILITY_BUFFER_BINDING", 3)
             .add(ShaderType.COMPUTE, "voxy:lod/hierarchical/cleaner/result_transformer.comp")
             .compile();
+        rollback.push(this.resultTransformer::free);
 
-    private final AutoBindingShader batchClear = Shader.makeAuto()
+        this.batchClear = Shader.makeAuto()
             .define("VISIBILITY_BUFFER_BINDING", 0)
             .define("LIST_BUFFER_BINDING", 1)
             .add(ShaderType.COMPUTE, "voxy:lod/hierarchical/cleaner/batch_visibility_set.comp")
             .compile();
+        rollback.push(this.batchClear::free);
 
-
-    final GlBuffer visibilityBuffer;
-    private final GlBuffer outputBuffer = new GlBuffer(OUTPUT_COUNT*4+OUTPUT_COUNT*8);//Scratch + output
-
-    private final AsyncNodeManager nodeManager;
-    int visibilityId = 0;
-
-
-    public NodeCleaner(AsyncNodeManager nodeManager) {
-        this.nodeManager = nodeManager;
+        this.outputBuffer = new GlBuffer(OUTPUT_COUNT*4+OUTPUT_COUNT*8);
+        rollback.push(this.outputBuffer::free);
         this.visibilityBuffer = new GlBuffer(nodeManager.maxNodeCount*4L).zero();
+        rollback.push(this.visibilityBuffer::free);
         this.visibilityBuffer.fill(-1);
 
         this.batchClear
@@ -78,6 +86,10 @@ public class NodeCleaner {
         this.sorter
                 .ssbo("VISIBILITY_BUFFER_BINDING", this.visibilityBuffer)
                 .ssbo("OUTPUT_BUFFER_BINDING", this.outputBuffer);
+        }catch(RuntimeException | Error failure){
+            while(!rollback.isEmpty())try{rollback.pop().run();}catch(RuntimeException | Error cleanup){failure.addSuppressed(cleanup);}
+            throw failure;
+        }
 
         /*
         this.nodeManager.setClear(new NodeManager.ICleaner() {

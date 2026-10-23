@@ -86,7 +86,7 @@ public class AsyncNodeManager {
     }
 
     @SuppressWarnings("FieldMayBeFinal")
-    private volatile SyncResults results = null, resultCache1 = new SyncResults(), resultCache2 = new SyncResults();
+    private volatile SyncResults results = null, resultCache1, resultCache2;
 
 
     //locals for during iteration
@@ -95,6 +95,16 @@ public class AsyncNodeManager {
     private final IntOpenHashSet cleanerIdResetClear = new IntOpenHashSet();//Tells the cleaner if it needs to clear the id to 0, or reset the id to the current frame
 
     public AsyncNodeManager(int maxNodeCount, IGeometryData geometryData, RenderGenerationService renderService) {
+        this.scatterWrite = Shader.make()
+                .define("INPUT_BUFFER_BINDING", 0).define("OUTPUT_BUFFER1_BINDING", 1).define("OUTPUT_BUFFER2_BINDING", 2)
+                .add(ShaderType.COMPUTE, "voxy:util/scatter.comp").compile();
+        try {
+            this.multiMemcpy = Shader.make()
+                    .define("INPUT_HEADER_BUFFER_BINDING", 0).define("INPUT_DATA_BUFFER_BINDING", 1).define("OUTPUT_BUFFER_BINDING", 2)
+                    .add(ShaderType.COMPUTE, "voxy:util/memcpy.comp").compile();
+        }catch(RuntimeException | Error failure){this.scatterWrite.free();throw failure;}
+        this.resultCache1 = new SyncResults();
+        this.resultCache2 = new SyncResults();
         //Note the current implmentation of ISectionWatcher is threadsafe
         //Note: geometry data is the data store/source, not the management, it is just a raw store of data
         // it MUST ONLY be accessed on the render thread
@@ -186,19 +196,8 @@ public class AsyncNodeManager {
         return resultSet;
     }
 
-    private final Shader scatterWrite = Shader.make()
-            .define("INPUT_BUFFER_BINDING", 0)
-            .define("OUTPUT_BUFFER1_BINDING", 1)
-            .define("OUTPUT_BUFFER2_BINDING", 2)
-            .add(ShaderType.COMPUTE, "voxy:util/scatter.comp")
-            .compile();
-
-    private final Shader multiMemcpy = Shader.make()
-            .define("INPUT_HEADER_BUFFER_BINDING", 0)
-            .define("INPUT_DATA_BUFFER_BINDING", 1)
-            .define("OUTPUT_BUFFER_BINDING", 2)
-            .add(ShaderType.COMPUTE, "voxy:util/memcpy.comp")
-            .compile();
+    private final Shader scatterWrite;
+    private final Shader multiMemcpy;
 
     private void run() {
         // A published transaction owns its geometry addresses until the render thread

@@ -24,7 +24,8 @@ public class ModelBakerySubsystem {
     private volatile Throwable processingThreadException;
     public ModelBakerySubsystem(Mapper mapper) {
         this.mapper = mapper;
-        this.factory = new ModelFactory(mapper, this.storage);
+        try {this.factory = new ModelFactory(mapper, this.storage);}
+        catch(RuntimeException | Error failure){this.storage.free();throw failure;}
         this.processingThread = new Thread(()->{//TODO replace this with something good/integrate it into the async processor so that we just have less threads overall
             while (this.isRunning) {
                 while (this.factory.processAllThings());
@@ -38,8 +39,9 @@ public class ModelBakerySubsystem {
             }
             this.processingThreadException = e;
         });
-        this.processingThread.start();
     }
+
+    public void start() { this.processingThread.start(); }
 
     public void tick(long totalBudget) {
         if (this.processingThreadException != null) {

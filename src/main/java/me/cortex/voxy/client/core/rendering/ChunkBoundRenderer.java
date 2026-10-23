@@ -55,6 +55,7 @@ public class ChunkBoundRenderer {
 
     private final AbstractRenderPipeline pipeline;
     public ChunkBoundRenderer(AbstractRenderPipeline pipeline) {
+        try {
         this.chunk2idx.defaultReturnValue(-1);
         this.properties = pipeline.properties;
 
@@ -75,6 +76,7 @@ public class ChunkBoundRenderer {
                 .compile()
                 .ubo(0, this.uniformBuffer)
                 .ssbo(1, this.chunkPosBuffer);
+        } catch(RuntimeException | Error failure){this.uniformBuffer.free();this.chunkPosBuffer.free();throw failure;}
     }
 
     public void addSection(long pos) {

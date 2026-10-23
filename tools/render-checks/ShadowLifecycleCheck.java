@@ -22,7 +22,7 @@ public class ShadowLifecycleCheck {
         for(boolean timing:new boolean[]{false,true}){
             NoxyRenderConfig.CONFIG.shadowGpuTiming=timing;
             int buffers=GlBuffer.getCount();long bytes=GlBuffer.getTotalSize();int textures=GlTexture.getCount();
-            var renderer=new LodShadowRenderer(options);var field=LodShadowRenderer.class.getDeclaredField("timerQueries");field.setAccessible(true);var queries=(int[])field.get(renderer);
+            var renderer=new LodShadowRenderer(options,me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature.OFF);var field=LodShadowRenderer.class.getDeclaredField("timerQueries");field.setAccessible(true);var queries=(int[])field.get(renderer);
             if(queries.length!=(timing?4:0))throw new AssertionError("Timer allocation");
             var debug=new ArrayList<String>();renderer.addDebug(debug);if(debug.getFirst().contains("ms update")!=timing)throw new AssertionError("Timer diagnostic");
             int[] previous={renderer.getTexture(0),renderer.getTexture(1),renderer.getTexture(2)};

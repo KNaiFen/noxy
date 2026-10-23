@@ -85,6 +85,7 @@ public class RenderResourceReuse {
                         throw new IllegalStateException("Unable to allocate geometry buffer using workaround, got gl error " + error);
                     }
                 } else {
+                    if(buffer!=null)buffer.free();
                     throw new IllegalStateException("Unable to allocate geometry buffer, got gl error " + error);
                 }
             }

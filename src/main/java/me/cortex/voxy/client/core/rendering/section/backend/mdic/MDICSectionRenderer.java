@@ -99,6 +99,10 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
     private final AbstractRenderPipeline pipeline;
     public MDICSectionRenderer(AbstractRenderPipeline pipeline, ModelStore modelStore, BasicSectionGeometryData geometryData) {
         super(pipeline.properties, modelStore, geometryData);
+        var rollback=new java.util.ArrayDeque<Runnable>();
+        rollback.push(this.prepShader::free);rollback.push(this.prefixSumShader::free);rollback.push(this.translucentGenShader::free);
+        rollback.push(this.uniform::free);rollback.push(this.distanceCountBuffer::free);rollback.push(this.statisticsBuffer::free);
+        try {
         this.pipeline = pipeline;
         this.curvature=pipeline.worldCurvature();this.worldCurvatureEnabled=this.curvature.enabled();
         this.commandGenShader = Shader.make()
@@ -113,6 +117,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
 
             .add(ShaderType.COMPUTE, "voxy:lod/gl46/cmdgen.comp")
             .compile();
+        rollback.push(this.commandGenShader::free);
         //The pipeline can be used to transform the renderer in abstract ways
 
         String vertex = ShaderLoader.parse("voxy:lod/gl46/quads3.vert");
@@ -143,11 +148,13 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
 
         //TODO: find a more robust/nicer way todo this
         this.terrainShader = tryCompilePatchedOrNormal(builder, opaqueFrag, frag);
+        rollback.push(this.terrainShader::free);
 
         String translucentFrag = pipeline.patchTranslucentShader(this, frag);
         translucentFrag = translucentFrag==null?frag:translucentFrag;
 
         this.translucentTerrainShader = tryCompilePatchedOrNormal(builder.define("TRANSLUCENT"), translucentFrag, frag);
+        rollback.push(this.translucentTerrainShader::free);
         if(pipeline instanceof me.cortex.voxy.client.core.NormalRenderPipeline normal&&normal.hasBeacons()&&org.lwjgl.opengl.GL20C.glGetUniformLocation(this.translucentTerrainShader.id(),"beaconScreen")!=68)throw new IllegalStateException("Beacon late-depth shader fallback");
         this.opaqueRadiusLocation=org.lwjgl.opengl.GL20C.glGetUniformLocation(this.terrainShader.id(),"distantRadiusSquared");
         this.translucentRadiusLocation=org.lwjgl.opengl.GL20C.glGetUniformLocation(this.translucentTerrainShader.id(),"distantRadiusSquared");
@@ -168,6 +175,10 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
                     .add(ShaderType.VERTEX, "voxy:lod/gl46/cull/raster.vert")
                     .add(ShaderType.FRAGMENT, "voxy:lod/gl46/cull/raster.frag")
                     .compile();
+        }
+        }catch(RuntimeException | Error failure){
+            while(!rollback.isEmpty())try{rollback.pop().run();}catch(RuntimeException | Error cleanup){failure.addSuppressed(cleanup);}
+            throw failure;
         }
     }
 

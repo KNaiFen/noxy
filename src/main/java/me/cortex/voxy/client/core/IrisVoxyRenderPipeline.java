@@ -53,6 +53,9 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     public IrisVoxyRenderPipeline(RenderProperties properties, IrisVoxyRenderPipelineData data, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {
         super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, data.shouldDeferTranslucency()||
                 SeenBeacons.enabled()&&data.beaconCore, effectiveCurvature(data));
+        var rollback=new java.util.ArrayDeque<Runnable>();
+        rollback.push(super::free0);rollback.push(this.fbTranslucent::free);
+        try {
         this.data = data;
         this.beacons=SeenBeacons.enabled()&&data.beaconCore;
         var curvature=this.worldCurvature();
@@ -60,7 +63,6 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         if (this.data.thePipeline != null) {
             throw new IllegalStateException("Pipeline data already bound");
         }
-        this.data.thePipeline = this;
 
         //Bind the drawbuffers
         var oDT = this.data.opaqueDrawTargets;
@@ -84,20 +86,28 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
         if (data.getUniforms() != null) {
             this.shaderUniforms = new GlBuffer(data.getUniforms().size());
+            rollback.push(this.shaderUniforms::free);
         } else {
             this.shaderUniforms = null;
         }
 
         if (!this.data.skipShaderDepthHackFix) {
             this.shaderDepthHackFixTransformBlit = new FullscreenBlit(properties, "voxy:post/fullscreen2.vert", "voxy:post/noop.frag");
+            rollback.push(this.shaderDepthHackFixTransformBlit::delete);
         } else {
             this.shaderDepthHackFixTransformBlit = null;
         }
 
         this.depthBlit = new FullscreenBlit(properties, "voxy:post/blit_texture_depth_cutout.frag");
+        rollback.push(this.depthBlit::delete);
         this.shadowTraversal = traversal;
         this.shadows = NoxyRenderConfig.CONFIG.terrainShadows && data.shadowOptions.lodShadowResolution != 0
                 ? new LodShadowRenderer(data.shadowOptions,this.worldCurvature()) : null;
+        this.data.thePipeline = this;
+        }catch(RuntimeException | Error failure){
+            while(!rollback.isEmpty())try{rollback.pop().run();}catch(RuntimeException | Error cleanup){failure.addSuppressed(cleanup);}
+            throw failure;
+        }
     }
 
     private static me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature effectiveCurvature(IrisVoxyRenderPipelineData data) {

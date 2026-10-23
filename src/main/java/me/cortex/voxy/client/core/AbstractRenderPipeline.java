@@ -80,7 +80,8 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         this.traversal = traversal;
         this.deferTranslucency = deferTranslucency;
 
-        this.depthStencilSetup = new FullscreenBlit(properties, "voxy:post/fullscreen2.vert", "voxy:post/setup_stencil_depth.frag");
+        try {this.depthStencilSetup = new FullscreenBlit(properties, "voxy:post/fullscreen2.vert", "voxy:post/setup_stencil_depth.frag");}
+        catch(RuntimeException | Error failure){this.fb.free();super.free0();throw failure;}
     }
 
     //Allows pipelines to configure model baking system
@@ -230,7 +231,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
     protected void free0() {
         if (this.objectRenderer != null) this.objectRenderer.free();
         this.fb.free();
-        this.sectionRenderer.free();
+        if(this.sectionRenderer!=null)this.sectionRenderer.free();
         this.depthStencilSetup.delete();
         super.free0();
     }

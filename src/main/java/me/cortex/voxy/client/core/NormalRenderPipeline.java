@@ -75,12 +75,20 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
 
     protected NormalRenderPipeline(RenderProperties properties, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {
         super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, false, me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature.OFF);
+        var rollback=new java.util.ArrayDeque<Runnable>();
+        rollback.push(super::free0);rollback.push(this.fbSSAO::free);
+        try {
         this.useEnvFog = VoxyConfig.CONFIG.useEnvironmentalFog;
         this.finalBlit = new FullscreenBlit(properties, "voxy:post/blit_texture_depth_cutout.frag",
                 a->a.defineIf("USE_ENV_FOG", this.useEnvFog).define("EMIT_COLOUR").define("OBJECT_DEPTH").defineIf("BEACON_CORE", beacons));
+        rollback.push(this.finalBlit::delete);
 
 
         this.ssao = SSAO.createSSAO(properties, VoxyConfig.CONFIG.getSSAOMode());
+        }catch(RuntimeException | Error failure){
+            while(!rollback.isEmpty())try{rollback.pop().run();}catch(RuntimeException | Error cleanup){failure.addSuppressed(cleanup);}
+            throw failure;
+        }
     }
 
     @Override
