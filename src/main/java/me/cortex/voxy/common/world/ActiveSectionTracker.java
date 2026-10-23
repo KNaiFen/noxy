@@ -32,6 +32,7 @@ public class ActiveSectionTracker {
         public volatile int preAcquireCount;
         public volatile int postAcquireCount;
         public volatile T obj;
+        public Throwable failure;
     }
 
     private final AtomicInteger loadedSections = new AtomicInteger();
@@ -144,7 +145,20 @@ public class ActiveSectionTracker {
                         WorldEngine.getZ(key),
                         this);
 
-                status = this.loader.load(section);
+                try {
+                    status = this.loader.load(section);
+                } catch (RuntimeException | Error failure) {
+                    long stamp = lock.writeLock();
+                    cache.remove(key, holder);
+                    lock.unlockWrite(stamp);
+                    this.loadedSections.decrementAndGet();
+                    section._releaseArray();
+                    synchronized (holder) {
+                        holder.failure = failure;
+                        holder.notifyAll();
+                    }
+                    throw failure;
+                }
                 if(status==0)section.markStored();
 
                 if (status < 0) {
@@ -169,21 +183,28 @@ public class ActiveSectionTracker {
 
             //TODO: mark if the section was loaded null
 
-            VarHandle.storeStoreFence();//Do not reorder setting this object
-            holder.obj = section;
-            VarHandle.releaseFence();
+            synchronized (holder) {
+                holder.obj = section;
+                holder.notifyAll();
+            }
             if (nullOnEmpty && status == 1) {//If its air return null as stated, release the section aswell
                 section.release();
                 return null;
             }
             return section;
         } else {
-            //TODO: mark the time the loading started in nanos, then here if it has been a while, spin lock, else jump back to the executing service and do work
-            VarHandle.fullFence();
-            while ((section = holder.obj) == null) {
-                VarHandle.fullFence();
-                Thread.onSpinWait();
-                Thread.yield();
+            // Only competing misses wait. Cache hits keep the read-lock fast path.
+            // Finish the acquisition even when interrupted: the loader may already
+            // have reserved this caller's reference in preAcquireCount.
+            boolean interrupted = false;
+            synchronized (holder) {
+                while ((section = holder.obj) == null && holder.failure == null) {
+                    try { holder.wait(); }
+                    catch (InterruptedException e) { interrupted = true; }
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+                if (holder.failure instanceof RuntimeException failure) throw failure;
+                if (holder.failure instanceof Error failure) throw failure;
             }
 
             //Try to acquire a pre lock
