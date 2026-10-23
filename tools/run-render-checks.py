@@ -33,6 +33,9 @@ for name in checks:
         photon = Path(os.environ['PHOTON_ROOT'])
         run([JAVA / 'java.exe', '-cp', cp, 'RunRegression', name,
              photon / 'shaders/include/lighting/shadows/lod.glsl'], name)
+    elif name == 'BlockShapeCheck':
+        run([JAVA / 'java.exe', '-cp', cp, 'RunRegression', name,
+             BUILD / 'moddev/artifacts/client-extra-1.20.1-47.4.20.jar'], name)
     elif name == 'ModelSwitchCheck':
         for layers, depth in [('false','false'), ('true','false'), ('true','true')]:
             run([JAVA / 'java.exe', '-cp', cp, 'RunRegression', name,

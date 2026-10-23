@@ -680,15 +680,17 @@ public class ModelFactory {
 
             metadata |= faceCoversFullBlock?2:0;
 
-            //TODO: add alot of config options for the following
-            boolean occludesFace = true;
-            occludesFace &= layer != RenderType.translucent();//If its translucent, it doesnt occlude
-
-            //TODO: make this an option, basicly if the face is really close, it occludes otherwise it doesnt
-            occludesFace &= offset < 0.1;//If the face is rendered far away from the other face, then it doesnt occlude
-
+            // Only a completely covered outer boundary can hide an entire neighbor face.
+            boolean occludesFace = layer != RenderType.translucent()
+                    && writeCount == MODEL_TEXTURE_SIZE * MODEL_TEXTURE_SIZE;
             if (occludesFace) {
-                occludesFace &= ((float)writeCount)/(MODEL_TEXTURE_SIZE * MODEL_TEXTURE_SIZE) > 0.9;// only occlude if the face covers more than 90% of the face
+                for (int pixelDepth : textureData[face].depth()) {
+                    // Four 24-bit depth units cover raster rounding, not visible indentation.
+                    if ((pixelDepth >>> 8) > 4) {
+                        occludesFace = false;
+                        break;
+                    }
+                }
             }
             metadata |= occludesFace?1:0;
             fullyOpaque &= occludesFace;
@@ -723,7 +725,7 @@ public class ModelFactory {
 
             //Stuff like fences are solid, however they have extra side piece that mean it needs to have discard on
             int area = (faceSize[1]-faceSize[0]+1) * (faceSize[3]-faceSize[2]+1);
-            boolean needsAlphaDiscard = ((float)writeCount)/area<0.9;//If the amount of area covered by written pixels is less than a threashold, disable discard as its not needed
+            boolean needsAlphaDiscard = writeCount < area;
 
             needsAlphaDiscard |= layer != RenderType.solid();
             needsAlphaDiscard &= layer != RenderType.translucent();//Translucent doesnt have alpha discard
