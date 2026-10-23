@@ -7,6 +7,8 @@ import me.cortex.voxy.common.world.WorldEngine;
 import me.cortex.voxy.common.world.WorldSection;
 
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicInteger;
+import me.cortex.voxy.common.util.Pair;
 
 //TODO: add an option for having synced saving, that is when call enqueueSave, that will instead, instantly
 // save to the db, this can be useful for just reducing the amount of thread pools in total
@@ -15,25 +17,61 @@ public class SectionSavingService {
     private static final int SOFT_MAX_QUEUE_SIZE = 5_000;
 
     private final Service service;
-    private record SaveEntry(WorldEngine engine, WorldSection section) {}
+    private static final class SaveEntry {
+        final WorldEngine engine;
+        final WorldSection section;
+        boolean failed;
+        SaveEntry(WorldEngine engine, WorldSection section) { this.engine=engine;this.section=section; }
+    }
     private final ConcurrentLinkedDeque<SaveEntry> saveQueue = new ConcurrentLinkedDeque<>();
+    private final AtomicInteger outstanding = new AtomicInteger();
+    private volatile long retryAfter;
+    private volatile RuntimeException storageFailure;
+    private int failures;
+    private int failedEntries;
+    private boolean closing;
 
     public SectionSavingService(ServiceManager sm) {
-        this.service = sm.createServiceNoCleanup(() -> this::processJob, 100, "Section saving service");
+        this.service = sm.createService(() -> new Pair<>(this::processJob, () -> {}), 100,
+                "Section saving service", () -> System.nanoTime() >= this.retryAfter);
     }
 
     private void processJob() {
         var task = this.saveQueue.pop();
         var section = task.section;
         section.assertNotFree();
+        boolean saved = false;
         try {
             if(task.engine.getCoverage()==null){
                 section.setNotDirty();
-                if(section.exchangeIsInSaveQueue(false)){task.engine.storage.saveSection(section);section.markStored();}
+                task.engine.storage.saveSection(section);section.markStored();
             }else saveCovered(task.engine,section);
-        } catch (Exception e) {
-            Logger.error("Section save failed:",WorldEngine.pprintPos(section.key),"queue_jobs=",this.getTaskCount(), e);
+            saved = true;
+            synchronized (this) {
+                if(task.failed)this.failedEntries--;
+                if(this.failedEntries==0){this.failures = 0; this.storageFailure = null; this.retryAfter = 0;}
+            }
+        } catch (RuntimeException e) {
+            section.markDirty();
+            synchronized (this) {
+                if(!task.failed){task.failed=true;this.failedEntries++;}
+                this.storageFailure = e;
+                long delayMillis = Math.min(5000, 250L << Math.min(this.failures++, 5));
+                this.retryAfter = System.nanoTime() + delayMillis * 1_000_000L;
+                Logger.error("Section save failed:",WorldEngine.pprintPos(section.key),"retry_ms=",delayMillis,"retained_jobs=",this.getTaskCount(), e);
+            }
+            if (!this.closing) {
+                this.saveQueue.addFirst(task);
+                this.service.execute();
+                return; // Retain the queue flag and reference; updates coalesce into this entry.
+            }
+            // Shutdown has made its final attempt. Report the failure to the caller,
+            // release RAM, and leave coverage unconfirmed rather than claiming a save.
+            section.setNotDirty();
         }
+        section.exchangeIsInSaveQueue(false);
+        this.outstanding.decrementAndGet();
+        if(saved && section.shouldSave())task.engine.saveSection(section,true,false);
         section.release();
     }
 
@@ -47,7 +85,6 @@ public class SectionSavingService {
                     // Keep writes coalesced while waiting for the previous save or
                     // an incoming batch. Only writes after this snapshot need a new job.
                     section.setNotDirty();
-                    if(!section.exchangeIsInSaveQueue(false))return;
                     generation=coverage.meshGeneration(section.key);section.copyDataTo(snapshot._unsafeGetRawDataArray());
                     snapshot._unsafeSetNonEmptyChildren(section.getNonEmptyChildren());snapshot.addNonEmptyBlockCount(section.getNonEmptyBlockCount());
                 }
@@ -64,7 +101,7 @@ public class SectionSavingService {
                         generation=coverage.meshGeneration(section.key);
                     current=coverage.saved(section.key,generation);
                 }
-                if(!current){section.markDirty();world.saveSection(section,true,false);}
+                if(!current)section.markDirty();
             }finally{snapshot.release();}
         }
         coverage.checkpointIfDue(world.storage::flush);
@@ -97,7 +134,7 @@ public class SectionSavingService {
                     throw new RuntimeException(e);
                 }*/
                 //If we are still full, process entries in the queue ourselves instead of waiting for the service
-                while (this.getTaskCount() > SOFT_MAX_QUEUE_SIZE && this.service.isLive()) {
+                while (this.getTaskCount() > SOFT_MAX_QUEUE_SIZE && this.service.isLive() && this.storageFailure==null) {
                     if (!this.service.steal()) {
                         break;
                     }
@@ -105,26 +142,29 @@ public class SectionSavingService {
                 }
             }
 
+            this.outstanding.incrementAndGet();
             this.saveQueue.add(new SaveEntry(in, section));
-            this.service.execute();
+            if(!this.closing)this.service.execute();
             return true;
         }
         return false;
     }
 
     public void shutdown() {
-        if (this.service.numJobs() != 0) {
-            Logger.error("Voxy section saving still in progress, estimated " + this.service.numJobs() + " sections remaining.");
-            this.service.blockTillEmpty();
-        }
         this.service.shutdown();
-        //Manually save any remaining entries
+        this.closing = true;
+        RuntimeException failure = null;
+        // Producers have stopped. One final attempt per retained entry, without backoff.
         while (!this.saveQueue.isEmpty()) {
             this.processJob();
+            if(this.storageFailure != null)failure = this.storageFailure;
         }
+        if(failure != null)throw new IllegalStateException("Section storage remained unavailable at shutdown; unsaved data was not confirmed", failure);
     }
 
     public int getTaskCount() {
-        return this.service.numJobs();
+        return this.outstanding.get();
     }
+
+    public boolean canAcceptIngest() { return this.storageFailure == null && this.getTaskCount() < 1200; }
 }
