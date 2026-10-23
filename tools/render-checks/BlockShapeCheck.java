@@ -32,6 +32,9 @@ import me.cortex.voxy.client.core.model.bakery.*;
 import me.cortex.voxy.common.config.IMappingStorage;
 import me.cortex.voxy.common.util.MemoryBuffer;
 import me.cortex.voxy.common.world.other.Mapper;
+import me.cortex.voxy.common.world.WorldEngine;
+import me.cortex.voxy.common.world.WorldSection;
+import me.cortex.voxy.client.core.rendering.building.RenderDataFactory;
 
 /** Vanilla JSON -> Forge model -> Noxy bake queue/rasterizer/production metadata. */
 public class BlockShapeCheck {
@@ -90,6 +93,11 @@ public class BlockShapeCheck {
         public Int2ObjectOpenHashMap<byte[]> getIdMappingsData() { return new Int2ObjectOpenHashMap<>(); }
         public void flush() {}
         public void close() {}
+    }
+    static class World extends WorldEngine {
+        WorldSection neighbor;
+        World() { super(null); }
+        @Override public WorldSection acquire(int level, int x, int y, int z) { neighbor.acquire(); return neighbor; }
     }
     record Baked(ColourDepthTextureData[] textures, int flags, RenderType layer) {}
     static Baked capture(SoftwareModelTextureBakery bakery, BlockState state, long buffer) {
@@ -166,6 +174,7 @@ public class BlockShapeCheck {
             var process = ModelFactory.class.getDeclaredMethod("processTextureBakeResult", int.class, BlockState.class, ColourDepthTextureData[].class, boolean.class, boolean.class, RenderType.class); process.setAccessible(true);
             Map<Integer,int[]> faceData = new HashMap<>(); var report = new JsonArray(); long buffer = MemoryUtil.nmemAlloc(16 * 16 * 8 * 6);
             int replaced = 0, lostFluid = 0, filledFaces = 0, wrongOcclusion = 0;
+            long bakeNanos = 0, metadataNanos = 0;
             try {
                 for (var source : cache.keySet()) {
                     int id = mapper.getIdForBlockState(source); factory.addEntry(id);
@@ -173,8 +182,12 @@ public class BlockShapeCheck {
                     var state = (BlockState)stateMethod.invoke(queued);
                     if (state != source) replaced++;
                     if (!source.getFluidState().isEmpty() && state.getFluidState().isEmpty()) lostFluid++;
+                    long started = System.nanoTime();
                     var baked = capture(bakery, state, buffer);
+                    bakeNanos += System.nanoTime() - started;
+                    started = System.nanoTime();
                     Object upload = process.invoke(factory, id, state, baked.textures, (baked.flags & 1) != 0, (baked.flags & 2) != 0, baked.layer);
+                    metadataNanos += System.nanoTime() - started;
                     int modelId = mappings[id];
                     if (upload != null) {
                         var model = (MemoryBuffer)field(upload.getClass(), "model").get(upload); int[] faces = new int[6];
@@ -208,6 +221,41 @@ public class BlockShapeCheck {
                 }
                 if (args.length > 2) Files.writeString(Path.of(args[2]), new GsonBuilder().setPrettyPrinting().create().toJson(report));
                 System.out.println("BLOCK_SHAPE_PASS stage=" + stage + " states=" + cache.size() + " uniqueModels=" + entries.size() + " replaced=" + replaced + " lostFluid=" + lostFluid + " filledFaces=" + filledFaces + " wrongOcclusion=" + wrongOcclusion);
+                if (args.length > 3 && args[3].equals("benchmark")) {
+                    System.out.println("MODEL_COST bake_ns=" + bakeNanos + " metadata_ns=" + metadataNanos);
+                    var world = (World)unsafe.allocateInstance(World.class);
+                    world.neighbor = WorldSection._createRawUntrackedUnsafeSection(0, 0, 0, 0); world.neighbor.acquire();
+                    Arrays.fill(world.neighbor._unsafeGetRawDataArray(), Mapper.airWithLight(15));
+                    set(factory, "sourceWaterBlocks", new byte[1 << 20]);
+                    var section = WorldSection._createRawUntrackedUnsafeSection(0, 0, 0, 0); section.acquire();
+                    var mesher = new RenderDataFactory(world, factory, false);
+                    try {
+                        int solid = mapper.getIdForBlockState(Blocks.BLACKSTONE.defaultBlockState());
+                        var dryStairs = cache.keySet().stream().filter(s -> s.getBlock() == Blocks.OAK_STAIRS && s.getFluidState().isEmpty()).toList();
+                        var dryWalls = cache.keySet().stream().filter(s -> s.getBlock() == Blocks.COBBLESTONE_WALL && s.getFluidState().isEmpty()).toList();
+                        for (String scene : List.of("solid", "stairs", "walls")) {
+                            long[] raw = section._unsafeGetRawDataArray(); Arrays.fill(raw, Mapper.airWithLight(15));
+                            for (int z = 0; z < 32; z++) for (int x = 0; x < 32; x++) {
+                                for (int y = 0; y < 12; y++) raw[WorldSection.getIndex(x, y, z)] = Mapper.composeMappingId((byte)15, solid, 0);
+                                if (scene.equals("solid")) continue;
+                                var states = scene.equals("stairs") ? dryStairs : dryWalls;
+                                int id = mapper.getIdForBlockState(states.get((z * 32 + x) % states.size()));
+                                raw[WorldSection.getIndex(x, 12, z)] = Mapper.composeMappingId((byte)15, id, 0);
+                            }
+                            long quads = 0;
+                            for (int warm = 0; warm < 100; warm++) { var mesh = mesher.generateMesh(section); quads = mesh.geometryBuffer.size / 8; mesh.free(); }
+                            long[] samples = new long[7];
+                            var thread = java.lang.management.ManagementFactory.getThreadMXBean();
+                            for (int trial = 0; trial < samples.length; trial++) {
+                                long start = thread.getCurrentThreadCpuTime();
+                                for (int repeat = 0; repeat < 2000; repeat++) mesher.generateMesh(section).free();
+                                samples[trial] = (thread.getCurrentThreadCpuTime() - start) / 2000;
+                            }
+                            Arrays.sort(samples);
+                            System.out.println("MESH_COST scene=" + scene + " quads=" + quads + " cpu_ns=" + Arrays.toString(samples));
+                        }
+                    } finally { mesher.free(); section.release(); world.neighbor.release(); }
+                }
             } finally { MemoryUtil.nmemFree(buffer); bakery.free(); }
         }
     }
