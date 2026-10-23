@@ -171,7 +171,8 @@ public class ModelFactory {
         boolean snow = this.seasonalSnow != null;
         this.snowCapable = snow ? new boolean[1 << 20] : null;
         this.bakery2 = new SoftwareModelTextureBakery();
-        this.bakery2.setupTexture();
+        try {this.bakery2.setupTexture();}
+        catch(RuntimeException | Error failure){this.bakery2.free();MemoryUtil.nmemFree(this.bakeScratchBuffer);throw failure;}
 
         this.metadataCache = new long[1<<16];
         this.fluidStateLUT = new int[1<<16];

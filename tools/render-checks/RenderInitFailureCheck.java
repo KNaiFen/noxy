@@ -46,10 +46,10 @@ public final class RenderInitFailureCheck {
         var storage=new SectionStorage(){public int loadSection(me.cortex.voxy.common.world.WorldSection s){return 1;}public void saveSection(me.cortex.voxy.common.world.WorldSection s){}public void putIdMapping(int i,ByteBuffer b){}public Int2ObjectOpenHashMap<byte[]> getIdMappingsData(){return new Int2ObjectOpenHashMap<>();}public void flush(){}public void close(){}public void iteratePositions(int l,LongConsumer c){}};
         var world=new WorldEngine(storage);var manager=new ServiceManager(i->{});System.setProperty("voxy.geometryBufferSizeOverrideMB","16");
         int previousBuffers=-1,previousTextures=-1;long previousBytes=-1;
-        for(String shader:List.of("post/ssao.comp","lod/hierarchical/traversal_dev.comp","chunkoutline/outline.vsh"))for(int round=0;round<2;round++){
+        for(String shader:List.of("post/ssao.comp","util/memcpy.comp","lod/hierarchical/cleaner/result_transformer.comp","lod/hierarchical/traversal_dev.comp","lod/gl46/buildtranslucents.comp","lod/gl46/cmdgen.comp","chunkoutline/outline.vsh"))for(int round=0;round<2;round++){
             var path=Path.of("assets/voxy/shaders").resolve(shader);Files.createDirectories(path.getParent());Files.writeString(path,"invalid shader syntax\n");
             try{new VoxyRenderSystem(world,manager);throw new AssertionError("injected shader accepted: "+shader);}
-            catch(RuntimeException expected){if(!expected.getMessage().contains("Shader"))throw expected;}
+            catch(RuntimeException expected){Throwable cause=expected;while(cause.getCause()!=null)cause=cause.getCause();if(!cause.getMessage().contains("Shader"))throw expected;}
             finally{Files.delete(path);Files.deleteIfExists(Path.of("SHADER_DUMP.txt"));RenderResourceReuse.clearResources();}
             var refs=WorldEngine.class.getDeclaredField("refCount");refs.setAccessible(true);if(((java.util.concurrent.atomic.AtomicInteger)refs.get(world)).get()!=0)throw new AssertionError("world ref leak");
             if(Thread.getAllStackTraces().keySet().stream().anyMatch(t->t.isAlive()&&(t.getName().equals("Model factory processor")||t.getName().equals("Async Node Manager"))))throw new AssertionError("constructor started worker before shaders ready");
@@ -63,6 +63,6 @@ public final class RenderInitFailureCheck {
             if(GlBuffer.getCount()!=previousBuffers||GlBuffer.getTotalSize()!=previousBytes||GlTexture.getCount()!=previousTextures)throw new AssertionError("successful rebuild leaked GPU allocation");
         }
         manager.shutdown();world.free();glDeleteTextures(texture);if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
-        System.out.println("RENDER_INIT_FAILURE_PASS six real constructor failures and two successful rebuild/shutdown cycles, stable GPU allocation, no worker/service/world-ref leak");
+        System.out.println("RENDER_INIT_FAILURE_PASS 14 real constructor failures and two successful rebuild/shutdown cycles, stable GPU allocation, no worker/service/world-ref leak");
     }
 }
