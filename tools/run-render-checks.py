@@ -15,7 +15,7 @@ paths += [str(p) for p in (cache / 'org.lwjgl').glob('*/*/*/*-natives-windows.ja
 cp = os.pathsep.join([str(OUT), *dict.fromkeys(paths)])
 checks = sys.argv[1:] or ['StorageBackendCheck', 'NoxyConfigCheck', 'SettingsCheck', 'ServiceBudgetCheck', 'ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
                          'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck',
-                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'LodSeamCheck', 'MeshPassCheck', 'SeasonalSnowCheck', 'SeasonRefreshCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'CoveredSaveCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'ObjectDepthCheck', 'SamplerLifecycleCheck', 'UploadStreamCheck', 'AsyncUploadCheck', 'CoverageCheckpointCheck']
+                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'LodSeamCheck', 'MeshPassCheck', 'LayeredMeshCheck', 'SeasonalSnowCheck', 'SeasonRefreshCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'CoveredSaveCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'ObjectDepthCheck', 'SamplerLifecycleCheck', 'UploadStreamCheck', 'AsyncUploadCheck', 'CoverageCheckpointCheck']
 
 def run(args, name):
     with (OUT / (name + '.log')).open('w', encoding='utf-8') as log:

@@ -48,6 +48,7 @@ public class ModelUploadCheck {
             Object entry=ctor.newInstance();field(entryType,"modelId").set(entry,model);
             MemoryBuffer data=(MemoryBuffer)field(entryType,"model").get(entry);MemoryUtil.memSet(data.address,model,data.size);
             MemoryBuffer texture=(MemoryBuffer)field(entryType,"texture").get(entry);MemoryUtil.memSet(texture.address,model*10,texture.size);
+            if(model==1){var geometry=new MemoryBuffer(128);MemoryUtil.memSet(geometry.address,77,geometry.size);field(entryType,"geometry").set(entry,geometry);field(entryType,"geometryStart").setInt(entry,24);}
             ids[model]=model;track.invoke(factory,model);queue.add(entry);
         }
         ids[9]=1;track.invoke(factory,9);
@@ -60,6 +61,7 @@ public class ModelUploadCheck {
             if(queue.size()!=4-done)throw new AssertionError("Budget did not split FIFO");
             if(factory._unsafeRawAccess()[done]!=-1)throw new AssertionError("Render thread published mappings");
             worker.submit(()->{try{publish.invoke(factory);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}}).get();
+            if(done==1){var geometry=MemoryUtil.memAlloc(128);glGetNamedBufferSubData(models.id,24*64L,geometry);for(int i=0;i<128;i++)if(geometry.get(i)!=77)throw new AssertionError("Geometry missing at mapping publication");MemoryUtil.memFree(geometry);}
             for(int m=1;m<=4;m++)if(factory._unsafeRawAccess()[m]!=(m<=done?m:-1))throw new AssertionError("Premature model mapping");
         }
         if(wakeThread.get()==Thread.currentThread()||!wakeThread.get().getName().equals("Model publication test"))throw new AssertionError("Render thread woke mesh workers");

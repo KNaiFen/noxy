@@ -124,6 +124,10 @@ void setupQuad(out QuadData quad, const in Quad rawQuad, uvec2 sPos, bool genera
     uint modelId = extractStateId(rawQuad);
     BlockModel model = modelData[modelId];
     uint faceData = model.faceData[face];
+    if (model.textureModel != 0u) {
+        modelId = model.textureModel - 1u;
+        model = modelData[modelId];
+    }
     ivec2 quadSize = extractSize(rawQuad);
 
     if (generateAttributes) {

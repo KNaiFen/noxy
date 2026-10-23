@@ -129,6 +129,9 @@ public class ModelFactory {
     private final long[] metadataCache;
     private final int[] fluidStateLUT;
     private final boolean[] waterModels = new boolean[1 << 16];
+    // Geometry-only records grow down from the unused end of the existing model buffer.
+    private final long[][][] faceLayers = new long[1 << 16][][];
+    private int geometryModelStart = 1 << 16;
     private final byte[] sourceWaterBlocks = new byte[1 << 20];
 
     //Provides a map from id -> model id as multiple ids might have the same internal model id
@@ -490,6 +493,8 @@ public class ModelFactory {
         private final MemoryBuffer texture = new MemoryBuffer((2L*3*computeSizeWithMips(MODEL_TEXTURE_SIZE))*4);
 
         public int modelId = -1;
+        private MemoryBuffer geometry;
+        private int geometryStart;
 
         public int biomeUploadIndex = -1;
         public @Nullable MemoryBuffer biomeUpload;
@@ -500,6 +505,9 @@ public class ModelFactory {
 
         public void upload(GlBuffer modelBuffer, GlBuffer colourBuffer, GlTexture atlas) {//Uploads and resets for reuse
             this.model.cpyTo(UploadStream.INSTANCE.upload(modelBuffer, (long) this.modelId * MODEL_SIZE, MODEL_SIZE));
+            if (this.geometry != null) {
+                this.geometry.cpyTo(UploadStream.INSTANCE.upload(modelBuffer, (long) this.geometryStart * MODEL_SIZE, this.geometry.size));
+            }
             if (this.biomeUploadIndex != -1) {
                 this.biomeUpload.cpyTo(UploadStream.INSTANCE.upload(colourBuffer, this.biomeUploadIndex * 4L, this.biomeUpload.size));
                 this.biomeUploadIndex = -1;
@@ -522,6 +530,7 @@ public class ModelFactory {
         public void free() {
             this.model.free();
             this.texture.free();
+            if (this.geometry != null) this.geometry.free();
             if (this.biomeUpload != null) {
                 this.biomeUpload.free();
             }
@@ -597,6 +606,7 @@ public class ModelFactory {
                 return null;
             } else {//Not a duplicate so create a new entry
                 modelId = this.modelTexture2id.size();
+                if (modelId >= this.geometryModelStart) throw new IllegalStateException("Model buffer capacity exhausted");
                 //NOTE: we set the mapping at the very end so that race conditions with this and getMetadata dont occur
                 //this.idMappings[blockId] = modelId;
                 this.modelTexture2id.put(entry, modelId);
@@ -801,6 +811,42 @@ public class ModelFactory {
             MemoryUtil.memPutInt(uploadPtr, 0);
         } uploadPtr += 4;
 
+        if (layer == RenderType.solid() && !isFluid && !needsDoubleSidedQuads && !fullyOpaque) {
+            int[][] pieces = new int[6][];
+            int maxPieces = 0;
+            for (int face = 0; face < 6; face++) {
+                if (depths[face] < 0) continue;
+                pieces[face] = ModelFaceLayers.split(textureData[face], checkMode);
+                if (pieces[face] != null) maxPieces = Math.max(maxPieces, pieces[face].length);
+            }
+            if (maxPieces != 0) {
+                int start = this.geometryModelStart - maxPieces;
+                if (start <= modelId) throw new IllegalStateException("Model buffer capacity exhausted");
+                this.geometryModelStart = start;
+                uploadResult.geometryStart = start;
+                uploadResult.geometry = new MemoryBuffer((long) maxPieces * MODEL_SIZE).zero();
+                this.faceLayers[modelId] = new long[6][];
+                this.metadataCache[modelId] |= 1L << 59;
+                // Each geometry record can hold one piece for each of the six directions.
+                for (int i = 0; i < maxPieces; i++) {
+                    MemoryUtil.memPutInt(uploadResult.geometry.address + (long) i * MODEL_SIZE + 36, modelId + 1);
+                }
+                for (int face = 0; face < 6; face++) {
+                    if (pieces[face] == null) continue;
+                    long[] layers = new long[pieces[face].length];
+                    int original = MemoryUtil.memGetInt(uploadResult.model.address + face * 4L);
+                    for (int i = 0; i < layers.length; i++) {
+                        int data = pieces[face][i] | (original & 0x03000000);
+                        // Alpha holes were partitioned into geometry; texture sampling stays shared.
+                        MemoryUtil.memPutInt(uploadResult.geometry.address + (long) i * MODEL_SIZE + face * 4L, data);
+                        layers[i] = ((long) (start + i) << 32) | Integer.toUnsignedLong(data);
+                    }
+                    this.faceLayers[modelId][face] = layers;
+                    this.metadataCache[modelId] |= 16L << (face * 8);
+                }
+            }
+        }
+
 
         //Note: if the layer isSolid then need to fill all the points in the texture where alpha == 0 with the average colour
         // of the surrounding blocks but only within the computed face size bounds
@@ -823,6 +869,11 @@ public class ModelFactory {
         this.blockStatesInFlightLock.unlock();
 
         return uploadResult;
+    }
+
+    public long[] getFaceLayers(int modelId, int face) {
+        long[][] layers = this.faceLayers[modelId];
+        return layers == null ? null : layers[face];
     }
 
     private static int getBlockLightEmission(BlockState state) {

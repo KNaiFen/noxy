@@ -1,6 +1,14 @@
 package me.cortex.voxy.client.core.model;
 
 public abstract class ModelQueries {
+    public static boolean hasLayeredGeometry(long metadata) {
+        return (metadata & (1L << 59)) != 0;
+    }
+
+    public static boolean faceHasLayers(long metadata, int face) {
+        return hasLayeredGeometry(metadata) && faceExists(metadata, face) && (metadata & (16L << (face * 8))) != 0;
+    }
+
     public static boolean faceExists(long metadata, int face) {
         return ((metadata>>(8*face))&0xFF)!=0xFF;
     }

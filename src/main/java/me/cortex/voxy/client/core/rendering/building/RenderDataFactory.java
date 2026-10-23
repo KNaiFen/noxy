@@ -60,6 +60,7 @@ public class RenderDataFactory {
     private final MemoryBuffer quadBuffer = new MemoryBuffer(8*(8*(1<<16)));//6 faces + dual direction + translucents
     private final long quadBufferPtr = this.quadBuffer.address;
     private final int[] quadCounters = new int[8];
+    private final int[] layerExtraQuads = new int[6];
 
 
     private int minX;
@@ -145,8 +146,6 @@ public class RenderDataFactory {
                 }
             }
 
-            RenderDataFactory.this.quadCount++;
-
             x -= length-1;
             z -= width-1;
 
@@ -199,8 +198,39 @@ public class RenderDataFactory {
 
 
             int bufferIdx = type+(type==2?face:0);//Translucent, double side, directional
-            long bufferOffset = (RenderDataFactory.this.quadCounters[bufferIdx]++)*8L + bufferIdx*8L*(1<<16);
-            MemoryUtil.memPutLong(RenderDataFactory.this.quadBufferPtr + bufferOffset, quad);
+            long[] layers = (data & (1L << 42)) == 0 || type != 2 ? null
+                    : RenderDataFactory.this.modelMan.getFaceLayers((int) (quad >>> 26) & 65535, face);
+            if (layers != null) {
+                int extra = -1;
+                for (long piece : layers) {
+                    int bounds = (int) piece;
+                    extra += ((bounds & 255) == 240 ? 1 : length)
+                            * (((bounds >>> 8) & 255) == 240 ? 1 : width);
+                }
+                // At most 32^3 ordinary faces per direction. Reserve their slots before
+                // spending the remaining 16-bit draw capacity on additional pieces.
+                if (RenderDataFactory.this.layerExtraQuads[face] + extra > 32767) layers = null;
+                else RenderDataFactory.this.layerExtraQuads[face] += extra;
+            }
+            if (layers == null) {
+                RenderDataFactory.this.emitQuad(bufferIdx, quad);
+            } else {
+                for (long piece : layers) {
+                    int bounds = (int) piece;
+                    boolean mergeX = (bounds & 255) == 240;
+                    boolean mergeY = ((bounds >>> 8) & 255) == 240;
+                    int stepX = mergeX ? length : 1, stepY = mergeY ? width : 1;
+                    long base = (quad & ~((0xFFFFL << 26) | (255L << 3) | (15L << 42)))
+                            | ((piece >>> 32) << 26) | ((long) (stepX - 1) << 3) | ((long) (stepY - 1) << 7);
+                    for (int yy = 0; yy < width; yy += stepY) {
+                        for (int xx = 0; xx < length; xx += stepX) {
+                            RenderDataFactory.this.emitQuad(bufferIdx, base
+                                    + ((long) xx << (axis == 2 ? 16 : 21))
+                                    + ((long) yy << (axis == 1 ? 16 : 11)));
+                        }
+                    }
+                }
+            }
 
 
             //Update AABB bounds
@@ -233,6 +263,13 @@ public class RenderDataFactory {
                 RenderDataFactory.this.maxZ = Math.max(RenderDataFactory.this.maxZ, z + width);
             }
         }
+    }
+
+    private void emitQuad(int buffer, long quad) {
+        int index = this.quadCounters[buffer]++;
+        if (index >= 65535) throw new IllegalStateException("Section directional quad capacity exceeded");
+        MemoryUtil.memPutLong(this.quadBufferPtr + ((long) buffer * 65536 + index) * 8, quad);
+        this.quadCount++;
     }
 
     private final Mesher blockMesher = new Mesher();
@@ -298,6 +335,15 @@ public class RenderDataFactory {
                         //TODO: cache the results of this, then link it to `block` do same optimization as SaveLoadSystem3
 
                         long modelMetadata = this.modelMan.getModelMetadataFromClientId(modelId);
+                        boolean layered = !this.isCoarse && ModelQueries.hasLayeredGeometry(modelMetadata);
+                        if (layered) {
+                            // Inset pieces remain visible even beside a full neighbouring cube.
+                            for (int face = 0; face < 6; face++) {
+                                if (ModelQueries.faceHasLayers(modelMetadata, face)) {
+                                    modelMetadata &= ~(4L << (face * 8));
+                                }
+                            }
+                        }
                         if ((ModelQueries._isFluid(modelMetadata) | ModelQueries._containsFluid(modelMetadata)) != 0) {
                             if (flatWaterCode == 0 && this.waterSection.lvl == 0
                                     && this.modelMan.isSourceWaterBlock(Mapper.getBlockId(block))) flatWaterCode = 2;
@@ -309,6 +355,7 @@ public class RenderDataFactory {
                         }
 
                         sectionData[i * 2] = packPartialQuadData(modelId, block, modelMetadata);
+                        if (layered) sectionData[i * 2] |= 1L << 42;
                         sectionData[i * 2 + 1] = modelMetadata;
 
                         notEmpty |= 1L << j;
@@ -1121,7 +1168,8 @@ public class RenderDataFactory {
                             } else {
                                 long meta = this.modelMan.getModelMetadataFromClientId(modelId);
 
-                                if (ModelQueries.faceOccludes(meta, (axis << 1) | (1 - side))) {
+                                if ((this.isCoarse || !ModelQueries.faceHasLayers(Am, (axis << 1) | side))
+                                        && ModelQueries.faceOccludes(meta, (axis << 1) | (1 - side))) {
                                     fail = true;
                                 }
                             }
@@ -1136,7 +1184,8 @@ public class RenderDataFactory {
                             //TODO: check self occlsuion in the if statment
                             failB = true;
                         } else {
-                            if (ModelQueries.faceOccludes(nB, (axis << 1) | (side))) {
+                            if ((this.isCoarse || !ModelQueries.faceHasLayers(Am, (axis << 1) | (1 - side)))
+                                    && ModelQueries.faceOccludes(nB, (axis << 1) | (side))) {
                                 failB = true;
                             }
                         }
@@ -2057,6 +2106,7 @@ public class RenderDataFactory {
         this.maxZ = Integer.MIN_VALUE;
 
         Arrays.fill(this.quadCounters,0);
+        Arrays.fill(this.layerExtraQuads,0);
         Arrays.fill(this.opaqueMasks, 0);
         Arrays.fill(this.nonOpaqueMasks, 0);
         Arrays.fill(this.fluidMasks, 0);

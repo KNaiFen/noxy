@@ -165,6 +165,7 @@ public class BlockShapeCheck {
             int[] fluids = new int[1 << 16]; Arrays.fill(fluids, -1); fluids[1] = 1;
             set(factory, "mapper", mapper); set(factory, "idMappings", mappings); set(factory, "renderMappings", mappings);
             set(factory, "fluidStateLUT", fluids); set(factory, "metadataCache", new long[1 << 16]); set(factory, "waterModels", new boolean[1 << 16]);
+            set(factory, "faceLayers", new long[1 << 16][][]); set(factory, "geometryModelStart", 1 << 16);
             set(factory, "bakery2", bakery); set(factory, "blockStatesInFlight", new IntOpenHashSet()); set(factory, "blockStatesInFlightLock", new ReentrantLock());
             var queue = new ConcurrentLinkedDeque<>(); set(factory, "bakeQueue", queue);
             var entries = new Object2IntOpenHashMap<Object>(); entries.defaultReturnValue(-1);
@@ -173,6 +174,7 @@ public class BlockShapeCheck {
             entries.put(entryCtor.newInstance(new ColourDepthTextureData[6], 1, -1, false), 1); set(factory, "modelTexture2id", entries);
             var process = ModelFactory.class.getDeclaredMethod("processTextureBakeResult", int.class, BlockState.class, ColourDepthTextureData[].class, boolean.class, boolean.class, RenderType.class); process.setAccessible(true);
             Map<Integer,int[]> faceData = new HashMap<>(); var report = new JsonArray(); long buffer = MemoryUtil.nmemAlloc(16 * 16 * 8 * 6);
+            int layeredFaces = 0, layeredStairStates = 0;
             int replaced = 0, lostFluid = 0, filledFaces = 0, wrongOcclusion = 0;
             long bakeNanos = 0, metadataNanos = 0;
             try {
@@ -199,11 +201,33 @@ public class BlockShapeCheck {
                     if (!stage.equals("baseline") && ModelQueries.containsFluid(metadata) != !source.getFluidState().isEmpty()) throw new AssertionError("Fluid metadata " + source);
                     if (!source.getFluidState().isEmpty() && !stage.equals("baseline") && factory.getFluidClientStateId(modelId) != 1) throw new AssertionError("Fluid LUT " + source);
                     var row = new JsonObject(); row.addProperty("state", source.toString()); row.addProperty("model", modelId); row.addProperty("metadata", Long.toUnsignedString(metadata)); var faces = new JsonArray();
+                    boolean layeredStair = false;
                     for (int f = 0; f < 6; f++) {
                         var texture = baked.textures[f]; int check = baked.layer == RenderType.solid() ? TextureUtils.WRITE_CHECK_STENCIL : TextureUtils.WRITE_CHECK_ALPHA;
                         int written = TextureUtils.getWrittenPixelCount(texture, check); if (written == 0) continue;
                         int[] bounds = TextureUtils.computeBounds(texture, check); int area = (bounds[1] - bounds[0] + 1) * (bounds[3] - bounds[2] + 1);
                         int data = faceData.get(modelId)[f]; boolean discard = (data & (1 << 22)) != 0;
+                        long[] layers = factory.getFaceLayers(modelId, f);
+                        if (layers != null) {
+                            layeredFaces++; layeredStair |= source.getBlock() instanceof StairBlock;
+                            int[] coverage = new int[256]; Arrays.fill(coverage, -1);
+                            for (long piece : layers) {
+                                int boundsData = (int)piece, depth = (boundsData >>> 16) & 63;
+                                for (int y = (boundsData >>> 8) & 15; y <= ((boundsData >>> 12) & 15); y++) {
+                                    for (int x = boundsData & 15; x <= ((boundsData >>> 4) & 15); x++) {
+                                        int pixel = y * 16 + x;
+                                        if (coverage[pixel] != -1) throw new AssertionError("Overlapping layer " + source);
+                                        coverage[pixel] = depth;
+                                    }
+                                }
+                            }
+                            for (int pixel = 0; pixel < 256; pixel++) {
+                                int raw = texture.depth()[pixel];
+                                boolean present = (raw & 255) != 0;
+                                if (present != (coverage[pixel] >= 0)) throw new AssertionError("Layer coverage " + source);
+                                if (present && Math.abs((raw >>> 8) - coverage[pixel] * (16777215.0 / 64)) > 4) throw new AssertionError("Layer depth " + source);
+                            }
+                        }
                         boolean filled = baked.layer != RenderType.translucent() && written < area && !discard;
                         boolean atBoundary = true;
                         for (int d : texture.depth()) if ((d >>> 8) > 4) atBoundary = false;
@@ -212,16 +236,20 @@ public class BlockShapeCheck {
                         if (stage.equals("fixed") && (filled || wrong)) throw new AssertionError("Incorrect face " + source + " / " + f + " filled=" + filled + " occlusion=" + wrong);
                         var face = new JsonObject(); face.addProperty("direction", f); face.addProperty("written", written); face.addProperty("area", area); face.addProperty("discard", discard); face.addProperty("occludes", ModelQueries.faceOccludes(metadata, f)); face.addProperty("data", data); faces.add(face);
                     }
+                    if (layeredStair) layeredStairStates++;
                     row.add("faces", faces); report.add(row);
                 }
                 if (!stage.equals("baseline") && replaced != 0) throw new AssertionError("Replaced states: " + replaced);
+                if (!stage.equals("baseline") && layeredStairStates != 160) throw new AssertionError("Missing stair layers: " + layeredStairStates);
+                System.out.println("MODEL_LAYERS faces=" + layeredFaces + " stairStates=" + layeredStairStates + " records=" + ((1 << 16) - (int)field(ModelFactory.class, "geometryModelStart").get(factory)));
                 for (var block : List.of(Blocks.OAK_PLANKS, Blocks.BLACKSTONE, Blocks.STONE_SLAB)) {
                     var state = block == Blocks.STONE_SLAB ? block.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.SLAB_TYPE, net.minecraft.world.level.block.state.properties.SlabType.DOUBLE) : block.defaultBlockState();
                     if (!ModelQueries.isFullyOpaque(factory.getModelMetadataFromClientId(mappings[mapper.getIdForBlockState(state)]))) throw new AssertionError("Full cube fast path lost: " + state);
                 }
                 if (args.length > 2) Files.writeString(Path.of(args[2]), new GsonBuilder().setPrettyPrinting().create().toJson(report));
                 System.out.println("BLOCK_SHAPE_PASS stage=" + stage + " states=" + cache.size() + " uniqueModels=" + entries.size() + " replaced=" + replaced + " lostFluid=" + lostFluid + " filledFaces=" + filledFaces + " wrongOcclusion=" + wrongOcclusion);
-                if (args.length > 3 && args[3].equals("benchmark")) {
+                if (args.length > 3 && (args[3].equals("benchmark") || args[3].equals("stress"))) {
+                    boolean stress = args[3].equals("stress");
                     System.out.println("MODEL_COST bake_ns=" + bakeNanos + " metadata_ns=" + metadataNanos);
                     var world = (World)unsafe.allocateInstance(World.class);
                     world.neighbor = WorldSection._createRawUntrackedUnsafeSection(0, 0, 0, 0); world.neighbor.acquire();
@@ -242,14 +270,26 @@ public class BlockShapeCheck {
                                 int id = mapper.getIdForBlockState(states.get((z * 32 + x) % states.size()));
                                 raw[WorldSection.getIndex(x, 12, z)] = Mapper.composeMappingId((byte)15, id, 0);
                             }
+                            if (stress && !scene.equals("solid")) {
+                                var states = scene.equals("stairs") ? dryStairs : dryWalls;
+                                for (int v = 0; v < raw.length; v++) raw[v] = Mapper.composeMappingId((byte)15, mapper.getIdForBlockState(states.get(v % states.size())), 0);
+                            }
                             long quads = 0;
-                            for (int warm = 0; warm < 100; warm++) { var mesh = mesher.generateMesh(section); quads = mesh.geometryBuffer.size / 8; mesh.free(); }
+                            for (int warm = 0; warm < (stress ? 1 : 100); warm++) {
+                                var mesh = mesher.generateMesh(section); quads = mesh.geometryBuffer.size / 8;
+                                for (int group = 0; group < 8; group++) {
+                                    long end = group == 7 ? quads : mesh.offsets[group + 1];
+                                    if (end - mesh.offsets[group] > 65535) throw new AssertionError("Directional draw count overflow");
+                                }
+                                mesh.free();
+                            }
                             long[] samples = new long[7];
                             var thread = java.lang.management.ManagementFactory.getThreadMXBean();
                             for (int trial = 0; trial < samples.length; trial++) {
                                 long start = thread.getCurrentThreadCpuTime();
-                                for (int repeat = 0; repeat < 2000; repeat++) mesher.generateMesh(section).free();
-                                samples[trial] = (thread.getCurrentThreadCpuTime() - start) / 2000;
+                                int repeats = stress ? 1 : 2000;
+                                for (int repeat = 0; repeat < repeats; repeat++) mesher.generateMesh(section).free();
+                                samples[trial] = (thread.getCurrentThreadCpuTime() - start) / repeats;
                             }
                             Arrays.sort(samples);
                             System.out.println("MESH_COST scene=" + scene + " quads=" + quads + " cpu_ns=" + Arrays.toString(samples));
