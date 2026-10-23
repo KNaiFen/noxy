@@ -57,7 +57,7 @@ public class MixinClientChunkCache implements ICheekyClientChunkCache {
             //?}
             );
             if (chunk != null) {
-                VoxelIngestService.tryAutoIngestChunk(chunk);
+                VoxelIngestService.ingestBeforeUnload(chunk);
             }
         }
     }

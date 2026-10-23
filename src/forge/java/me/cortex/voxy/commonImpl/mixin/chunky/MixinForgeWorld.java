@@ -36,13 +36,11 @@ public class MixinForgeWorld {
     ) {
         CompletableFuture<Either<ChunkAccess, ChunkLoadingFailure>> future = original.call(holder, status, storage);
 
-        return future.thenApply(res -> {
-            res.ifLeft(chunk -> {
-                if (chunk instanceof LevelChunk worldChunk) {
-                    VoxelIngestService.tryAutoIngestChunk(worldChunk);
-                }
-            });
-            return res;
+        return future.thenCompose(res -> {
+            if(res.left().orElse(null) instanceof LevelChunk chunk){
+                return chunk.getLevel().getServer().submit(()->{VoxelIngestService.tryAutoIngestChunk(chunk);return res;});
+            }
+            return CompletableFuture.completedFuture(res);
         });
     }
 }

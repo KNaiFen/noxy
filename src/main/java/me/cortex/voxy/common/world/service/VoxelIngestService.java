@@ -3,10 +3,8 @@ package me.cortex.voxy.common.world.service;
 import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.thread.Service;
 import me.cortex.voxy.common.thread.ServiceManager;
-import me.cortex.voxy.common.voxelization.ILightingSupplier;
 import me.cortex.voxy.common.voxelization.VoxelizedSection;
 import me.cortex.voxy.common.voxelization.WorldConversionFactory;
-import me.cortex.voxy.common.voxelization.WorldVoxilizedSectionMipper;
 import me.cortex.voxy.common.world.WorldEngine;
 import me.cortex.voxy.common.world.WorldUpdater;
 import me.cortex.voxy.commonImpl.VoxyCommon;
@@ -17,71 +15,84 @@ import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.lighting.LayerLightSectionStorage;
-import org.jetbrains.annotations.NotNull;
-
-import java.util.concurrent.ConcurrentLinkedDeque;
+import net.minecraft.core.Holder;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
+import java.util.ArrayDeque;
+import java.util.HashMap;
 
 public class VoxelIngestService {
     private static final ThreadLocal<VoxelizedSection> SECTION_CACHE = ThreadLocal.withInitial(VoxelizedSection::createEmpty);
     private final Service service;
-    private record IngestSection(int cx, int cy, int cz, WorldEngine world, LevelChunkSection section, DataLayer blockLight, DataLayer skyLight){}
-    private final ConcurrentLinkedDeque<IngestSection> ingestQueue = new ConcurrentLinkedDeque<>();
+    // Reserve 128 KiB per key for worst-case palettes/light, with one running and
+    // one replacement snapshot. No LevelChunk or live palette crosses threads.
+    private static final int MAX_PENDING = 512;
+    private record Key(WorldEngine world, int x, int y, int z) {}
+    private record Snapshot(PalettedContainer<BlockState> blocks, PalettedContainerRO<Holder<Biome>> biomes,
+                            DataLayer blockLight, DataLayer skyLight, boolean empty) {}
+    private static final class Pending {
+        final Key key; Snapshot latest;
+        Pending(Key key, Snapshot latest){this.key=key;this.latest=latest;}
+    }
+    private final HashMap<Key,Pending> pending = new HashMap<>();
+    private final ArrayDeque<Pending> ingestQueue = new ArrayDeque<>();
+    private boolean stopping;
+    private boolean pressureReported;
 
     public VoxelIngestService(ServiceManager pool) {
         this.service = pool.createServiceNoCleanup(()->this::processJob, 5000, "Ingest service");
     }
 
     private void processJob() {
-        var task = this.ingestQueue.pop();
-        task.world.markActive();
-
-        var section = task.section;
-        var vs = SECTION_CACHE.get().setPosition(task.cx, task.cy, task.cz);
-
-        if (section.hasOnlyAir() && task.blockLight==null && task.skyLight==null) {//If the chunk section has lighting data, propagate it
-            WorldUpdater.insertUpdate(task.world, vs.zero());
-        } else {
-            VoxelizedSection csec = WorldConversionFactory.convert(
-                    vs,
-                    task.world.getMapper(),
-                    section.getStates(),
-                    section.getBiomes(),
-                    getLightingSupplier(task)
-            );
-            WorldVoxilizedSectionMipper.mipSection(csec, task.world.getMapper());
-            WorldUpdater.insertUpdate(task.world, csec);
+        Pending task; Snapshot snapshot;
+        synchronized(this.pending){
+            task=this.ingestQueue.removeFirst();
+            snapshot=task.latest;task.latest=null;
+        }
+        try {
+            var key=task.key;var vs=SECTION_CACHE.get().setPosition(key.x,key.y,key.z);
+            var converted=snapshot.empty?vs.zero():WorldConversionFactory.convertAndMip(vs,key.world.getMapper(),
+                    snapshot.blocks,snapshot.biomes,snapshot.blockLight,snapshot.skyLight);
+            WorldUpdater.insertUpdate(key.world,converted);
+        } finally {
+            synchronized(this.pending){
+                if(task.latest!=null){this.ingestQueue.addLast(task);if(!this.stopping)this.service.execute();}
+                else {this.pending.remove(task.key);task.key.world.releaseRef();this.pressureReported=false;this.pending.notifyAll();}
+            }
         }
     }
 
-    @NotNull
-    private static ILightingSupplier getLightingSupplier(IngestSection task) {
-        ILightingSupplier supplier = (x,y,z) -> (byte) 0;
-        var sla = task.skyLight;
-        var bla = task.blockLight;
-        boolean sl = sla != null && !sla.isEmpty();
-        boolean bl = bla != null && !bla.isEmpty();
-        if (sl || bl) {
-            if (sl && bl) {
-                supplier = (x,y,z)-> {
-                    int block = Math.min(15,bla.get(x, y, z));
-                    int sky = Math.min(15,sla.get(x, y, z));
-                    return (byte) (sky|(block<<4));
-                };
-            } else if (bl) {
-                supplier = (x,y,z)-> {
-                    int block = Math.min(15,bla.get(x, y, z));
-                    int sky = 0;
-                    return (byte) (sky|(block<<4));
-                };
-            } else {
-                supplier = (x,y,z)-> {
-                    int block = 0;
-                    int sky = Math.min(15,sla.get(x, y, z));
-                    return (byte) (sky|(block<<4));
-                };
+    private boolean enqueue(WorldEngine world,LevelChunkSection section,int x,int y,int z,DataLayer block,DataLayer sky,boolean finalUpdate){
+        synchronized(this.pending){
+            if(this.stopping)return false;
+            var key=new Key(world,x,y,z);var existing=this.pending.get(key);
+            while(finalUpdate&&existing==null&&this.pending.size()>=MAX_PENDING&&!this.stopping){
+                // An unload has no later event to retry. Bound RAM by backpressuring
+                // this rare saturated path, rather than dropping its final state.
+                if(world.instanceIn!=null&&!world.instanceIn.savingServiceRateLimiter.getAsBoolean())return false;
+                try{this.pending.wait(10);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException("Interrupted retaining final chunk snapshot",e);}
+                existing=this.pending.get(key);
             }
+            if(this.stopping)return false;
+            if(existing==null&&this.pending.size()>=MAX_PENDING){
+                if(!this.pressureReported){Logger.warn("Local ingest snapshot budget full; new sections deferred until a later update/unload");this.pressureReported=true;}
+                return false;
+            }
+            // Capture on the calling chunk owner, while queue publication is excluded.
+            // Copy compact palette storage, never expand 4096 BlockState references.
+            Snapshot snapshot;
+            if(section.hasOnlyAir()&&block==null&&sky==null)snapshot=new Snapshot(null,null,null,null,true);
+            else {
+                var source=section.getBiomes();PalettedContainerRO<Holder<Biome>> biomes;
+                if(source instanceof PalettedContainer<Holder<Biome>> palette)biomes=palette.copy();
+                else {var copy=source.recreate();for(int by=0;by<4;by++)for(int bz=0;bz<4;bz++)for(int bx=0;bx<4;bx++)copy.getAndSetUnchecked(bx,by,bz,source.get(bx,by,bz));biomes=copy;}
+                snapshot=new Snapshot(section.getStates().copy(),biomes,block==null?null:block.copy(),sky==null?null:sky.copy(),false);
+            }
+            if(existing!=null){existing.latest=snapshot;return true;}
+            world.acquireRef();var task=new Pending(key,snapshot);this.pending.put(key,task);this.ingestQueue.addLast(task);this.service.execute();return true;
         }
-        return supplier;
     }
 
     private static boolean shouldIngestSection(LevelChunkSection section, int cx, int cy, int cz) {
@@ -89,6 +100,10 @@ public class VoxelIngestService {
     }
 
     public boolean enqueueIngest(WorldEngine engine, LevelChunk chunk) {
+        return this.enqueueIngest(engine,chunk,false);
+    }
+
+    private boolean enqueueIngest(WorldEngine engine, LevelChunk chunk,boolean finalUpdate) {
         if(engine.instanceIn!=null&&!engine.instanceIn.savingServiceRateLimiter.getAsBoolean())return false;
         var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
         if(remote!=null&&remote.handles(engine))return remote.ingestColumn(engine,chunk);
@@ -123,15 +138,9 @@ public class VoxelIngestService {
             for (var section : chunk.getSections()) {
                 i++;
                 if (section == null || !shouldIngestSection(section, chunk.getPos().x, i, chunk.getPos().z)) continue;
-                engine.markActive();
-                this.ingestQueue.add(new IngestSection(chunk.getPos().x, i, chunk.getPos().z, engine, section, null, null));
-                try {
-                    this.service.execute();
-                } catch (Exception e) {
-                    Logger.error("Executing had an error: assume shutting down, aborting",e);
-                    break;
-                }
+                if(!this.enqueue(engine,section,chunk.getPos().x,i,chunk.getPos().z,null,null,finalUpdate))return false;
             }
+            return true;
         }
 
         if (!gotLighting) {
@@ -150,48 +159,41 @@ public class VoxelIngestService {
             var pos = SectionPos.of(chunk.getPos(), i);
 
             var bl = blp.getDataLayerData(pos);
-            if (bl != null) {
-                bl = bl.copy();
-            }
 
             var sl = slp.getDataLayerData(pos);
-            if (sl != null) {
-                sl = sl.copy();
-            }
 
             //If its null for either, assume failure to obtain lighting and ignore section
             //if (blNone && slNone) {
             //    continue;
             //}
-            engine.markActive();
-            this.ingestQueue.add(new IngestSection(chunk.getPos().x, i, chunk.getPos().z, engine, section, bl, sl));//TODO: fixme, this is technically not safe todo on the chunk load ingest, we need to copy the section data so it cant be modified while being read
-            try {
-                this.service.execute();
-            } catch (Exception e) {
-                Logger.error("Executing had an error: assume shutting down, aborting",e);
-                break;
-            }
+            if(!this.enqueue(engine,section,chunk.getPos().x,i,chunk.getPos().z,bl,sl,finalUpdate))return false;
         }
         return true;
     }
 
     public int getTaskCount() {
-        return this.service.numJobs();
+        synchronized(this.pending){return this.pending.size();}
     }
 
     public void shutdown() {
+        synchronized(this.pending){this.stopping=true;this.pending.notifyAll();}
         this.service.shutdown();
+        // Preserve the last accepted unload update before the saving service closes.
+        while(!this.ingestQueue.isEmpty())this.processJob();
     }
 
     //Utility method to ingest a chunk into the given WorldIdentifier or world
     public static boolean tryIngestChunk(WorldIdentifier worldId, LevelChunk chunk) {
+        return tryIngestChunk(worldId,chunk,false);
+    }
+    private static boolean tryIngestChunk(WorldIdentifier worldId, LevelChunk chunk,boolean finalUpdate) {
         if (worldId == null) return false;
         var instance = VoxyCommon.getInstance();
         if (instance == null) return false;
         if (!instance.isIngestEnabled(worldId)) return false;
         var engine = instance.getOrCreate(worldId);
         if (engine == null) return false;
-        return instance.getIngestService().enqueueIngest(engine, chunk);
+        return instance.getIngestService().enqueueIngest(engine, chunk,finalUpdate);
     }
 
     //Try to automatically ingest the chunk into the correct world
@@ -199,18 +201,15 @@ public class VoxelIngestService {
         return tryIngestChunk(WorldIdentifier.of(chunk.getLevel()), chunk);
     }
 
+    public static boolean ingestBeforeUnload(LevelChunk chunk) {
+        return tryIngestChunk(WorldIdentifier.of(chunk.getLevel()),chunk,true);
+    }
+
     private boolean rawIngest0(WorldEngine engine, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
         if(!engine.instanceIn.savingServiceRateLimiter.getAsBoolean())return false;
         var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
         if(remote!=null&&remote.handles(engine)){remote.ingestSection(engine,section,x,y,z,bl,sl);return true;}
-        this.ingestQueue.add(new IngestSection(x, y, z, engine, section, bl, sl));
-        try {
-            this.service.execute();
-            return true;
-        } catch (Exception e) {
-            Logger.error("Executing had an error: assume shutting down, aborting",e);
-            return false;
-        }
+        return this.enqueue(engine,section,x,y,z,bl,sl,false);
     }
 
     public static boolean rawIngest(WorldIdentifier id, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {

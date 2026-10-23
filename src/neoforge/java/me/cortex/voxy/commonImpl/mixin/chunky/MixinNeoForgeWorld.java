@@ -22,13 +22,11 @@ public class MixinNeoForgeWorld {
         if (false) {//TODO: ADD SERVER CONFIG THING
             return future;
         } else {
-            return future.thenApply(res -> {
-                res.ifSuccess(chunk -> {
-                    if (chunk instanceof LevelChunk worldChunk) {
-                        VoxelIngestService.tryAutoIngestChunk(worldChunk);
-                    }
-                });
-                return res;
+            return future.thenCompose(res -> {
+                if(res.orElse(null) instanceof LevelChunk chunk){
+                    return chunk.getLevel().getServer().submit(()->{VoxelIngestService.tryAutoIngestChunk(chunk);return res;});
+                }
+                return CompletableFuture.completedFuture(res);
             });
         }
     }
