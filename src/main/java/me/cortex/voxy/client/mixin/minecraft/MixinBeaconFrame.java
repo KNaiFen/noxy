@@ -19,6 +19,11 @@ public class MixinBeaconFrame {
     private void late(CallbackInfo ci){
         if(IrisUtil.irisShaderPackEnabled()||Minecraft.useShaderTransparency())return;
         var system=((IGetVoxyRenderSystem)this).voxy$getRenderSystem();
-        if(system!=null&&system.getViewport()!=null&&system.getPipeline() instanceof NormalRenderPipeline normal&&normal.hasBeacons())normal.renderBeaconsAfterBlockEntities(system.getViewport(),Minecraft.getInstance().getFrameTime());
+        //? if 1.21.1 {
+        float partial=Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+        //? } else {
+        float partial=Minecraft.getInstance().getFrameTime();
+        //? }
+        if(system!=null&&system.getViewport()!=null&&system.getPipeline() instanceof NormalRenderPipeline normal&&normal.hasBeacons())normal.renderBeaconsAfterBlockEntities(system.getViewport(),partial);
     }
 }
