@@ -36,7 +36,6 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import org.jetbrains.annotations.Nullable;
@@ -204,15 +203,6 @@ public class ModelFactory {
         var blockState = this.mapper.getBlockStateFromBlockId(sourceId);
         if (this.snowCapable != null && !snow) {
             this.snowCapable[sourceId] = canReceiveSnow(blockState);
-        }
-        if (blockState.getBlock() instanceof StairBlock sb) {
-                /*
-                if (sb.baseState.hasProperty(BlockStateProperties.WATERLOGGED)) {
-                    blockState = sb.baseState.setValue(BlockStateProperties.WATERLOGGED, blockState.getValue(BlockStateProperties.WATERLOGGED));
-                } else {
-                    blockState = sb.baseState;
-                }*/
-            blockState = sb.baseState.getBlock().withPropertiesOf(blockState);
         }
 
         //We do this first so that it is always guarenteed that fluid models are ordered before the block models
