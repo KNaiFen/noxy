@@ -26,8 +26,8 @@ import java.util.HashMap;
 public class VoxelIngestService {
     private static final ThreadLocal<VoxelizedSection> SECTION_CACHE = ThreadLocal.withInitial(VoxelizedSection::createEmpty);
     private final Service service;
-    // Reserve 128 KiB per key for worst-case palettes/light, with one running and
-    // one replacement snapshot. No LevelChunk or live palette crosses threads.
+    // At most two 128 KiB estimated snapshots per key (running + replacement),
+    // capped at 512 keys. No LevelChunk or live palette crosses threads.
     private static final int MAX_PENDING = 512;
     private record Key(WorldEngine world, int x, int y, int z) {}
     private record Snapshot(PalettedContainer<BlockState> blocks, PalettedContainerRO<Holder<Biome>> biomes,
@@ -179,7 +179,11 @@ public class VoxelIngestService {
         synchronized(this.pending){this.stopping=true;this.pending.notifyAll();}
         this.service.shutdown();
         // Preserve the last accepted unload update before the saving service closes.
-        while(!this.ingestQueue.isEmpty())this.processJob();
+        RuntimeException failure=null;
+        while(!this.ingestQueue.isEmpty())try{this.processJob();}catch(RuntimeException e){
+            if(failure==null)failure=e;else failure.addSuppressed(e);
+        }
+        if(failure!=null)throw failure;
     }
 
     //Utility method to ingest a chunk into the given WorldIdentifier or world
