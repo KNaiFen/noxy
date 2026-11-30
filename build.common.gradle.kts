@@ -197,6 +197,7 @@ tasks.matching { it.name == "jarJar" || it.name == "processIncludeJars" }.config
             )
         }
         for ((name, keep) in nativeFiles) {
+            if (loaderName == "neoforge" && name == "lz4-java") continue
             val jar = outputs.files.asFileTree.files.single { it.name.startsWith("$name-") && it.extension == "jar" }.toPath()
             val temporary = jar.resolveSibling(jar.fileName.toString() + ".tmp")
             ZipFile(jar.toFile()).use { source ->

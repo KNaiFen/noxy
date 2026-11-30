@@ -20,7 +20,6 @@ apply(from = rootProject.file("build.common.gradle.kts"))
 val modId: String by extra
 val minecraftVersion: String by extra
 val rocksdbVersion: String by extra
-val lz4Version: String by extra
 val neoForgeVersion = prop("deps.neoforge", "neoforge_version")
 
 val lwjglVersion = "3.3.3"
@@ -65,10 +64,7 @@ dependencies {
     runtimeOnly("org.lwjgl:lwjgl-zstd:$lwjglVersion:$nativeClassifier")
 
     implementation("org.rocksdb:rocksdbjni:$rocksdbVersion")
-    implementation("org.lz4:lz4-java:$lz4Version")
-
     jarJar("org.rocksdb:rocksdbjni:$rocksdbVersion")
-    jarJar("org.lz4:lz4-java:$lz4Version")
 
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion")
     shadedDependencies("org.lwjgl:lwjgl-zstd:$lwjglVersion:$nativeClassifier")
@@ -87,7 +83,6 @@ tasks.named<Jar>("jar") {
 afterEvaluate {
     listOf(
         "org.rocksdb:rocksdbjni:$rocksdbVersion",
-        "org.lz4:lz4-java:$lz4Version",
         "org.lwjgl:lwjgl-zstd:$lwjglVersion",
         "org.lwjgl:lwjgl-zstd:$lwjglVersion:$nativeClassifier",
     ).forEach { dependencies.add("additionalRuntimeClasspath", it) }

@@ -429,6 +429,12 @@ public class IrisVoxyRenderPipelineData {
             uniforms.add(new UniformWritingHolder(entry.getKey().getName(), Type.convert(entry.getKey().getType()),offset->createWriter(offset, cachedReturn, entry.getKey())));
         });
 
+        //? if neoforge {
+        /*// Minecraft 1.21.1 has no End flash; shader packs may still declare the newer uniform.
+        if (!seenUniforms.contains("endFlashIntensity")) {
+            uniformBuilder.uniform1f("endFlashIntensity", () -> 0.0f, null);
+        }
+        *///? }
         if (uniforms.size() != patch.getUniformList().length) {
             Set<String> uniformsUnseen = new HashSet<>(List.of(patch.getUniformList()));
             for (var uniform : uniforms) {

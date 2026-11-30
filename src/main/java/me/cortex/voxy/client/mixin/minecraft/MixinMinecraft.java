@@ -9,7 +9,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(Minecraft.class)
 public class MixinMinecraft {
+    //? if neoforge {
+    /*@Inject(method = {"disconnect(Lnet/minecraft/client/gui/screens/Screen;Z)V",
+            "clearClientLevel(Lnet/minecraft/client/gui/screens/Screen;)V"}, at = @At("TAIL"), require = 2, expect = 2)
+    *///? } else {
     @Inject(method = {"disconnect", "clearLevel"}, at = @At("TAIL"), require = 1, expect = 1)
+    //? }
     private void voxy$injectWorldClose(CallbackInfo ci) {
         if (ClientSessionEvents.inSession) {
             ClientSessionEvents.sessionEnd();

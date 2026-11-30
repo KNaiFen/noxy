@@ -100,7 +100,9 @@ public class Serialization {
         Set<String> clazzs = new LinkedHashSet<>();
         var path = VoxyCommon.getPlatformUtil().getModRootPath("voxy");
         clazzs.addAll(collectAllClasses(path, BASE_SEARCH_PACKAGE));
+        //? if forge {
         clazzs.addAll(collectAllClasses(BASE_SEARCH_PACKAGE));
+        //? }
         int count = 0;
         outer:
         for (var clzName : clazzs) {
