@@ -39,9 +39,10 @@ public class ShadowMixinCheck {
         public Class<?> findClass(String name) throws ClassNotFoundException { return findClass(name, false); }
         public Class<?> findClass(String name, boolean init) throws ClassNotFoundException { return Class.forName(name, init, resources); }
         public Class<?> findAgentClass(String name, boolean init) throws ClassNotFoundException { return findClass(name, init); }
-        public ClassNode getClassNode(String name) throws ClassNotFoundException, IOException { return getClassNode(name, false, 0); }
+        public ClassNode getClassNode(String name) throws ClassNotFoundException, IOException { return getClassNode(name, true, 0); }
         public ClassNode getClassNode(String name, boolean transformers) throws ClassNotFoundException, IOException { return getClassNode(name, transformers, 0); }
         public ClassNode getClassNode(String name, boolean transformers, int flags) throws ClassNotFoundException, IOException {
+            if (!transformers) throw new IllegalArgumentException("ModLauncher service does not currently support retrieval of untransformed bytecode");
             try (InputStream in = getResourceAsStream(name.replace('.', '/') + ".class")) {
                 if (in == null) throw new ClassNotFoundException(name);
                 var node = new ClassNode(); new ClassReader(in).accept(node, flags);

@@ -15,7 +15,8 @@ public class CommonVoxyMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (!mixinClassName.startsWith("me.cortex.voxy.commonImpl.mixin.chunky.")) return true;
         try {
-            MixinService.getService().getBytecodeProvider().getClassNode(targetClassName, false);
+            // ModLauncher rejects runTransformers=false; use the single-arg overload matching FullDepth.
+            MixinService.getService().getBytecodeProvider().getClassNode(targetClassName);
             return true;
         } catch (ClassNotFoundException e) {
             return false;
