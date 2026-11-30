@@ -17,6 +17,7 @@ public final class RemoteLodHooks {
     public static volatile Handler handler;
     public static volatile String worldId;
     public static volatile float radiusSquared=-1;
+    public static boolean isStorageReady(){var current=handler;return current==null||current.isStorageReady();}
     public static boolean handles(WorldEngine world){var current=handler;return current!=null&&current.handles(world);}
     private RemoteLodHooks(){}
 }

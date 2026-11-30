@@ -7,6 +7,7 @@ import me.cortex.voxy.client.core.VoxyRenderSystem;
 import me.cortex.voxy.client.core.util.IrisUtil;
 import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.world.WorldEngine;
+import me.cortex.voxy.common.world.remote.RemoteLodHooks;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import me.cortex.voxy.commonImpl.WorldIdentifier;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -86,6 +87,7 @@ public abstract class MixinLevelRenderer implements IGetVoxyRenderSystem {
         }
         var instance = (VoxyClientInstance)VoxyCommon.getInstance();
         if (instance == null) {
+            if (!RemoteLodHooks.isStorageReady()) return; // The remote greeting will start the renderer.
             Logger.error("Not creating renderer due to null instance");
             return;
         }

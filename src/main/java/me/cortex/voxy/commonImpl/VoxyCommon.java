@@ -88,9 +88,8 @@ public class VoxyCommon {
         if (INSTANCE != null) {
             throw new IllegalStateException("Cannot create multiple instances");
         }
-        var remote = me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
         // A remote map identity must arrive before opening any client storage.
-        if (remote != null && !remote.isStorageReady()) return;
+        if (!me.cortex.voxy.common.world.remote.RemoteLodHooks.isStorageReady()) return;
         INSTANCE = FACTORY.create();
     }
 
