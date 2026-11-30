@@ -51,7 +51,7 @@ public class MixinLevelRenderer {
         //?}
         if (IrisUtil.irisShaderPackEnabled()) {
             var renderer = ((IGetVoxyRenderSystem) this).voxy$getRenderSystem();
-            if (renderer != null) {
+            if (renderer != null || IrisUtil.awaitingBlockIds()) {
                 //Fixthe fucking viewport dims, fuck iris
                 glViewport(0,0,Minecraft.getInstance().getMainRenderTarget().width, Minecraft.getInstance().getMainRenderTarget().height);
 
