@@ -52,7 +52,8 @@ public class VoxyConfigMenu implements ConfigEntryPoint {
         var cfg = VoxyConfig.CONFIG;
         var render = NoxyRenderConfig.CONFIG;
         var storage = new SettingsStorage();
-        var options = builder.registerModOptions("voxy", "Noxy", VoxyCommon.MOD_VERSION)
+        var version = VoxyCommon.getPlatformUtil().getModVersion("voxy");
+        var options = builder.registerModOptions("voxy", "Noxy", version != null ? version : VoxyCommon.MOD_VERSION)
                 .setIcon(ResourceLocation.parse("voxy:icon.png"));
 
         SodiumConfigBuilder.buildToSodium(builder, options, storage,

@@ -1,8 +1,0 @@
-modLoader="javafml"
-loaderVersion="[4,)"
-license="All-Rights-Reserved"
-
-[[mods]]
-modId="noxy_baseline_harness"
-version="1"
-displayName="Noxy Baseline Harness"
