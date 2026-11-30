@@ -14,7 +14,6 @@ import net.minecraft.client.resources.model.*;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.*;
-import net.minecraftforge.client.*;
 import org.lwjgl.system.MemoryUtil;
 import sun.misc.Unsafe;
 
@@ -34,8 +33,7 @@ public class ModelSwitchCheck {
         Field boot=net.minecraft.server.Bootstrap.class.getDeclaredField("isBootstrapped");boot.setAccessible(true);boot.setBoolean(null,true);
         net.minecraft.core.registries.BuiltInRegistries.bootStrap();
         System.out.println("MODEL_REPLAY bootstrap passed");
-        Object modLoader=unsafe.allocateInstance(net.minecraftforge.fml.ModLoader.class);
-        Field modInstance=net.minecraftforge.fml.ModLoader.class.getDeclaredField("INSTANCE");unsafe.putObject(unsafe.staticFieldBase(modInstance),unsafe.staticFieldOffset(modInstance),modLoader);
+        if (!RunRegression.neoForge()) RunRegression.initForgeModLoader(unsafe);
         Object mc=unsafe.allocateInstance(Minecraft.class);
         Object manager=unsafe.allocateInstance(ModelManager.class);
         BlockModelShaper shaper=new BlockModelShaper((ModelManager)manager);
@@ -43,9 +41,10 @@ public class ModelSwitchCheck {
         field(mc,Minecraft.class,"modelManager",manager);
         Field instance=Minecraft.class.getDeclaredField("instance");unsafe.putObject(unsafe.staticFieldBase(instance),unsafe.staticFieldOffset(instance),mc);
         ItemBlockRenderTypes.setFancy(true);
-        Map<ResourceLocation,RenderTypeGroup> types=new HashMap<>();
-        Method defaults=NamedRenderTypeManager.class.getDeclaredMethod("preRegisterVanillaRenderTypes",Map.class);defaults.setAccessible(true);defaults.invoke(null,types);
-        Field named=NamedRenderTypeManager.class.getDeclaredField("RENDER_TYPES");named.setAccessible(true);named.set(null,ImmutableMap.copyOf(types));
+        Map<ResourceLocation,Object> types=new HashMap<>();
+        var managerType=Class.forName((RunRegression.neoForge() ? "net.neoforged.neoforge" : "net.minecraftforge") + ".client.NamedRenderTypeManager");
+        Method defaults=managerType.getDeclaredMethod("preRegisterVanillaRenderTypes",Map.class);defaults.setAccessible(true);defaults.invoke(null,types);
+        Field named=managerType.getDeclaredField("RENDER_TYPES");named.setAccessible(true);named.set(null,ImmutableMap.copyOf(types));
         System.out.println("MODEL_REPLAY Forge layers passed");
         var cls=me.cortex.voxy.client.core.model.bakery.SoftwareModelTextureBakery.class;
         var bakery=cls.getConstructor().newInstance();
@@ -65,10 +64,10 @@ public class ModelSwitchCheck {
                 }
                 BlockModel model=BlockModel.fromString(text);
                 Map<ResourceLocation,BlockModel> models=new HashMap<>();
-                models.put(new ResourceLocation("minecraft:block/cube_all"),BlockModel.fromString(new String(vanilla.getInputStream(vanilla.getEntry("assets/minecraft/models/block/cube_all.json")).readAllBytes())));
-                models.put(new ResourceLocation("minecraft:block/cube"),BlockModel.fromString(new String(vanilla.getInputStream(vanilla.getEntry("assets/minecraft/models/block/cube.json")).readAllBytes())));
-                models.put(new ResourceLocation("minecraft:block/block"),BlockModel.fromString(new String(vanilla.getInputStream(vanilla.getEntry("assets/minecraft/models/block/block.json")).readAllBytes())));
-                models.put(new ResourceLocation("minecraft:block/leaves"),BlockModel.fromString(new String(vanilla.getInputStream(vanilla.getEntry("assets/minecraft/models/block/leaves.json")).readAllBytes())));
+                models.put(ResourceLocation.tryParse("minecraft:block/cube_all"),BlockModel.fromString(new String(vanilla.getInputStream(vanilla.getEntry("assets/minecraft/models/block/cube_all.json")).readAllBytes())));
+                models.put(ResourceLocation.tryParse("minecraft:block/cube"),BlockModel.fromString(new String(vanilla.getInputStream(vanilla.getEntry("assets/minecraft/models/block/cube.json")).readAllBytes())));
+                models.put(ResourceLocation.tryParse("minecraft:block/block"),BlockModel.fromString(new String(vanilla.getInputStream(vanilla.getEntry("assets/minecraft/models/block/block.json")).readAllBytes())));
+                models.put(ResourceLocation.tryParse("minecraft:block/leaves"),BlockModel.fromString(new String(vanilla.getInputStream(vanilla.getEntry("assets/minecraft/models/block/leaves.json")).readAllBytes())));
                 model.resolveParents(models::get);
                 ResourceLocation texture=model.getMaterial("all").texture();
                 byte[] png=zip.getInputStream(zip.getEntry("assets/"+texture.getNamespace()+"/textures/"+texture.getPath()+".png")).readAllBytes();
@@ -85,14 +84,21 @@ public class ModelSwitchCheck {
                 SpriteContents contents=(SpriteContents)unsafe.allocateInstance(SpriteContents.class);
                 for(String dim:List.of("width","height")) {Field f=SpriteContents.class.getDeclaredField(dim);unsafe.putInt(contents,unsafe.objectFieldOffset(f),dim.equals("width")?image.getWidth():image.getHeight());}
                 Constructor<TextureAtlasSprite> spriteCtor=TextureAtlasSprite.class.getDeclaredConstructor(ResourceLocation.class,SpriteContents.class,int.class,int.class,int.class,int.class);spriteCtor.setAccessible(true);
-                TextureAtlasSprite sprite=spriteCtor.newInstance(new ResourceLocation("minecraft:textures/atlas/blocks.png"),contents,1024,1024,0,0);
+                TextureAtlasSprite sprite=spriteCtor.newInstance(ResourceLocation.tryParse("minecraft:textures/atlas/blocks.png"),contents,1024,1024,0,0);
                 ModelBaker baker=new ModelBaker(){
                     public UnbakedModel getModel(ResourceLocation location){return models.get(location);}
+                    public UnbakedModel getTopLevelModel(ModelResourceLocation location){throw new AssertionError("Unexpected top-level model "+location);}
                     public BakedModel bake(ResourceLocation location,ModelState state){throw new AssertionError("Unexpected model dependency "+location);}
                     public BakedModel bake(ResourceLocation location,ModelState state,java.util.function.Function<Material,TextureAtlasSprite> getter){throw new AssertionError("Unexpected model dependency "+location);}
+                    public BakedModel bakeUncached(UnbakedModel model,ModelState state,java.util.function.Function<Material,TextureAtlasSprite> getter){throw new AssertionError("Unexpected uncached model "+model);}
                     public java.util.function.Function<Material,TextureAtlasSprite> getModelTextureGetter(){return material->sprite;}
                 };
-                BakedModel baked=model.bake(baker,material->sprite,BlockModelRotation.X0_Y0,new ResourceLocation(id));
+                java.util.function.Function<Material,TextureAtlasSprite> sprites = material -> sprite;
+                BakedModel baked = (BakedModel) (RunRegression.neoForge()
+                        ? BlockModel.class.getMethod("bake", ModelBaker.class, java.util.function.Function.class, ModelState.class)
+                                .invoke(model, baker, sprites, BlockModelRotation.X0_Y0)
+                        : BlockModel.class.getMethod("bake", ModelBaker.class, java.util.function.Function.class, ModelState.class, ResourceLocation.class)
+                                .invoke(model, baker, sprites, BlockModelRotation.X0_Y0, ResourceLocation.tryParse(id)));
                 // An unknown mod block has the same legacy solid default as this unconfigured vanilla block.
                 Block block=switch(key[1]) {case "black_stained_glass"->Blocks.BLACK_STAINED_GLASS;case "glass"->Blocks.GLASS;case "oak_leaves"->Blocks.OAK_LEAVES;case "stone"->Blocks.STONE;default->Blocks.WHITE_CONCRETE;};
                 var state=block.defaultBlockState();shaper.replaceCache(Map.of(state,baked));
@@ -130,8 +136,14 @@ public class ModelSwitchCheck {
             var rc=raster.getClass();rc.getMethod("setFaceCull",boolean.class).invoke(raster,false);rc.getMethod("setBlending",boolean.class).invoke(raster,true);rc.getMethod("clear").invoke(raster);
             var matrix=new org.joml.Matrix4f().translation(-1,-1,0).scale(2,2,1);
             Method rasterMethod=rc.getMethod("raster",org.joml.Matrix4f.class,vc.getClass());
+            Method vertex = RunRegression.neoForge() ? vc.getClass().getMethod("addVertex", float.class, float.class, float.class)
+                    : vc.getClass().getMethod("vertex", double.class, double.class, double.class);
+            Method uv = vc.getClass().getMethod(RunRegression.neoForge() ? "setUv" : "uv", float.class, float.class);
             for(float depthFeature:new float[]{.5f,-.5f}) {
-                vc.reset();for(float[] xy:new float[][]{{0,0},{1,0},{1,1},{0,1}})vc.vertex(xy[0],xy[1],depthFeature).uv(.5f,.5f);
+                vc.reset();for(float[] xy:new float[][]{{0,0},{1,0},{1,1},{0,1}}) {
+                    vertex.invoke(vc, xy[0], xy[1], depthFeature);
+                    uv.invoke(vc, .5f, .5f);
+                }
                 rasterMethod.invoke(raster,matrix,vc);
                 var fb=(long[])rc.getMethod("getRawFramebuffer").invoke(raster);
                 int expected=depthFeature>0?102:162;

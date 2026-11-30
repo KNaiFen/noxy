@@ -10,7 +10,6 @@ import org.objectweb.asm.tree.*;
 import org.spongepowered.asm.launch.MixinBootstrap;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.transformer.*;
-import org.spongepowered.asm.service.MixinService;
 
 import java.lang.reflect.*;
 import java.lang.Math;
@@ -77,23 +76,24 @@ public class SrIntegrationCheck {
     public static void main(String[] args) throws Exception {
         mode = args[0];
         var game = Path.of(mode + "-game").toAbsolutePath();
-        net.minecraftforge.fml.loading.FMLPaths.loadAbsolutePaths(game);
+        RunRegression.setGameDirectory(game);
         var config = game.resolve("config"); Files.createDirectories(config);
         var render = config.resolve("noxy-render.json");
-        Files.writeString(render, "{\"features.fullDistanceDepth\":" + !mode.equals("default") + "}");
+        if (RunRegression.neoForge() && mode.equals("default")) {
+            Files.deleteIfExists(render);
+            Files.writeString(config.resolve("voxy-sr-client.toml"), "enabled=true\n[depth]\nfullDistance=true\n");
+        } else {
+            Files.writeString(render, "{\"features.fullDistanceDepth\":" + !mode.equals("default") + "}");
+        }
         var platform = VoxyCommon.class.getDeclaredField("PLATFORM_UTIL"); platform.setAccessible(true);
         platform.set(null, Proxy.newProxyInstance(PlatformUtil.class.getClassLoader(), new Class[]{PlatformUtil.class}, (proxy, method, values) -> switch (method.getName()) {
             case "getConfigDir" -> config;
-            case "isModLoaded" -> values[0].equals("oculus") && !mode.equals("missing-iris") || values[0].equals("voxy_sr") && mode.equals("duplicate");
+            case "isModLoaded" -> values[0].equals(RunRegression.neoForge() ? "iris" : "oculus") && !mode.equals("missing-iris") || values[0].equals("voxy_sr") && mode.equals("duplicate");
             case "getModVersion" -> null;
             case "isDedicatedServer" -> false;
             default -> throw new AssertionError(method);
         }));
-        Method getInstance = MixinService.class.getDeclaredMethod("getInstance"); getInstance.setAccessible(true);
-        Object instance = getInstance.invoke(null);
-        for (var entry : Map.of("service", new Service(), "propertyService", new ShadowMixinCheck.Properties()).entrySet()) {
-            Field field = MixinService.class.getDeclaredField(entry.getKey()); field.setAccessible(true); field.set(instance, entry.getValue());
-        }
+        ShadowMixinCheck.installService(new Service());
         if (mode.equals("migration")) { migration(config); return; }
         var plugin = new ClientVoxyMixinPlugin();
         try { plugin.onLoad(PACKAGE); }
@@ -193,6 +193,6 @@ public class SrIntegrationCheck {
         if (unchanged.getReturnValue() != dispatch) throw new AssertionError("Cleared adoption changed base dispatch");
         var cleared = (io.homo.superresolution.common.framegeneration.constants.FrameGenerationConstants) build.invoke(null,current,null,true,true,false,0,0,1,1);
         if (cleared.depthInverted()!=0 || cleared.cameraFar()!=1024 || cleared.reset()!=1) throw new AssertionError("Clear did not restore base FG contract");
-        System.out.println("SR_INTEGRATION_PASS " + mode + " Mixin 0.8.5 targets=" + targets.size() + ", initialization, current/previous inverse clip-W, dispatch resources, real FG builder matrices/history/flags, clear");
+        System.out.println("SR_INTEGRATION_PASS " + mode + " Mixin " + env.getVersion() + " targets=" + targets.size() + ", initialization, current/previous inverse clip-W, dispatch resources, real FG builder matrices/history/flags, clear");
     }
 }

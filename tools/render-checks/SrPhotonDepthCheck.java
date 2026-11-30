@@ -1,5 +1,6 @@
 import com.google.common.collect.ImmutableList;
 import me.cortex.voxy.client.compat.sr.FullDepth;
+import me.cortex.voxy.common.config.NoxyRenderConfig;
 import net.irisshaders.iris.helpers.StringPair;
 import net.irisshaders.iris.shaderpack.include.*;
 import net.irisshaders.iris.shaderpack.option.ShaderPackOptions;
@@ -53,7 +54,14 @@ public class SrPhotonDepthCheck {
                 if (dimension.equals("world0")) program = linked; else glDeleteProgram(linked);
             }
             Object irisProgram = programConstructor.newInstance(program,null,null,null);
-            hook.invoke(hookInstance, new org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<>("build",false,irisProgram));
+            var callback = new org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<>("build",false,irisProgram);
+            if (full) {
+                NoxyRenderConfig.CONFIG.fullDistanceDepth = false;
+                hook.invoke(hookInstance, callback);
+                if (FullDepth.active()) throw new AssertionError("Disabled setting still adopted depth");
+            }
+            NoxyRenderConfig.CONFIG.fullDistanceDepth = true;
+            hook.invoke(hookInstance, callback);
             if (FullDepth.active()!=full) throw new AssertionError("Wrong adoption " + mode);
             if (full && glGetUniformf(program,glGetUniformLocation(program,"vxSrDepthNear"))!=.05f) throw new AssertionError("Near uniform not registered");
             int caseIndex = 0;

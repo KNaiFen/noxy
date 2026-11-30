@@ -6,7 +6,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-//? if forge
+//? if 1.20.1
 import com.mojang.blaze3d.vertex.PoseStack;
 import me.cortex.voxy.client.core.IGetVoxyRenderSystem;
 import me.cortex.voxy.client.core.rendering.Viewport;
@@ -21,7 +21,7 @@ public class MixinSodiumWorldRendererVS {
     
     @Unique
     private ChunkRenderMatrices voxy$capturedMatrices;
-//? if forge {
+//? if 1.20.1 {
     @Inject(method = "drawChunkLayer(Lnet/minecraft/client/renderer/RenderType;Lcom/mojang/blaze3d/vertex/PoseStack;DDD)V", at = @At("HEAD"))
     private void voxy$captureMatrices(RenderType renderLayer, PoseStack matrixStack, double x, double y, double z, CallbackInfo ci) {
         ChunkRenderMatrices matrices = ChunkRenderMatrices.from(matrixStack);

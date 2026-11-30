@@ -27,12 +27,19 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value = RenderSectionManager.class, remap = false)
 public class MixinRenderSectionManager {
     @Shadow(aliases = "world") @Final private ClientLevel level;
-    @Inject(method="updateSectionInfo",at=@At("TAIL"))
-    private void voxy$solidBounds(RenderSection section,BuiltSectionInfo info,CallbackInfo ci){
+    @Inject(method="updateSectionInfo",at=@At("RETURN"))
+    private void voxy$solidBounds(RenderSection section,BuiltSectionInfo info,
+            //? if 1.21.1 {
+            CallbackInfoReturnable<Boolean> ci
+            //? } else {
+            CallbackInfo ci
+            //? }
+    ){
         var renderer=((IGetVoxyRenderSystem)(Object)net.minecraft.client.Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
         if(renderer!=null)renderer.chunkBoundRenderer.updateSection(this.level,section);
     }
@@ -116,10 +123,12 @@ public class MixinRenderSectionManager {
     voxy$updateOnUpload(RenderSection instance, BuiltSectionInfo info) {
         boolean wasBuilt = instance.getFlags() != 0;
         int flags = instance.getFlags();
-        instance.setInfo(info);
+        //? if 1.21.1
+        boolean changed =
+                instance.setInfo(info);
         if (wasBuilt == (instance.getFlags() != 0)) { // Only want to do stuff on change
             //? if 1.21.1 {
-            return true;
+            return changed;
             //? } else {
             return;
             //? }
@@ -128,7 +137,7 @@ public class MixinRenderSectionManager {
         flags |= instance.getFlags();
         if (flags == 0) // Only process things with stuff
             //? if 1.21.1 {
-            return true;
+            return changed;
             //? } else {
             return;
             //? }
@@ -136,7 +145,7 @@ public class MixinRenderSectionManager {
         VoxyRenderSystem system = ((IGetVoxyRenderSystem) (this.level.levelRenderer)).voxy$getRenderSystem();
         if (system == null) {
             //? if 1.21.1 {
-            return true;
+            return changed;
             //? } else {
             return;
             //? }
@@ -205,7 +214,7 @@ public class MixinRenderSectionManager {
             }
         }
         //? if 1.21.1 {
-        return true;
+        return changed;
         //? } else {
         return;
         //? }

@@ -23,7 +23,7 @@ public class BiomeCheck {
         public Int2ObjectOpenHashMap<byte[]> getIdMappingsData(){return data;}public void flush(){}public void close(){}
     }
     static void enabled(boolean b){me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.cacheBiomeIds = b;}
-    static Holder<Biome> holder(String name){return Holder.Reference.createStandAlone(new HolderOwner<Biome>(){},ResourceKey.create(Registries.BIOME,new ResourceLocation("offline",name)));}
+    static Holder<Biome> holder(String name){return Holder.Reference.createStandAlone(new HolderOwner<Biome>(){},ResourceKey.create(Registries.BIOME,ResourceLocation.tryParse("offline:"+name)));}
     public static void main(String[] args)throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();var boot=net.minecraft.server.Bootstrap.class.getDeclaredField("isBootstrapped");boot.setAccessible(true);boot.setBoolean(null,true);net.minecraft.core.registries.BuiltInRegistries.bootStrap();
         Class<?> type=Mapper.class;var get=type.getMethod("getIdForBiome",Holder.class);var ctor=type.getConstructor(IMappingStorage.class);

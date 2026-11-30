@@ -1,9 +1,7 @@
 package me.cortex.voxy.client.compat.sr;
 
 import me.cortex.voxy.common.config.NoxyRenderConfig;
-//? if forge {
 import io.homo.superresolution.common.minecraft.MinecraftUtils;
-//? }
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.objectweb.asm.tree.ClassNode;
@@ -52,12 +50,10 @@ public final class FullDepth {
     public static boolean active() { return adopted; }
     public static void adopt() { adopted = true; }
     public static void clear() { adopted = false; }
-    //? if forge {
     public static float near() { return MinecraftUtils.getCameraNear(); }
 
     public static Matrix4f projection(Matrix4fc original) {
         return new Matrix4f(original).m02(-original.m03()).m12(-original.m13())
                 .m22(-original.m23()).m32(2 * near() - original.m33());
     }
-    //? }
 }

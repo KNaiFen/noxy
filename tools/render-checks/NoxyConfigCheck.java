@@ -2,7 +2,6 @@ import com.google.gson.JsonParser;
 import me.cortex.voxy.client.config.VoxyConfig;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.commonImpl.VoxyCommon;
-import net.minecraftforge.fml.loading.FMLPaths;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,8 +11,8 @@ import java.util.List;
 public class NoxyConfigCheck {
     public static void main(String[] args) throws Exception {
         var game = Files.createTempDirectory(Path.of(".").toAbsolutePath(), "noxy-config-");
-        FMLPaths.loadAbsolutePaths(game);
-        var directory = FMLPaths.CONFIGDIR.get();
+        RunRegression.setGameDirectory(game);
+        var directory = VoxyCommon.getPlatformUtil().getConfigDir();
         Files.createDirectories(directory);
         var current = directory.resolve("noxy-config.json");
         var legacy = directory.resolve("voxy-config.json");
@@ -151,7 +150,7 @@ public class NoxyConfigCheck {
             Files.deleteIfExists(legacy);
             Files.deleteIfExists(render);
             Files.delete(directory);
-            Files.delete(FMLPaths.MODSDIR.get());
+            Files.delete(game.resolve("mods"));
             Files.delete(game);
         }
     }

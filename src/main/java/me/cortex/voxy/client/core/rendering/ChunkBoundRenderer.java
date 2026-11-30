@@ -15,9 +15,7 @@ import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.common.Logger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.caffeinemc.mods.sodium.client.render.chunk.RenderSection;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import org.joml.Matrix4f;
@@ -100,11 +98,7 @@ public class ChunkBoundRenderer {
         int x = section.getChunkX(), y = section.getChunkY(), z = section.getChunkZ();
         long pos = SectionPos.asLong(x, y, z);
         boolean solid = section.isBuilt() && !section.isDisposed() && section.getFlags() != 0
-//? if forge {
                 && ((ISectionBounds)(Object)section).voxy$isFullyOpaque();
-//? } else {
-                && isFullyOpaque(level, level.getChunk(x, z).getSection(level.getSectionIndexFromSectionY(y)), x, y, z);
-//? }
         if (solid ? this.solidSections.add(pos) : this.solidSections.remove(pos)) {
             // Match Voxy's existing Mine in Abyss coordinate transform.
             if (VoxyCommon.IS_MINE_IN_ABYSS) {
@@ -116,16 +110,6 @@ public class ChunkBoundRenderer {
             else this.removeSection(SectionPos.asLong(x, y, z));
         }
     }
-
-//? if !forge {
-    private static boolean isFullyOpaque(ClientLevel level, LevelChunkSection blocks, int x, int y, int z) {
-        var pos = new BlockPos.MutableBlockPos();
-        for (int by = 0; by < 16; by++) for (int bz = 0; bz < 16; bz++) for (int bx = 0; bx < 16; bx++) {
-            if (!blocks.getBlockState(bx, by, bz).isSolidRender(level, pos.set((x << 4) + bx, (y << 4) + by, (z << 4) + bz))) return false;
-        }
-        return true;
-    }
-//? }
 
     //Bind and render, changing as little gl state as possible so that the caller may configure how it wants to render
     public void render(Viewport<?> viewport) {

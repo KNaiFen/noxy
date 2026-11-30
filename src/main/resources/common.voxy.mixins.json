@@ -1,6 +1,7 @@
 {
   "required": true,
   "minVersion": "0.8.5",
+//? if forge
   "refmap": "voxy.refmap.json",
   "package": "me.cortex.voxy.commonImpl.mixin",
   "compatibilityLevel": "JAVA_17",
@@ -9,10 +10,8 @@
   },
   "mixins": [
     "minecraft.MixinWorld",
-//? if fabric
-    "chunky.MixinFabricWorld",
 //? if forge
-    "chunky.MixinForgeWorld",
+    "chunky.MixinForgeWorld"
 //? if neoforge
     "chunky.MixinNeoForgeWorld"
   ],

@@ -13,7 +13,7 @@ public class ShadowContractCheck {
     public static void main(String[] args) throws Exception {
         var config=me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG;
         if(!config.terrainShadows||!config.shadowGpuTiming)throw new AssertionError("Shadow defaults");
-        String saved=java.nio.file.Files.readString(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get().resolve("noxy-render.json"));
+        String saved=java.nio.file.Files.readString(me.cortex.voxy.commonImpl.VoxyCommon.getPlatformUtil().getConfigDir().resolve("noxy-render.json"));
         if(!saved.contains("features.terrainShadows")||!saved.contains("diagnostics.shadowGpuTiming"))throw new AssertionError("New settings not persisted");
         Class<?> patch=Class.forName(IrisShaderPatch.class.getName()+"$PatchGson");
         var gson=new Gson();

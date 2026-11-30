@@ -11,7 +11,7 @@ Noxy is an LoD rendering mod for minecraft
 
 数据库仅保留 RocksDB，已有默认 LOD 缓存继续使用；移除 Redis、LMDB、纯内存存储后端和 Distant Horizons 数据库导入及其命令、依赖。手动配置这些已移除后端的存储配置会明确报错并保留原文件，不会自动覆盖成默认配置。原版世界、区域文件及 ZIP 导入继续保留。
 
-原生依赖按 Windows x64、Linux x64（RocksDB 同时保留 glibc/musl）和 macOS ARM64 分包，文件名分别以 `-windows.jar`、`-linux.jar`、`-macos-arm64.jar` 结尾。本地 `./gradlew :1.20.1-forge:build` 默认只打 Windows 包；其他平台使用同一命令加 `-PnativePlatform=linux` 或 `-PnativePlatform=macos-arm64`，Fabric 构建使用相应版本任务。选择与运行平台一致的 Noxy 和 VD 包；macOS 的原生库打包不代表已经验证客户端的 OpenGL 渲染兼容性。
+原生依赖按 Windows x64、Linux x64（RocksDB 同时保留 glibc/musl）和 macOS ARM64 分包，文件名分别以 `-windows.jar`、`-linux.jar`、`-macos-arm64.jar` 结尾。本地 `./gradlew :1.20.1-forge:build` 和 `./gradlew :1.21.1-neoforge:build` 默认只打 Windows 包；其他平台使用同一命令加 `-PnativePlatform=linux` 或 `-PnativePlatform=macos-arm64`。选择与运行平台一致的 Noxy 和 VD 包；macOS 的原生库打包不代表已经验证客户端的 OpenGL 渲染兼容性。
 
 主配置为 `config/noxy-config.json`；没有新文件时自动读取旧 `voxy-config.json` 并保存到新文件，旧文件保留。两者同时存在时使用新文件。渲染配置为 `config/noxy-render.json`，其中原 `voxy.*` 设置键会按原值保存为 `noxy.*`，旧键仍可读取。
 

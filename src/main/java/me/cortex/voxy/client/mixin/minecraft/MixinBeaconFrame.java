@@ -9,13 +9,22 @@ import net.minecraft.client.renderer.LevelRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Slice;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(LevelRenderer.class)
 public class MixinBeaconFrame {
     @Inject(method="renderLevel",at=@At("HEAD"))
     private void begin(CallbackInfo ci){SeenBeacons.begin(Minecraft.getInstance().level);}
-    @Inject(method="renderLevel",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;endBatch(Lnet/minecraft/client/renderer/RenderType;)V",ordinal=23,shift=At.Shift.AFTER))
+    //? if 1.21.1 {
+    @Inject(method="renderLevel", at=@At(value="INVOKE", target="Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;endBatch(Lnet/minecraft/client/renderer/RenderType;)V", shift=At.Shift.AFTER),
+            slice=@Slice(from=@At(value="INVOKE", target="Lnet/minecraft/client/renderer/Sheets;chestSheet()Lnet/minecraft/client/renderer/RenderType;"),
+                    to=@At(value="INVOKE", target="Lnet/minecraft/client/renderer/OutlineBufferSource;endOutlineBatch()V")), allow=1)
+    //? } else {
+    @Inject(method="renderLevel", at=@At(value="INVOKE", target="Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;endBatch(Lnet/minecraft/client/renderer/RenderType;)V", shift=At.Shift.AFTER),
+            slice=@Slice(from=@At(value="INVOKE", target="Lnet/minecraft/client/renderer/RenderType;entityGlintDirect()Lnet/minecraft/client/renderer/RenderType;"),
+                    to=@At(value="INVOKE", target="Lnet/minecraft/client/renderer/RenderType;waterMask()Lnet/minecraft/client/renderer/RenderType;")), allow=1)
+    //? }
     private void late(CallbackInfo ci){
         if(IrisUtil.irisShaderPackEnabled()||Minecraft.useShaderTransparency())return;
         var system=((IGetVoxyRenderSystem)this).voxy$getRenderSystem();

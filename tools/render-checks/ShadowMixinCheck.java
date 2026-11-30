@@ -55,13 +55,17 @@ public class ShadowMixinCheck {
         public boolean isClassLoaded(String name) { return false; }
         public String getClassRestrictions(String name) { return ""; }
     }
-    public static void main(String[] args) throws Exception {
-        net.minecraftforge.fml.loading.FMLPaths.loadAbsolutePaths(Path.of(".").toAbsolutePath());
+    static void installService(Service service) throws Exception {
         Method getInstance = MixinService.class.getDeclaredMethod("getInstance"); getInstance.setAccessible(true);
         Object instance = getInstance.invoke(null);
-        for (var entry : Map.of("service", new Service(), "propertyService", new Properties()).entrySet()) {
+        for (var entry : Map.of("service", service, "propertyService", new Properties()).entrySet()) {
             Field f = MixinService.class.getDeclaredField(entry.getKey()); f.setAccessible(true); f.set(instance, entry.getValue());
         }
+    }
+
+    public static void main(String[] args) throws Exception {
+        RunRegression.setGameDirectory(Path.of(".").toAbsolutePath());
+        installService(new Service());
         MixinBootstrap.init();
         MixinEnvironment.init(MixinEnvironment.Phase.DEFAULT);
         var env = MixinEnvironment.getDefaultEnvironment().setSide(MixinEnvironment.Side.CLIENT);
@@ -80,6 +84,10 @@ public class ShadowMixinCheck {
             }
             byte[] result = transformer.transformClassBytes(name, name, original);
             if (Arrays.equals(original, result)) throw new AssertionError("Target was not transformed: " + name);
+            if (name.equals("net.minecraft.client.renderer.LevelRenderer")) {
+                var node = new ClassNode(); new ClassReader(result).accept(node, 0);
+                verifyBeaconAnchor(node, 23, args[0].equals("named") ? "entityGlintDirect" : null);
+            }
             if (name.equals("net.irisshaders.iris.gl.shader.StandardMacros")) {
                 var node = new ClassNode(); new ClassReader(result).accept(node, 0);
                 var published = new HashSet<String>();
@@ -95,5 +103,30 @@ public class ShadowMixinCheck {
             transformed++;
         }
         System.out.println("OFFLINE_MIXIN_PASS mode=" + args[0] + " targets=" + transformed);
+    }
+
+    static void verifyBeaconAnchor(ClassNode node, int expectedBatch, String expectedRenderType) {
+        int count = 0;
+        for (var method : node.methods) {
+            int batch = -1;
+            String renderType = null;
+            for (var insn : method.instructions) {
+                if (!(insn instanceof MethodInsnNode call)) continue;
+                if (call.owner.equals("net/minecraft/client/renderer/MultiBufferSource$BufferSource")
+                        && call.desc.equals("(Lnet/minecraft/client/renderer/RenderType;)V")) {
+                    batch++;
+                    renderType = insn.getPrevious() instanceof MethodInsnNode select ? select.name : null;
+                }
+                if (call.owner.equals(node.name) && call.name.endsWith("$late")) {
+                    count++;
+                    if ((expectedBatch >= 0 && batch != expectedBatch)
+                            || (expectedRenderType != null && !expectedRenderType.equals(renderType))) {
+                        throw new AssertionError("Late Beacon call follows the wrong batch: #" + batch + " / " + renderType);
+                    }
+                }
+            }
+        }
+        if (count != 1) throw new AssertionError("Expected one late Beacon call, got " + count);
+        System.out.println("BEACON_ANCHOR_PASS after " + (expectedRenderType == null ? "batch #" + expectedBatch : expectedRenderType));
     }
 }

@@ -23,7 +23,6 @@ import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
@@ -41,8 +40,6 @@ import net.minecraft.world.level.material.FluidState;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.MemoryUtil;
 
-//? if forge
-import net.minecraftforge.registries.ForgeRegistries;
 
 import java.lang.invoke.VarHandle;
 import java.util.*;
@@ -990,18 +987,7 @@ public class ModelFactory {
     }
 
     private static BlockColor getColourProvider(Block block) {
-        return Minecraft.getInstance().getBlockColors().blockColors.
-        //? if fabric {
-        byId(BuiltInRegistries.BLOCK.getId(block));
-        //?} else {
-        get(
-        //? if forge {
-            ForgeRegistries.BLOCKS.getDelegateOrThrow(block)
-        //?} else {
-            block
-        //?}
-        );
-        //?}
+        return ModelAccess.colourProvider(block);
     }
 
     //TODO: add a method to detect biome dependent colours (can do by detecting if getColor is ever called)

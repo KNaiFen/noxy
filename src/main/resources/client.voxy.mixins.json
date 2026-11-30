@@ -1,16 +1,12 @@
 {
   "required": true,
   "minVersion": "0.8.5",
+//? if forge
   "refmap": "voxy.refmap.json",
   "package": "me.cortex.voxy.client.mixin",
   "plugin": "me.cortex.voxy.client.mixin.ClientVoxyMixinPlugin",
   "compatibilityLevel": "JAVA_17",
   "client": [
-//? if fabric {
-    "flashback.MixinFlashbackMeta",
-    "flashback.MixinFlashbackRecorder",
-//? }
-
     "iris.CustomUniformsAccessor",
     "iris.IrisRenderingPipelineAccessor",
     "iris.MixinIris",
@@ -22,12 +18,10 @@
     "iris.MixinProgramSet",
     "iris.MixinShaderPackSourceNames",
     "iris.MixinStandardMacros",
-//? if forge {
     "sr.MixinDepthUniform",
     "sr.MixinDepthState",
     "sr.MixinDepthDispatch",
     "sr.MixinDepthConstants",
-//? }
     // "minecraft.MixinBlockableEventLoop",
     "minecraft.MixinClientChunkCache",
 //? if 1.20.1
@@ -65,12 +59,10 @@
     // "sodium.MixinDefaultChunkRenderer",
     // "sodium.MixinRenderRegionManager",
     "sodium.MixinRenderSectionManager",
-//? if forge {
     "sodium.MixinSectionBounds$Graph",
     "sodium.MixinSectionBounds$Task",
     "sodium.MixinSectionBounds$Info",
     "sodium.MixinSectionBounds$Section",
-//? }
     "sodium.MixinSodiumWorldRenderer"
   ],
   "injectors": {

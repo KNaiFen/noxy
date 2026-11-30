@@ -31,15 +31,14 @@ public class BiomeUploadBatchCheck {
     public static void main(String[] args)throws Exception {
         var uf=field(Unsafe.class,"theUnsafe");u=(Unsafe)uf.get(null);
         net.minecraft.SharedConstants.tryDetectVersion();field(net.minecraft.server.Bootstrap.class,"isBootstrapped").setBoolean(null,true);BuiltInRegistries.bootStrap();
-        Object modLoader=u.allocateInstance(net.minecraftforge.fml.ModLoader.class);
-        var mf=field(net.minecraftforge.fml.ModLoader.class,"INSTANCE");u.putObject(u.staticFieldBase(mf),u.staticFieldOffset(mf),modLoader);
+        if (!RunRegression.neoForge()) RunRegression.initForgeModLoader(u);
         var registry=new MappedRegistry<Biome>(Registries.BIOME,com.mojang.serialization.Lifecycle.stable());
         int[] colours={0x112233,0x223344,0x334455,0x445566,0x556677};
         for(int i=0;i<colours.length;i++){
             var biome=new Biome.BiomeBuilder().hasPrecipitation(true).temperature(.5f).downfall(.5f)
                 .specialEffects(new BiomeSpecialEffects.Builder().fogColor(0).waterColor(colours[i]).waterFogColor(0).skyColor(0).build())
                 .mobSpawnSettings(MobSpawnSettings.EMPTY).generationSettings(BiomeGenerationSettings.EMPTY).build();
-            registry.register(ResourceKey.create(Registries.BIOME,new ResourceLocation("offline","biome"+i)),biome,com.mojang.serialization.Lifecycle.stable());
+            Registry.register(registry, "offline:biome"+i, biome);
         }
         var level=(Level)u.allocateInstance(Level.class);level.access=new RegistryAccess.ImmutableRegistryAccess(List.of(registry)).freeze();
         var mc=(Minecraft)u.allocateInstance(Minecraft.class);

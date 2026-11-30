@@ -26,14 +26,13 @@ public class ClientVoxyMixinPlugin implements IMixinConfigPlugin {
         if (VoxyCommon.getPlatformUtil().isModLoaded("voxy_sr")) {
             throw new IllegalStateException("Noxy includes Voxy SR depth and shader reload support. Remove the standalone Voxy SR mod to avoid duplicate depth and rendering hooks.");
         }
-        //? if forge {
         if (irisInstalled) FullDepth.initialize();
-        //? }
     }
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (mixinClassName.startsWith("me.cortex.voxy.client.mixin.sr.")) return FullDepth.available();
+        if (mixinClassName.startsWith("me.cortex.voxy.client.mixin.nvidium.")) return nvidiumInstalled;
         return !mixinClassName.startsWith("me.cortex.voxy.client.mixin.iris.") || irisInstalled;
     }
 

@@ -70,68 +70,26 @@ repositories {
         url = uri("https://artifex.soh.gg/maven/m3t4f1v3/bp-voxy-packages/")
     }
 
-    if (prop("useRubyOnly").toBoolean()) {
-        exclusiveContent {
-            forRepository {
-                maven {
-                    name = "Modrinth"
-                    url = uri("https://api.modrinth.com/maven")
+    exclusiveContent {
+        forRepository { maven("https://api.modrinth.com/maven") { name = "Modrinth" } }
+        filter { includeGroup("maven.modrinth") }
+    }
+    exclusiveContent {
+        forRepository { maven("https://maven.caffeinemc.net/releases") { name = "CaffeineMC" } }
+        filter { includeGroup("net.caffeinemc") }
+    }
+    exclusiveContent {
+        forRepository {
+            ivy {
+                name = "github"
+                url = uri("https://github.com/")
+                patternLayout {
+                    artifact("/[organisation]/[module]/releases/download/[revision]/[module]-[revision]-[classifier].[ext]")
                 }
-            }
-            filter {
-                includeGroup("maven.modrinth")
+                metadataSources { artifact() }
             }
         }
-
-        // exclusiveContent {
-        //     forRepository {
-        //         maven {
-        //             name = "CurseForge"
-        //             url = uri("https://cursemaven.com")
-        //         }
-        //     }
-        //     filter {
-        //         includeGroup("curse.maven")
-        //     }
-        // }
-
-        maven {
-            url = uri("https://maven.shedaniel.me/")
-        }
-
-        maven {
-            url = uri("https://maven.terraformersmc.com/releases/")
-        }
-
-        maven {
-            name = "CaffeineMC"
-            url = uri("https://maven.caffeinemc.net/releases") // or /snapshots
-        }
-
-        exclusiveContent {
-            forRepository {
-                ivy {
-                    name = "github"
-                    url = uri("https://github.com/")
-
-                    patternLayout {
-                        artifact("/[organisation]/[module]/releases/download/[revision]/[module]-[revision]-[classifier].[ext]")
-                    }
-
-                    metadataSources {
-                        artifact()
-                    }
-                }
-            }
-
-            filter {
-                includeModuleByRegex("[^\\.]+", "nvidium")
-            }
-        }
-        maven {
-            name = "Sinytra"
-            url = uri("https://maven.su5ed.dev/releases")
-        }
+        filter { includeModule("drouarb", "nvidium") }
     }
 }
 
@@ -139,7 +97,6 @@ extensions.configure<StonecutterBuildExtension> {
     constants {
         match(
             stonecutterLoaderName,
-            "fabric",   // != "loader" -> false
             "neoforge", // == "loader" -> true
             "forge",    // != "loader" -> false
         )
@@ -150,7 +107,7 @@ extensions.configure<StonecutterBuildExtension> {
 // Stonecutter into build/generated/stonecutter/main/java; per-version and per-loader
 // sources are added via `sourceJavaDir` / `additionalSourceJavaDirs` (see below) or the
 // loader buildscripts. Textual API differences between versions are handled by
-// Stonecutter's `replacements.string(...)` DSL configured in settings.gradle.kts.
+// Stonecutter's `replacements.string(...)` DSL configured in stonecutter.gradle.kts.
 
 tasks.withType<Copy>().matching { it.name == "processResources" }.configureEach {
     val commit = try {
@@ -178,8 +135,11 @@ tasks.withType<Copy>().matching { it.name == "processResources" }.configureEach 
     )
     inputs.property("modVersion",modVersion)
 
-    filesMatching(listOf("fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml")) {
+    filesMatching(listOf("META-INF/neoforge.mods.toml", "META-INF/mods.toml")) {
         expand(props)
+    }
+    filesMatching("*.voxy.mixins.json") {
+        filter { line -> line.takeUnless { it.trimStart().startsWith("//") } }
     }
 }
 

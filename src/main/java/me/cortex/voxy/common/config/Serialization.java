@@ -113,11 +113,8 @@ public class Serialization {
             if (clzName.contains("mixin")) {
                 continue;//Dont want to load mixins
             }
-            if (clzName.contains("ModMenuIntegration")) {
-                continue;//Dont want to modmenu incase it doesnt exist
-            }
             if (clzName.contains("VoxyConfigScreenPages")) {
-                continue;//Dont want to modmenu incase it doesnt exist
+                continue;
             }
             if (clzName.endsWith("VoxyConfig")) {
                 continue;//Special case to prevent recursive loading pain

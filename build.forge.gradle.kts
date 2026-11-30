@@ -46,7 +46,7 @@ if (project.name.startsWith("1.20.1")) {
     }
 }
 
-// Additional dependency versions (shared with fabric build)
+// Shared storage library versions
 val rocksdbVersion: String by extra
 val lz4Version: String by extra
 
@@ -84,31 +84,14 @@ dependencies {
     modCompileOnly("${nvidiumMaven}:nvidium:${prop("deps.nvidium")}")
 
 
-    // modCompileOnly("org.sinytra:Connector:1.0.0-beta.48+1.20.1")
-    // modRuntimeOnly("maven.modrinth:connector-extras:1.11.2+1.20.1")
-    modCompileOnly("maven.local:modmenu-bridge:1.11.2+1.20.1")
-    // val modmenuVer = prop("deps.modmenu")
-    // modCompileOnly("maven.modrinth:modmenu:$modmenuVer")
-
     runtimeOnly("io.github.douira:glsl-transformer:2.0.1")
     runtimeOnly("org.anarres:jcpp:1.4.14")
 
-    val sodiumExtraFabric = prop("deps.sodium.extra")
-    modCompileOnly("maven.modrinth:sodium-extra:$sodiumExtraFabric")
-
-    val chunkyFabric = prop("deps.chunky")
-    modCompileOnly("maven.modrinth:Chunky:$chunkyFabric")
-    modRuntimeOnly("maven.modrinth:Chunky:$chunkyFabric")
-
-    val sparkFabric = prop("deps.spark")
-    modRuntimeOnly("maven.modrinth:spark:$sparkFabric")
-
-    val fabricPerms = prop("deps.fabric.permissions")
-    modRuntimeOnly("maven.modrinth:fabric-permissions-api:$fabricPerms")
-
-    val viveFabric = prop("deps.vivecraft")
-    modCompileOnly("maven.modrinth:vivecraft:$viveFabric")
-    modCompileOnly("maven.modrinth:flashback:${prop("deps.flashback")}")
+    val chunky = prop("deps.chunky")
+    modCompileOnly("maven.modrinth:Chunky:$chunky")
+    modRuntimeOnly("maven.modrinth:Chunky:$chunky")
+    modRuntimeOnly("maven.modrinth:spark:${prop("deps.spark")}")
+    modCompileOnly("maven.modrinth:vivecraft:${prop("deps.vivecraft")}")
 
     implementation(platform("org.lwjgl:lwjgl-bom:$lwjglVersion"))
     implementation("org.lwjgl:lwjgl")

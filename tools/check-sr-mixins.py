@@ -48,6 +48,7 @@ def run(argv, name):
 
 
 run([JAVA / 'javac.exe', '-encoding', 'UTF-8', '-proc:none', '-cp', cp, '-d', OUT,
+     ROOT / 'tools/render-checks/RunRegression.java',
      ROOT / 'tools/render-checks/ShadowMixinCheck.java', ROOT / 'tools/render-checks/RemapDependency.java',
      ROOT / 'tools/render-checks/SrIntegrationCheck.java'], 'compile')
 for mode in ['default', 'missing-sr', 'missing-iris', 'incompatible', 'duplicate', 'migration', 'named']:

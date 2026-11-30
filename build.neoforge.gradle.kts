@@ -13,8 +13,6 @@ extra["additionalSourceJavaDirs"] = listOf(
 plugins {
     id("net.neoforged.moddev") version "2.0.141"
     id("me.modmuss50.mod-publish-plugin") version "2.0.0-beta.1"
-    id("dev.kikugie.fletching-table.neoforge") version "0.1.0-alpha.23"
-    id("org.sinytra.adapter.userdev") version "1.2.1-SNAPSHOT"
 }
 
 apply(from = rootProject.file("build.common.gradle.kts"))
@@ -35,41 +33,30 @@ val shadedDependencies = configurations.create("shadedDependencies") {
 }
 
 dependencies {
-    // annotationProcessor("net.fabricmc:sponge-mixin:0.17.2+mixin.0.8.7")
-
     // Compile against the flat caffeinemc maven jars (api + impl surface); run against the
     // complete Modrinth distribution jar (bundles sodium's core, e.g. Workarounds).
     val sodiumNeoVer = prop("deps.sodium")
-    implementation("net.caffeinemc:sodium-neoforge-mod:$sodiumNeoVer")
-    implementation("net.caffeinemc:sodium-neoforge-api:$sodiumNeoVer")
-    implementation("net.caffeinemc:sodium-neoforge:$sodiumNeoVer")
+    compileOnly("net.caffeinemc:sodium-neoforge-mod:$sodiumNeoVer") { isTransitive = false }
+    compileOnly("net.caffeinemc:sodium-neoforge-api:$sodiumNeoVer") { isTransitive = false }
+    compileOnly("net.caffeinemc:sodium-neoforge:$sodiumNeoVer") { isTransitive = false }
+    runtimeOnly("maven.modrinth:sodium:${prop("deps.sodium.runtime")}")
 
     val lithiumNeo = prop("deps.lithium")
-    implementation("maven.modrinth:lithium:$lithiumNeo")
+    compileOnly("maven.modrinth:lithium:$lithiumNeo")
 
     compileOnly("drouarb:nvidium:${prop("deps.nvidium")}")
 
     val irisNeo = prop("deps.iris")
     compileOnly("maven.modrinth:iris:$irisNeo")
-
-    compileOnly("maven.local:modmenu-bridge:1.12.1+1.21.1")
-
-    runtimeOnly("io.github.douira:glsl-transformer:2.0.1")
-    runtimeOnly("org.anarres:jcpp:1.4.14")
-
-    val sodiumExtraNeo = prop("deps.sodium.extra")
-    compileOnly("maven.modrinth:sodium-extra:$sodiumExtraNeo")
+    runtimeOnly("maven.modrinth:iris:$irisNeo")
+    compileOnly(files(providers.gradleProperty("srJar").orElse(rootProject.file("../.upstream/superresolution-api/superresolution-1.21.1-neoforge.jar").absolutePath)))
 
     val chunkyNeo = prop("deps.chunky")
     compileOnly("maven.modrinth:Chunky:$chunkyNeo")
     runtimeOnly("maven.modrinth:Chunky:$chunkyNeo")
 
-    val sparkNeo = prop("deps.spark")
-    runtimeOnly("maven.modrinth:spark:$sparkNeo")
-
     val viveNeo = prop("deps.vivecraft")
     compileOnly("maven.modrinth:vivecraft:$viveNeo")
-    compileOnly("maven.modrinth:flashback:${prop("deps.flashback")}")
 
     implementation(platform("org.lwjgl:lwjgl-bom:$lwjglVersion"))
     implementation("org.lwjgl:lwjgl")
@@ -106,10 +93,26 @@ afterEvaluate {
     ).forEach { dependencies.add("additionalRuntimeClasspath", it) }
 }
 
-fletchingTable {
-    accessConverter.register(sourceSets.main) {
-        add(sc.process(rootProject.file("src/main/resources/voxy.accesswidener"), "build/processed.accesswidener").path)
+afterEvaluate {
+    sourceSets.named("main") {
+        java.setSrcDirs(listOf(
+            layout.buildDirectory.dir("generated/stonecutter/main/java"),
+            rootProject.file("src/neoforge/java"),
+            rootProject.file("versions/$minecraftVersion/src/java"),
+        ))
+        resources.setSrcDirs(listOf(
+            layout.buildDirectory.dir("generated/stonecutter/main/resources"),
+            file("src/main/resources"),
+        ))
     }
+}
+
+tasks.matching { it.name in listOf("compileJava", "processResources", "sourcesJar") }.configureEach {
+    dependsOn("stonecutterGenerate")
+}
+
+tasks.named<ProcessResources>("processResources") {
+    exclude("voxy.accesswidener")
 }
 
 neoForge {

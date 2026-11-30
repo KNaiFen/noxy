@@ -15,11 +15,15 @@ with zipfile.ZipFile(extras) as z:(OUT/'mixinextras.jar').write_bytes(z.read('ME
 paths.insert(0,str(OUT/'mixinextras.jar'))
 cp=os.pathsep.join([str(OUT),*paths])
 mixins=['iris.MixinProgramSet','iris.MixinIrisRenderingPipeline','iris.MixinIris','iris.MixinStandardMacros',
-        'sodium.AccessorSodiumWorldRenderer','sodium.AccessorRenderSectionManager','sodium.MixinRenderSectionManager','iris.MixinIrisSamplers']
+        'sodium.AccessorSodiumWorldRenderer','sodium.AccessorRenderSectionManager','sodium.MixinRenderSectionManager','iris.MixinIrisSamplers',
+        'minecraft.MixinBeaconFrame','minecraft.MixinBeaconChunk','minecraft.MixinBeaconChanges',
+        'minecraft.MixinBeaconObservation','minecraft.MixinBeaconOwnership']
 targets=['net.irisshaders.iris.shaderpack.programs.ProgramSet','net.irisshaders.iris.pipeline.IrisRenderingPipeline',
          'net.irisshaders.iris.Iris','net.irisshaders.iris.gl.shader.StandardMacros',
          'me.jellysquid.mods.sodium.client.render.SodiumWorldRenderer','me.jellysquid.mods.sodium.client.render.chunk.RenderSectionManager',
-         'net.irisshaders.iris.samplers.IrisSamplers']
+         'net.irisshaders.iris.samplers.IrisSamplers','net.minecraft.client.renderer.LevelRenderer',
+         'net.minecraft.client.multiplayer.ClientChunkCache','net.minecraft.client.multiplayer.ClientLevel',
+         'net.minecraft.world.level.block.entity.BeaconBlockEntity','net.minecraft.client.renderer.blockentity.BeaconRenderer']
 (OUT/'offline.mixins.json').write_text(json.dumps({'required':True,'minVersion':'0.8.5','package':'me.cortex.voxy.client.mixin',
     'compatibilityLevel':'JAVA_17','refmap':'voxy.refmap.json','client':mixins,'injectors':{'defaultRequire':1}}))
 (OUT/'targets.txt').write_text('\n'.join(targets))
@@ -30,7 +34,7 @@ def run(argv,name):
         print((OUT/(name+'.log')).read_text(encoding='utf-8',errors='replace'))
         raise SystemExit(r.returncode)
     print('PASS '+name,flush=True)
-run([JAVA/'javac.exe','-proc:none','-cp',cp,'-d',OUT,ROOT/'tools/render-checks/ShadowMixinCheck.java',ROOT/'tools/render-checks/RemapDependency.java'],'compile')
+run([JAVA/'javac.exe','-proc:none','-cp',cp,'-d',OUT,ROOT/'tools/render-checks/RunRegression.java',ROOT/'tools/render-checks/ShadowMixinCheck.java',ROOT/'tools/render-checks/RemapDependency.java'],'compile')
 run([JAVA/'java.exe','-cp',cp,'ShadowMixinCheck','named',OUT/'targets.txt',OUT/'named'],'named-forge085')
 reverse=[]
 for line in (BUILD/'moddev/artifacts/intermediateToNamed.srg').read_text().splitlines():

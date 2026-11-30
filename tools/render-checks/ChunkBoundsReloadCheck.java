@@ -2,8 +2,6 @@ import java.lang.reflect.*;
 import java.util.List;
 import it.unimi.dsi.fastutil.longs.*;
 import me.cortex.voxy.client.core.rendering.ChunkBoundRenderer;
-import me.cortex.voxy.client.core.rendering.ISectionBounds;
-import me.jellysquid.mods.sodium.client.render.chunk.RenderSection;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -19,12 +17,6 @@ public class ChunkBoundsReloadCheck {
         @Override public LevelChunk getChunk(int x,int z){throw new AssertionError("Bounds must use the accepted worker result, never rescan the live world");}
         @Override public int getMinBuildHeight(){return 0;}
     }
-    public static class BuiltSection extends RenderSection implements ISectionBounds {
-        boolean opaque=true;
-        BuiltSection(){super(null,1,0,2);}
-        public boolean voxy$isFullyOpaque(){return opaque;}
-        public void voxy$setFullyOpaque(boolean value){opaque=value;}
-    }
     static ChunkBoundRenderer renderer()throws Exception {
         var r=(ChunkBoundRenderer)U.allocateInstance(ChunkBoundRenderer.class);
         for(String name:List.of("addQueue","remQueue","solidSections"))field(ChunkBoundRenderer.class,name).set(r,new LongOpenHashSet());
@@ -34,7 +26,9 @@ public class ChunkBoundsReloadCheck {
     public static void main(String[] args)throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();field(net.minecraft.server.Bootstrap.class,"isBootstrapped").setBoolean(null,true);net.minecraft.core.registries.BuiltInRegistries.bootStrap();
         var level=(Level)U.allocateInstance(Level.class);
-        var section=new BuiltSection();field(RenderSection.class,"built").setBoolean(section,true);field(RenderSection.class,"flags").setInt(section,1);
+        var section=new SodiumSection();
+        var sectionType=SodiumSection.class.getSuperclass();
+        field(sectionType,"built").setBoolean(section,true);field(sectionType,"flags").setInt(section,1);
         long pos=SectionPos.asLong(1,0,2);
         var old=renderer();old.restoreSections(level,List.of(section));
         if(old.getSectionRevision()!=1)throw new AssertionError("Initial mask revision");
@@ -47,9 +41,9 @@ public class ChunkBoundsReloadCheck {
         if(!set(restored,"remQueue").contains(pos)||set(restored,"solidSections").contains(pos))throw new AssertionError("Nonempty partial section not removed");
         set(restored,"remQueue").clear();section.opaque=true;restored.updateSection(level,section);
         if(!set(restored,"addQueue").contains(pos))throw new AssertionError("Nonempty solid section not restored");
-        field(RenderSection.class,"built").setBoolean(section,false);restored.updateSection(level,section);
+        field(sectionType,"built").setBoolean(section,false);restored.updateSection(level,section);
         if(!set(restored,"addQueue").isEmpty()||!set(restored,"solidSections").isEmpty())throw new AssertionError("Unloaded section retained");
-        field(RenderSection.class,"built").setBoolean(section,true);section.opaque=false;
+        field(sectionType,"built").setBoolean(section,true);section.opaque=false;
         restored.restoreSections(level,List.of(section));if(!set(restored,"solidSections").isEmpty())throw new AssertionError("Partial terrain restored as solid");
         section.opaque=true;restored.restoreSections(level,List.of(section));restored.reset();
         if(restored.getSectionRevision()!=8)throw new AssertionError("Reset did not invalidate shadow mask");
