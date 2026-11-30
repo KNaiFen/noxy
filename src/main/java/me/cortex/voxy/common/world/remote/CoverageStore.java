@@ -113,7 +113,7 @@ public final class CoverageStore {
         database=openDatabase(path.resolveSibling(path.getFileName()+".rocksdb"));
     }
     public synchronized void height(int min,int max){if(minY!=min||maxY!=max){directories.clear();for(var p:lru.values())p.directory=null;}minY=min;maxY=max;}
-    public synchronized void remote(int min,int max,int memoryMiB){height(min,max);maxPages=Math.max(8,(int)(memoryMiB*1048576L/430000));remote=true;}
+    public synchronized void remote(int min,int max,int memoryMiB){height(min,max);maxPages=Math.max(8,(int)(memoryMiB*1048576L/430000));remote=true;trimTo(maxPages);}
     public synchronized void active(int x,int z,int r){centerX=x;centerZ=z;radius=r;}
     public synchronized Usage usage(){return new Usage(lru.size(),maxPages);}
     public boolean pressure(){return pressure;}
@@ -275,24 +275,11 @@ public final class CoverageStore {
     private Page page(int x,int y,int z){return page(x,y,z,false);}
     private Page page(int x,int y,int z,boolean meshLoad) {
         long id=pageKey(x,y,z);Page p=lru.get(id);if(p!=null)return p;
-        if(lru.size()>maxPages){
-            if(meshLoad)return null;
+        trimTo(maxPages-1);
+        if(lru.size()>=maxPages){
             pressure=true;
-        }
-        while(lru.size()==maxPages) {
-            var it=lru.entrySet().iterator();boolean removed=false;
-            while(it.hasNext()) {
-                var e=it.next();int px=nx(e.getKey())*32,pz=nz(e.getKey())*32;
-                long dx=Math.max(Math.max(px-centerX,centerX-(px+31)),0),dz=Math.max(Math.max(pz-centerZ,centerZ-(pz+31)),0);
-                if(remote&&dx*dx+dz*dz<=(long)radius*radius)continue;
-                if(changedPages.contains(e.getKey()))continue;
-                var next=new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>(pages);next.remove(e.getKey().longValue());pages=next;it.remove();removed=true;break;
-            }
-            if(!removed){
-                if(meshLoad){pressure=true;return null;}
-                // An accepted column may still be saving. Keep its page until the checkpoint can evict it.
-                pressure=true;break;
-            }
+            if(meshLoad)return null;
+            // An accepted column may still be saving. Keep its page until the checkpoint can evict it.
         }
         p=new Page();byte[] bytes=database.join().get(key(id));
         if(bytes!=null){var b=ByteBuffer.wrap(bytes);p.restricted=b.get()!=0;for(int i=0;i<32768;i++){p.minimum[i]=b.get();p.versions[i]=b.getLong();if(p.minimum[i]==5&&p.versions[i]!=0)p.minimum[i]=STALE_MISSING;}}
@@ -396,7 +383,7 @@ public final class CoverageStore {
         synchronized(this){
             if(checkpointRunning)return;
             for(long id:changedPages){var pending=pendingSaves.get(id);if(pending==null||pending.isEmpty())ready.put(id,lru.get(id).writeRevision);}
-            if(ready.isEmpty()){trimExcess();return;}
+            if(ready.isEmpty()){trimTo(maxPages);return;}
             checkpointRunning=true;
         }
         long checkpoint=RemoteLodDiagnostics.start();
@@ -428,20 +415,20 @@ public final class CoverageStore {
                 // A subsequent beginWrite must sync guard=1 before changing any voxels.
                 if(!batch.isEmpty())db.batch(batch);
                 for(long id:ready.keySet()){changedPages.remove(id);unsafePages.remove(id);pendingSaves.remove(id);directories.remove(id);}
-                trimExcess();
+                trimTo(maxPages);
             }
         }finally{
             RemoteLodDiagnostics.end(RemoteLodDiagnostics.Metric.CLIENT_COVERAGE_CHECKPOINT,checkpoint);
             synchronized(this){checkpointRunning=false;}
         }
     }
-    private void trimExcess(){
-        while(lru.size()>maxPages){
+    private void trimTo(int limit){
+        while(lru.size()>limit){
             var it=lru.entrySet().iterator();boolean removed=false;
             while(it.hasNext()){
                 var e=it.next();int px=nx(e.getKey())*32,pz=nz(e.getKey())*32;
                 long dx=Math.max(Math.max(px-centerX,centerX-(px+31)),0),dz=Math.max(Math.max(pz-centerZ,centerZ-(pz+31)),0);
-                if(remote&&dx*dx+dz*dz<=(long)radius*radius||changedPages.contains(e.getKey()))continue;
+                if(remote&&radius>=0&&dx*dx+dz*dz<=(long)radius*radius||changedPages.contains(e.getKey()))continue;
                 var next=new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>(pages);next.remove(e.getKey().longValue());pages=next;it.remove();removed=true;break;
             }
             if(!removed)break;

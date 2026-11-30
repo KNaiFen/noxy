@@ -60,8 +60,8 @@ public class ReadonlyCachingLayer extends StorageBackend {
 
     @Override
     public void flush() {
-        this.cache.close();
-        this.onMiss.close();
+        this.cache.flush();
+        this.onMiss.flush();
     }
 
     @Override

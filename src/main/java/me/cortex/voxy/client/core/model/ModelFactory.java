@@ -390,8 +390,9 @@ public class ModelFactory {
         boolean biomesChanged = false;
         while (biomeEntry != null) {
             var biomeRegistry = Minecraft.getInstance().level.registryAccess().registryOrThrow(Registries.BIOME);
-            var mcbiomeEntry = biomeRegistry.getOptional(ResourceLocation.parse(biomeEntry.biome));
-            if (!mcbiomeEntry.isPresent()) {
+            var biomeId = ResourceLocation.tryParse(biomeEntry.biome);
+            var mcbiomeEntry = biomeId == null ? Optional.<Biome>empty() : biomeRegistry.getOptional(biomeId);
+            if (mcbiomeEntry.isEmpty()) {
                 Logger.error("Could not find biome: " + biomeEntry.biome + " using default");
             }
             biomesChanged |= this.addBiome0(biomeEntry.id, mcbiomeEntry.orElse(DEFAULT_BIOME));

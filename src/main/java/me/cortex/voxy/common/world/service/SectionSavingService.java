@@ -36,11 +36,12 @@ public class SectionSavingService {
                 "Section saving service", () -> System.nanoTime() >= this.retryAfter);
     }
 
-    private void processJob() {
+    private RuntimeException processJob() {
         var task = this.saveQueue.pop();
         var section = task.section;
         section.assertNotFree();
         boolean saved = false;
+        RuntimeException finalFailure = null;
         try {
             if(task.engine.getCoverage()==null){
                 section.setNotDirty();
@@ -63,16 +64,18 @@ public class SectionSavingService {
             if (!this.closing) {
                 this.saveQueue.addFirst(task);
                 this.service.execute();
-                return; // Retain the queue flag and reference; updates coalesce into this entry.
+                return null; // Retain the queue flag and reference; updates coalesce into this entry.
             }
             // Shutdown has made its final attempt. Report the failure to the caller,
             // release RAM, and leave coverage unconfirmed rather than claiming a save.
             section.setNotDirty();
+            finalFailure = e;
         }
         section.exchangeIsInSaveQueue(false);
         this.outstanding.decrementAndGet();
         if(saved && section.shouldSave())task.engine.saveSection(section,true,false);
         section.release();
+        return finalFailure;
     }
 
     private void saveCovered(WorldEngine world,WorldSection section) {
@@ -156,8 +159,8 @@ public class SectionSavingService {
         RuntimeException failure = null;
         // Producers have stopped. One final attempt per retained entry, without backoff.
         while (!this.saveQueue.isEmpty()) {
-            this.processJob();
-            if(this.storageFailure != null)failure = this.storageFailure;
+            var attemptFailure = this.processJob();
+            if(failure == null)failure = attemptFailure;
         }
         if(failure != null)throw new IllegalStateException("Section storage remained unavailable at shutdown; unsaved data was not confirmed", failure);
     }

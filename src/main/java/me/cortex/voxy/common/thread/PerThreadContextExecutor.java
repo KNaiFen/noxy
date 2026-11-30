@@ -66,27 +66,26 @@ public class PerThreadContextExecutor extends TrackedObject {
     }
 
     boolean run() {
-        this.currentRunning.incrementAndGet();
-        if (!this.isLive) {
-            this.currentRunning.decrementAndGet();
-            this.exceptionHandler.accept(new IllegalStateException("Executor is in shutdown"));
-            return false;
+        synchronized (this) {
+            if (!this.isLive) return false;
+            this.currentRunning.incrementAndGet();
         }
-        var ctx = this.contexts.computeIfAbsent(THREAD_CTX.get(), this.contextFactory);
         try {
+            var ctx = this.contexts.computeIfAbsent(THREAD_CTX.get(), this.contextFactory);
             ctx.execute.run();
         } catch (Exception e) {
             this.exceptionHandler.accept(e);
+        } finally {
+            this.currentRunning.decrementAndGet();
         }
-        this.currentRunning.decrementAndGet();
         return true;
     }
 
     public void shutdown() {
-        if (!this.isLive) {
-            throw new IllegalStateException("Tried shutting down a executor twice");
+        synchronized (this) {
+            if (!this.isLive) throw new IllegalStateException("Tried shutting down a executor twice");
+            this.isLive = false;
         }
-        this.isLive = false;
         while (this.currentRunning.get() != 0) {
             Thread.onSpinWait();//TODO: maybe add a sleep or something
         }

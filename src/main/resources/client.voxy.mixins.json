@@ -36,6 +36,8 @@
     "minecraft.MixinClientLevel",
     "minecraft.MixinClientPacketListener",
     "minecraft.MixinDebugScreenOverlay",
+//? if 1.20.1
+    "minecraft.MixinF3Timing",
     "minecraft.MixinFogRenderer",
     "minecraft.MixinGameRenderer",
     // "minecraft.MixinGlDebug",

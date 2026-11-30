@@ -50,6 +50,9 @@ with tempfile.TemporaryDirectory(prefix='package-', dir=out) as temp:
                     inspect(nested)
 
     with ZipFile(options.jar) as archive:
+        neoforge = options.kind == 'noxy' and 'META-INF/neoforge.mods.toml' in archive.namelist()
+        if neoforge:
+            expected = {name for name in expected if 'jpountz' not in name}
         inspect(archive)
     assert natives == expected, (options.jar.name, natives, expected)
     print('PACKAGE_CONTENT_PASS', options.jar.name, options.jar.stat().st_size, sorted(natives), flush=True)
@@ -62,4 +65,4 @@ with tempfile.TemporaryDirectory(prefix='package-', dir=out) as temp:
         subprocess.run([options.javac, '-proc:none', '--release', '17', '-cp', cp, '-d', str(directory),
                         str(ROOT / 'tools/native-checks/NativeLibraryCheck.java')], check=True)
         subprocess.run([options.java, '-cp', str(directory) + os.pathsep + cp,
-                        'NativeLibraryCheck', str(directory), options.kind], cwd=directory, check=True)
+                        'NativeLibraryCheck', str(directory), 'noxy-neoforge' if neoforge else options.kind], cwd=directory, check=True)

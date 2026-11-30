@@ -27,9 +27,12 @@ public class LZ4Compressor implements StorageCompressor {
 
     @Override
     public MemoryBuffer decompress(MemoryBuffer saveData) {
+        if (saveData.size < Integer.BYTES) throw new IllegalArgumentException("Missing LZ4 output length");
+        int destLen = MemoryUtil.memGetInt(saveData.address);
         var res = SCRATCH.get().createUntrackedUnfreeableReference();
-        int size = this.decompressor.decompress(saveData.asByteBuffer(), 4, res.asByteBuffer(), 0, MemoryUtil.memGetInt(saveData.address));
-        return res.subSize(size);
+        if (destLen <= 0 || destLen > res.size) throw new IllegalArgumentException("Invalid LZ4 output length: " + destLen);
+        this.decompressor.decompress(saveData.asByteBuffer(), Integer.BYTES, res.asByteBuffer(), 0, destLen);
+        return res.subSize(destLen);
     }
 
     @Override

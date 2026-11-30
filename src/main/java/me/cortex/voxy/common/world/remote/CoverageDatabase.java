@@ -53,8 +53,20 @@ public final class CoverageDatabase implements AutoCloseable {
         }catch(RocksDBException e){throw new IllegalStateException("Coverage scan failed",e);}
     }
     public synchronized void close() {
-        sync();
-        try{db.closeE();}catch(RocksDBException e){throw new IllegalStateException("Coverage close failed",e);}
-        writes.close();options.close();cache.close();
+        try (var cache = this.cache; var options = this.options; var writes = this.writes) {
+            try {
+                sync();
+            } catch (RuntimeException | Error failure) {
+                try {
+                    db.closeE();
+                } catch (RocksDBException | RuntimeException | Error e) {
+                    if (e != failure) failure.addSuppressed(e);
+                }
+                throw failure;
+            }
+            db.closeE();
+        } catch (RocksDBException e) {
+            throw new IllegalStateException("Coverage close failed", e);
+        }
     }
 }

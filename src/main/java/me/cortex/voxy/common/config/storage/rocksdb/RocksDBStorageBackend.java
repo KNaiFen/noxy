@@ -227,14 +227,29 @@ public class RocksDBStorageBackend extends StorageBackend {
 
     @Override
     public void close() {
-        this.flush();
-        //this.db.cancelAllBackgroundWork(true);//Rocksdb does this automatically (afak)
-        this.closeList.forEach(AbstractImmutableNativeReference::close);
+        Throwable failure = null;
+        try {
+            this.flush();
+        } catch (RuntimeException | Error e) {
+            failure = e;
+        }
+        for (var handle : this.closeList) {
+            try {
+                handle.close();
+            } catch (RuntimeException | Error e) {
+                if (failure == null) failure = e;
+                else if (failure != e) failure.addSuppressed(e);
+            }
+        }
         try {
             this.db.closeE();
-        } catch (RocksDBException e) {
-            throw new RuntimeException(e);
+        } catch (RocksDBException | RuntimeException | Error e) {
+            if (failure == null) failure = e;
+            else if (failure != e) failure.addSuppressed(e);
         }
+        if (failure instanceof RuntimeException e) throw e;
+        if (failure instanceof Error e) throw e;
+        if (failure != null) throw new RuntimeException(failure);
     }
 
     private static byte[] intToBytes(int i) {

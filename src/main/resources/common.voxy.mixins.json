@@ -4,6 +4,7 @@
 //? if forge
   "refmap": "voxy.refmap.json",
   "package": "me.cortex.voxy.commonImpl.mixin",
+  "plugin": "me.cortex.voxy.commonImpl.mixin.CommonVoxyMixinPlugin",
   "compatibilityLevel": "JAVA_17",
   "injectors": {
     "defaultRequire": 1

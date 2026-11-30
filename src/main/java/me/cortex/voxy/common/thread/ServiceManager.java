@@ -51,6 +51,7 @@ public class ServiceManager {
         return this.createService(ctxFactory, weight, name, null);
     }
     public synchronized Service createService(Supplier<Pair<Runnable, Runnable>> ctxFactory, long weight, String name, BooleanSupplier limiter) {
+        if (this.isShutdown) throw new IllegalStateException("Service manager already shutdown");
         Service newService = new Service(ctxFactory, this, weight, name, limiter);
         var newServices = Arrays.copyOf(this.services, this.services.length+1);
         newServices[newServices.length-1] = newService;
@@ -118,28 +119,21 @@ public class ServiceManager {
                 //We failed to run the service, try again
                 continue;
             }
-            if (this.totalJobs.decrementAndGet() < 0) {
-                throw new IllegalStateException("Job count <0");
-            }
             break;
         }
         return 0;
     }
 
     public void shutdown() {
-        if (this.isShutdown) {
-            throw new IllegalStateException("Service manager already shutdown");
+        synchronized (this) {
+            if (this.isShutdown) throw new IllegalStateException("Service manager already shutdown");
+            for (var service : this.services) {
+                if (service.isLive()) throw new IllegalStateException("Service '" + service.name + "' was not in shutdown when manager shutdown");
+            }
+            this.isShutdown = true;
         }
-        this.isShutdown = true;
         while (this.services.length != 0) {
             Thread.yield();
-            synchronized (this) {
-                for (var s : this.services) {
-                    if (s.isLive()) {
-                        throw new IllegalStateException("Service '" + s.name + "' was not in shutdown when manager shutdown");
-                    }
-                }
-            }
         }
         while (this.totalJobs.get()!=0) {
             Thread.yield();
@@ -162,7 +156,7 @@ public class ServiceManager {
         this.services = newServices;
     }
 
-    void execute(Service service) {
+    void execute() {
         this.totalJobs.incrementAndGet();
         this.jobRelease.accept(1);
     }

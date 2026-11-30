@@ -14,7 +14,7 @@ public class WorldUpdater {
         var state=into.getCoverage();
         if(state==null){insertUpdate0(into,section);return;}
         synchronized(state){
-            if(me.cortex.voxy.common.world.remote.RemoteLodHooks.handles(into)&&!me.cortex.voxy.common.world.remote.RemoteLodWorld.background())return;
+            if((state.remote()||me.cortex.voxy.common.world.remote.RemoteLodHooks.handles(into))&&!me.cortex.voxy.common.world.remote.RemoteLodWorld.background())return;
             state.beginWrite(section.x,section.z,section.y,section.y+1);
             state.meshBegin(section.x,section.z,section.y,section.y+1);
             try{insertUpdate0(into,section);me.cortex.voxy.common.world.remote.RemoteLodWorld.afterFull(into,section);}
@@ -30,73 +30,62 @@ public class WorldUpdater {
         }
 
         if (!into.isLive) throw new IllegalStateException("World is not live");
-        boolean shouldCheckEmptiness = false;
         WorldSection previousSection = null;
-        for (int lvl = 0; lvl <= MAX_LOD_LAYER; lvl++) {
-            var worldSection = into.acquire(lvl, section.x >> (lvl + 1), section.y >> (lvl + 1), section.z >> (lvl + 1));
+        try {
+            for (int lvl = 0; lvl <= MAX_LOD_LAYER; lvl++) {
+                WorldSection worldSection = into.acquire(lvl, section.x >> (lvl + 1), section.y >> (lvl + 1), section.z >> (lvl + 1));
+                try {
+                    int emptinessStateChange = 0;
+                    //Propagate the child existence state of the previous iteration to this section
+                    if (previousSection != null) {
+                        var child = previousSection;
+                        previousSection = null;
+                        try {
+                            emptinessStateChange = worldSection.updateEmptyChildState(child);
+                        } finally {
+                            child.release();
+                        }
+                    }
 
-            int emptinessStateChange = 0;
-            //Propagate the child existence state of the previous iteration to this section
-            if (lvl != 0 && shouldCheckEmptiness) {
-                emptinessStateChange = worldSection.updateEmptyChildState(previousSection);
-                //We kept the previous section acquired, so we need to release it
-                previousSection.release();
-                previousSection = null;
-            }
-
-            long status = insertSectionLvlIntoWorld(section, worldSection);
-            boolean didStateChange = (status&1)==1;
-            int airCount = (int) ((status>>1)&0x1FFF);
+                    long status = insertSectionLvlIntoWorld(section, worldSection);
+                    boolean didStateChange = (status&1)==1;
+                    int airCount = (int) ((status>>1)&0x1FFF);
 
 
-            if (lvl == 0) {
-                int nonAirCountDelta = section.lvl0NonAirCount-(4096-airCount);
-                if (nonAirCountDelta != 0) {
-                    worldSection.addNonEmptyBlockCount(nonAirCountDelta);
-                    emptinessStateChange = worldSection.updateLvl0State() ? 2 : 0;
+                    if (lvl == 0) {
+                        int nonAirCountDelta = section.lvl0NonAirCount-(4096-airCount);
+                        if (nonAirCountDelta != 0) {
+                            worldSection.addNonEmptyBlockCount(nonAirCountDelta);
+                            emptinessStateChange = worldSection.updateLvl0State() ? 2 : 0;
+                        }
+                    }
+
+                    if (didStateChange||(emptinessStateChange!=0)) {
+                        int neighbors = 0;
+                        if (didStateChange) {
+                            neighbors |= ((section.y^(section.y-1))>>(lvl+1))==0?0:1<<0;
+                            neighbors |= ((section.y^(section.y+1))>>(lvl+1))==0?0:1<<1;
+                            neighbors |= ((section.x^(section.x-1))>>(lvl+1))==0?0:1<<2;
+                            neighbors |= ((section.x^(section.x+1))>>(lvl+1))==0?0:1<<3;
+                            neighbors |= ((section.z^(section.z-1))>>(lvl+1))==0?0:1<<4;
+                            neighbors |= ((section.z^(section.z+1))>>(lvl+1))==0?0:1<<5;
+                        }
+
+                        into.markDirty(worldSection, (didStateChange?UPDATE_TYPE_BLOCK_BIT:0)|(emptinessStateChange!=0?UPDATE_TYPE_CHILD_EXISTENCE_BIT:0), neighbors);
+                    }
+
+                    if (emptinessStateChange == 2) {
+                        previousSection = worldSection;
+                        worldSection = null;
+                    } else if (!didStateChange) {
+                        break;
+                    }
+                } finally {
+                    if (worldSection != null) worldSection.release();
                 }
             }
-
-            if (didStateChange||(emptinessStateChange!=0)) {
-                //TODO: somehow foward the neighbors that are facing the updated area, this allows forwarding to the dirty consumer
-                // which can decide wether to dispatch mesh rebuilds to the surounding sections
-                //Bitmask of neighboring sections
-                //Note, this may be zero (this is more likely to occure at higher lod levels) if it doesnt face any neighbors
-                int neighbors = 0;
-                if (didStateChange) {
-                    neighbors |= ((section.y^(section.y-1))>>(lvl+1))==0?0:1<<0;//Down
-                    neighbors |= ((section.y^(section.y+1))>>(lvl+1))==0?0:1<<1;//Up
-                    neighbors |= ((section.x^(section.x-1))>>(lvl+1))==0?0:1<<2;//-x
-                    neighbors |= ((section.x^(section.x+1))>>(lvl+1))==0?0:1<<3;//+x
-                    neighbors |= ((section.z^(section.z-1))>>(lvl+1))==0?0:1<<4;//-z
-                    neighbors |= ((section.z^(section.z+1))>>(lvl+1))==0?0:1<<5;//+z
-                }
-
-                into.markDirty(worldSection, (didStateChange?UPDATE_TYPE_BLOCK_BIT:0)|(emptinessStateChange!=0?UPDATE_TYPE_CHILD_EXISTENCE_BIT:0), neighbors);
-            }
-
-            //Need to release the section after using it
-            if (didStateChange||(emptinessStateChange==2)) {
-                if (emptinessStateChange==2) {
-                    //Major state emptiness change, bubble up
-                    shouldCheckEmptiness = true;
-                    //Dont release the section, it will be released on the next loop
-                    previousSection = worldSection;
-                } else {
-                    //Propagate up without state change
-                    shouldCheckEmptiness = false;
-                    previousSection = null;
-                    worldSection.release();
-                }
-            } else {
-                //If nothing changed just need to release, dont need to update parent mips
-                worldSection.release();
-                break;
-            }
-        }
-
-        if (previousSection != null) {
-            previousSection.release();
+        } finally {
+            if (previousSection != null) previousSection.release();
         }
     }
 

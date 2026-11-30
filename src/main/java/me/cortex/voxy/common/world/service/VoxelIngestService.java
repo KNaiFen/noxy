@@ -67,6 +67,8 @@ public class VoxelIngestService {
     private boolean enqueue(WorldEngine world,LevelChunkSection section,int x,int y,int z,DataLayer block,DataLayer sky,boolean finalUpdate){
         synchronized(this.pending){
             if(this.stopping)return false;
+            var coverage=world.getCoverage();
+            if(coverage!=null&&coverage.remote())return false;
             var key=new Key(world,x,y,z);var existing=this.pending.get(key);
             while(finalUpdate&&existing==null&&this.pending.size()>=MAX_PENDING&&!this.stopping){
                 // An unload has no later event to retry. Bound RAM by backpressuring
@@ -107,6 +109,8 @@ public class VoxelIngestService {
         if(engine.instanceIn!=null&&!engine.instanceIn.savingServiceRateLimiter.getAsBoolean())return false;
         var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
         if(remote!=null&&remote.handles(engine))return remote.ingestColumn(engine,chunk);
+        var coverage=engine.getCoverage();
+        if(coverage!=null&&coverage.remote())return false;
         if (!this.service.isLive()) {
             return false;
         }

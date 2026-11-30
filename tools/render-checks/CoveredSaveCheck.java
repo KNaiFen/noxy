@@ -36,6 +36,7 @@ public final class CoveredSaveCheck {
         var root=Files.createTempDirectory(Path.of("."),"covered-save-check-");var path=root.resolve("coverage");
         var u=(Unsafe)field(Unsafe.class,"theUnsafe").get(null);var world=(World)u.allocateInstance(World.class);
         world.sections=new HashMap<>();var storage=new Storage();field(WorldEngine.class,"storage").set(world,storage);
+        field(WorldEngine.class,"isLive").setBoolean(world,true);
         var manager=new ServiceManager(i->{});world.saving=new SectionSavingService(manager);
         var coverage=new CoverageStore(path);coverage.remote(0,1,64);world.setCoverage(coverage);
         var source=VoxelizedSection.createEmpty();source.setPosition(0,0,0);Arrays.fill(source.section,Mapper.AIR);
@@ -95,6 +96,16 @@ public final class CoveredSaveCheck {
             check(storage.saves==beforeDeferred+3,"shared parent writeback was not coalesced across responses");
             coverage.checkpoint(storage::flush);coverage.closeUnconfirmed();coverage=new CoverageStore(path);coverage.remote(0,1,64);world.setCoverage(coverage);
             check(coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(4,2)),"deferred writeback did not survive checkpoint/reopen");
+            var beforeOverwrite = world.publishes;
+            check(!RemoteLodHooks.handles(world), "fixture must have no active remote handler");
+            WorldUpdater.insertUpdate(world,source);
+            check(world.publishes == beforeOverwrite && coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(4,2)),
+                    "local update overwrote remote coverage while receiver was inactive");
+            for (int page=1;page<=12;page++) coverage.column(page*32,0,0,1);
+            coverage.remote(0,1,1);
+            check(coverage.usage().pages() == 8, "reduced coverage budget did not evict excess pages");
+            coverage.column(13*32,0,0,1);
+            check(coverage.usage().pages() == 8, "coverage page miss exceeded reduced budget");
             System.out.println("COVERED_SAVE_PASS initial AIR, unchanged revisions, section/coverage lock wait coalescing, coverage-only generation, concurrent light/occupancy writes, load state and checkpoint reopen");
         }finally{
             while(world.saving.getTaskCount()!=0)manager.tryRunAJob();world.saving.shutdown();for(var s:world.sections.values()){check(s.getRefCount()==1,"reference leak");s.release();}coverage.closeUnconfirmed();

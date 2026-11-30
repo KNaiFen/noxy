@@ -190,49 +190,52 @@ public class Mapper {
     }
 
     private StateEntry registerNewBlockState(BlockState state) {
+        StateEntry entry;
         this.blockLock.lock();
-        var entry = this.block2stateEntry.get(state);
-        if (entry != null) {
+        try {
+            entry = this.block2stateEntry.get(state);
+            if (entry != null) return entry;
+            entry = new StateEntry(this.blockId2stateEntry.size(), state);
+            byte[] serialized = entry.serialize();
+            ByteBuffer buffer = MemoryUtil.memAlloc(serialized.length);
+            try {
+                buffer.put(serialized);
+                buffer.rewind();
+                this.storage.putIdMapping(entry.id | (BLOCK_STATE_TYPE<<30), buffer);
+            } finally {
+                MemoryUtil.memFree(buffer);
+            }
+            this.blockId2stateEntry.add(entry);
+            this.block2stateEntry.put(state, entry);
+        } finally {
             this.blockLock.unlock();
-            return entry;
         }
-
-        entry = new StateEntry(this.blockId2stateEntry.size(), state);
-        this.blockId2stateEntry.add(entry);
-        this.block2stateEntry.put(state, entry);
-        this.blockLock.unlock();
-
-        byte[] serialized = entry.serialize();
-        ByteBuffer buffer = MemoryUtil.memAlloc(serialized.length);
-        buffer.put(serialized);
-        buffer.rewind();
-        this.storage.putIdMapping(entry.id | (BLOCK_STATE_TYPE<<30), buffer);
-        MemoryUtil.memFree(buffer);
-        //this.storage.flush();
 
         if (this.newStateCallback!=null)this.newStateCallback.accept(entry);
         return entry;
     }
 
     private BiomeEntry registerNewBiome(String biome) {
+        BiomeEntry entry;
         this.biomeLock.lock();
-        var entry = this.biome2biomeEntry.get(biome);
-        if (entry != null) {
+        try {
+            entry = this.biome2biomeEntry.get(biome);
+            if (entry != null) return entry;
+            entry = new BiomeEntry(this.biomeId2biomeEntry.size(), biome);
+            byte[] serialized = entry.serialize();
+            ByteBuffer buffer = MemoryUtil.memAlloc(serialized.length);
+            try {
+                buffer.put(serialized);
+                buffer.rewind();
+                this.storage.putIdMapping(entry.id | (BIOME_TYPE<<30), buffer);
+            } finally {
+                MemoryUtil.memFree(buffer);
+            }
+            this.biomeId2biomeEntry.add(entry);
+            this.biome2biomeEntry.put(biome, entry);
+        } finally {
             this.biomeLock.unlock();
-            return entry;
         }
-        entry = new BiomeEntry(this.biomeId2biomeEntry.size(), biome);
-        this.biomeId2biomeEntry.add(entry);
-        this.biome2biomeEntry.put(biome, entry);
-        this.biomeLock.unlock();
-
-        byte[] serialized = entry.serialize();
-        ByteBuffer buffer = MemoryUtil.memAlloc(serialized.length);
-        buffer.put(serialized);
-        buffer.rewind();
-        this.storage.putIdMapping(entry.id | (BIOME_TYPE<<30), buffer);
-        MemoryUtil.memFree(buffer);
-        //this.storage.flush();
 
         if (this.newBiomeCallback!=null)this.newBiomeCallback.accept(entry);
         return entry;

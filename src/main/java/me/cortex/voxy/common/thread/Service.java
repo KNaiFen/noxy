@@ -7,7 +7,6 @@ import java.util.concurrent.Semaphore;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.function.IntSupplier;
-import java.util.concurrent.atomic.AtomicInteger;
 
 public class Service {
     private final PerThreadContextExecutor executor;
@@ -17,16 +16,15 @@ public class Service {
     final BooleanSupplier limiter;
 
     private final Semaphore tasks = new Semaphore(0);
-    private volatile boolean isLive = true;
     private volatile boolean isStopping = false;
-    private final AtomicInteger runningJobs = new AtomicInteger();
+    private volatile int runningJobs;
     private IntSupplier concurrencyLimit = () -> 0;
 
     public void setConcurrencyLimit(IntSupplier limit) { this.concurrencyLimit = limit; }
 
     boolean canRun() {
         int limit = this.concurrencyLimit.getAsInt();
-        return (limit == 0 || this.runningJobs.get() < limit) && (this.limiter == null || this.limiter.getAsBoolean());
+        return (limit == 0 || this.runningJobs < limit) && (this.limiter == null || this.limiter.getAsBoolean());
     }
 
     Service(Supplier<Pair<Runnable, Runnable>> ctxSupplier, ServiceManager sm, long weight, String name, BooleanSupplier limiter) {
@@ -38,40 +36,33 @@ public class Service {
         this.executor = new PerThreadContextExecutor(ctxSupplier, e->sm.handleException(this, e));
     }
 
-    public void execute() {
+    public synchronized void execute() {
         if (this.isStopping) {
             Logger.error("Tried executing on a dead service");
             return;
         }
         this.tasks.release();
-        this.sm.execute(this);
+        this.sm.execute();
     }
 
     boolean runJob() {
-        if (this.isStopping||!this.isLive) {
-            return false;
-        }
-        int active;
-        do {
-            active = this.runningJobs.get();
+        synchronized (this) {
             int limit = this.concurrencyLimit.getAsInt();
-            if (limit != 0 && active >= limit) return false;
-        } while (!this.runningJobs.compareAndSet(active, active + 1));
+            if (this.isStopping || (limit != 0 && this.runningJobs >= limit) || !this.tasks.tryAcquire()) return false;
+            this.runningJobs++;
+        }
         try {
-            if (!this.tasks.tryAcquire()) {
-                return false;
-            }
-            if (!this.executor.run()) {
-                throw new IllegalStateException("Executor failed to run");
-            }
-            return true;
+            return this.executor.run();
         } finally {
-            this.runningJobs.decrementAndGet();
+            synchronized (this) {
+                this.sm.remJobs(1);
+                if (--this.runningJobs == 0) this.notifyAll();
+            }
         }
     }
 
     public boolean isLive() {
-        return this.isLive&&!this.isStopping;
+        return !this.isStopping;
     }
 
     public int numJobs() {
@@ -89,28 +80,33 @@ public class Service {
         }
     }
 
-    public int shutdown() {
-        if (this.isStopping) {
-            throw new IllegalStateException("Service not live");
+    public synchronized int shutdown() {
+        if (this.isStopping) throw new IllegalStateException("Service not live");
+        this.isStopping = true;
+        this.sm.removeService(this);
+        int remaining = this.drain();
+        boolean interrupted = false;
+        while (this.runningJobs != 0) {
+            try {
+                this.wait();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
         }
-        this.isStopping = true;//First mark the service as stopping
-        this.sm.removeService(this);//Remove the service this is so that new jobs are never executed
-        this.executor.shutdown();//Await shutdown of all running jobs
-        int remaining = this.tasks.drainPermits();//Drain the remaining tasks to 0
-        this.isLive = false;//Mark the service as dead
-        this.sm.remJobs(remaining);
+        if (interrupted) Thread.currentThread().interrupt();
+        this.executor.shutdown();
         return remaining;
     }
 
-    public boolean steal() {
-        if (!this.tasks.tryAcquire()) {
+    public synchronized boolean steal() {
+        if (this.isStopping || !this.tasks.tryAcquire()) {
             return false;
         }
         this.sm.remJobs(1);
         return true;
     }
 
-    public int drain() {
+    public synchronized int drain() {
         int tasks = this.tasks.drainPermits();
         if (tasks != 0) {
             this.sm.remJobs(tasks);

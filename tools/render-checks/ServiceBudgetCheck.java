@@ -35,6 +35,42 @@ public class ServiceBudgetCheck {
         while(service.numJobs()!=0) manager.tryRunAJob();
         if(completed.get()!=100) throw new AssertionError("Lost queued jobs");
         service.shutdown(); otherService.shutdown(); manager.shutdown(); pool.shutdown();
+
+        var failedManager = new ServiceManager(i -> {});
+        var broken = failedManager.createServiceNoCleanup(() -> { throw new AssertionError("context creation failure"); }, 1);
+        broken.execute();
+        try {
+            failedManager.tryRunAJob();
+            throw new AssertionError("Context creation failure lost");
+        } catch (AssertionError e) {
+            if (!"context creation failure".equals(e.getMessage())) throw e;
+        }
+        var stopped = new FutureTask<>(() -> { broken.shutdown(); failedManager.shutdown(); return null; });
+        Thread.ofPlatform().daemon().start(stopped);
+        stopped.get(5, TimeUnit.SECONDS);
+
+        var publishing = new CountDownLatch(1);
+        var finishPublish = new CountDownLatch(1);
+        var racingManager = new ServiceManager(i -> {
+            publishing.countDown();
+            try { if (!finishPublish.await(5, TimeUnit.SECONDS)) throw new AssertionError("Publish timeout"); }
+            catch (InterruptedException e) { throw new RuntimeException(e); }
+        });
+        var racing = racingManager.createServiceNoCleanup(() -> () -> {}, 1);
+        var submit = new FutureTask<>(racing::execute, null);
+        Thread.ofPlatform().daemon().start(submit);
+        if (!publishing.await(5, TimeUnit.SECONDS)) throw new AssertionError("No job published");
+        var stop = new FutureTask<>(() -> { int drained = racing.shutdown(); racingManager.shutdown(); return drained; });
+        var stopper = Thread.ofPlatform().daemon().start(stop);
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (stopper.getState() != Thread.State.BLOCKED && !stop.isDone() && System.nanoTime() < deadline) Thread.yield();
+            if (stop.isDone() || !racing.isLive()) throw new AssertionError("Shutdown raced past publication");
+        } finally {
+            finishPublish.countDown();
+        }
+        submit.get(5, TimeUnit.SECONDS);
+        if (stop.get(5, TimeUnit.SECONDS) != 1) throw new AssertionError("Pending job not drained");
         System.out.println("SERVICE_BUDGET_PASS concurrent cap, pressure pause, unrelated work, resume and shutdown");
     }
 }

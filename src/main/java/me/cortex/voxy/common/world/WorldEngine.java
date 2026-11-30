@@ -151,10 +151,14 @@ public class WorldEngine {
 
         this.thisTracker.free();
         try {this.mapper.close();} catch (Exception e) {Logger.error(e);}
-        try {this.storage.flush();} catch (Exception e) {Logger.error(e);}
+        boolean confirmed = true;
+        try {this.storage.flush();} catch (Exception e) {confirmed = false; Logger.error(e);}
         //Shutdown in this order to preserve as much data as possible
-        try {this.storage.close();} catch (Exception e) {Logger.error(e);}
-        if(this.coverage!=null)this.coverage.saveAfterWorldClosed();
+        try {this.storage.close();} catch (Exception e) {confirmed = false; Logger.error(e);}
+        if(this.coverage!=null) {
+            if (confirmed) this.coverage.saveAfterWorldClosed();
+            else this.coverage.closeUnconfirmed();
+        }
     }
 
     private static final long TIMEOUT_MILLIS = 10_000;//10 second timeout (is to long? or to short??)

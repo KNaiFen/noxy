@@ -1,5 +1,4 @@
 import com.google.gson.JsonParser;
-import me.cortex.voxy.client.mixin.ClientVoxyMixinPlugin;
 import me.cortex.voxy.common.platform.PlatformUtil;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import org.objectweb.asm.ClassReader;
@@ -8,6 +7,7 @@ import org.objectweb.asm.tree.*;
 import org.spongepowered.asm.launch.MixinBootstrap;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 import org.spongepowered.asm.mixin.Mixins;
+import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformerFactory;
 
 import java.io.InputStreamReader;
@@ -28,7 +28,9 @@ public final class NeoForgeMixinCheck {
         Files.createDirectories(config);
         Files.writeString(config.resolve("noxy-render.json"), "{\"features.fullDistanceDepth\":true}");
         var loaded = new HashSet<>(Set.of("iris", "sodium", "chunky", "super_resolution"));
-        if (!args[0].equals("standard")) loaded.add(args[0]);
+        boolean withoutChunky = args[0].equals("missing-chunky");
+        if (withoutChunky) loaded.remove("chunky");
+        else if (!args[0].equals("standard")) loaded.add(args[0]);
         var platform = VoxyCommon.class.getDeclaredField("PLATFORM_UTIL");
         platform.setAccessible(true);
         platform.set(null, Proxy.newProxyInstance(PlatformUtil.class.getClassLoader(), new Class[]{PlatformUtil.class},
@@ -45,7 +47,6 @@ public final class NeoForgeMixinCheck {
         MixinBootstrap.init();
         MixinEnvironment.init(MixinEnvironment.Phase.DEFAULT);
         var env = MixinEnvironment.getDefaultEnvironment().setSide(MixinEnvironment.Side.CLIENT);
-        var plugin = new ClientVoxyMixinPlugin();
         var targets = new TreeMap<String, Set<String>>();
         int selected = 0;
         for (String resource : Arrays.copyOfRange(args, 1, args.length)) {
@@ -54,28 +55,37 @@ public final class NeoForgeMixinCheck {
                 var json = JsonParser.parseReader(in).getAsJsonObject();
                 String pkg = json.get("package").getAsString();
                 var mixins = new ArrayList<String>();
+                IMixinConfigPlugin plugin = null;
                 for (String key : List.of("mixins", "client")) {
                     if (json.has(key)) json.getAsJsonArray(key).forEach(m -> mixins.add(m.getAsString()));
                 }
                 if (json.has("plugin")) {
+                    plugin = (IMixinConfigPlugin) Class.forName(json.get("plugin").getAsString()).getConstructor().newInstance();
                     plugin.onLoad(pkg);
-                    mixins.addAll(plugin.getMixins());
+                    var extra = plugin.getMixins();
+                    if (extra != null) mixins.addAll(extra);
                 }
                 for (String shortName : mixins) {
                     String name = pkg + "." + shortName;
-                    if (json.has("plugin") && !plugin.shouldApplyMixin("", name)) continue;
-                    selected++;
                     var mixin = service.getClassNode(name);
                     var annotation = mixin.invisibleAnnotations.stream()
                             .filter(a -> a.desc.equals("Lorg/spongepowered/asm/mixin/Mixin;")).findFirst().orElseThrow();
+                    boolean applies = false;
                     for (int i = 0; i < annotation.values.size(); i += 2) {
                         String key = (String) annotation.values.get(i);
                         if (!key.equals("value") && !key.equals("targets")) continue;
                         for (Object target : (List<?>) annotation.values.get(i + 1)) {
                             String className = target instanceof Type type ? type.getClassName() : target.toString().replace('/', '.');
+                            boolean accepted = plugin == null || plugin.shouldApplyMixin(className, name);
+                            if (shortName.startsWith("chunky.") && accepted == withoutChunky) {
+                                throw new AssertionError("Unexpected Chunky mixin selection in " + args[0]);
+                            }
+                            if (!accepted) continue;
+                            applies = true;
                             targets.computeIfAbsent(className, unused -> new TreeSet<>()).add(name);
                         }
                     }
+                    if (applies) selected++;
                 }
             }
         }

@@ -52,6 +52,8 @@ run([JAVA / 'javac.exe', '-encoding', 'UTF-8', '-proc:none', '-cp', cp([*paths, 
        ('RunRegression', 'ShadowMixinCheck', 'SrIntegrationCheck', 'NeoForgeMixinCheck')]], 'compile')
 run(java('NeoForgeMixinCheck', [*paths, SR], 'standard', *configs), 'all-mixins')
 run(java('NeoForgeMixinCheck', [*paths, SR], 'valkyrienskies', *configs), 'valkyrienskies-mixins')
+run(java('NeoForgeMixinCheck', [*[p for p in paths if not Path(p).name.lower().startswith('chunky')], SR],
+         'missing-chunky', *configs), 'missing-chunky-mixins')
 for mode in ('default', 'missing-sr', 'missing-iris', 'incompatible', 'duplicate', 'named'):
     entries = paths if mode == 'missing-sr' else [*paths, SR]
     if mode == 'missing-iris':

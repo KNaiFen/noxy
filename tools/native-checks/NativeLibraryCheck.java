@@ -16,14 +16,16 @@ public class NativeLibraryCheck {
                 if (!Arrays.equals(data, db.get(new byte[]{1}))) throw new AssertionError("RocksDB reopen");
             }
         }
-        if (args[1].equals("noxy")) {
-            var factoryClass = Class.forName("net.jpountz.lz4.LZ4Factory");
-            var factory = factoryClass.getMethod("nativeInstance").invoke(null);
-            var compressed = (byte[]) Class.forName("net.jpountz.lz4.LZ4Compressor").getMethod("compress", byte[].class)
-                    .invoke(factoryClass.getMethod("fastCompressor").invoke(factory), (Object) data);
-            var restored = (byte[]) Class.forName("net.jpountz.lz4.LZ4FastDecompressor").getMethod("decompress", byte[].class, int.class)
-                    .invoke(factoryClass.getMethod("fastDecompressor").invoke(factory), compressed, data.length);
-            if (!Arrays.equals(data, restored)) throw new AssertionError("LZ4 round trip");
+        if (args[1].startsWith("noxy")) {
+            if (args[1].equals("noxy")) {
+                var factoryClass = Class.forName("net.jpountz.lz4.LZ4Factory");
+                var factory = factoryClass.getMethod("nativeInstance").invoke(null);
+                var compressed = (byte[]) Class.forName("net.jpountz.lz4.LZ4Compressor").getMethod("compress", byte[].class)
+                        .invoke(factoryClass.getMethod("fastCompressor").invoke(factory), (Object) data);
+                var restored = (byte[]) Class.forName("net.jpountz.lz4.LZ4FastDecompressor").getMethod("decompress", byte[].class, int.class)
+                        .invoke(factoryClass.getMethod("fastDecompressor").invoke(factory), compressed, data.length);
+                if (!Arrays.equals(data, restored)) throw new AssertionError("LZ4 round trip");
+            }
             var zstd = Class.forName("org.lwjgl.util.zstd.Zstd");
             var input = ByteBuffer.allocateDirect(data.length).put(data).flip();
             var output = ByteBuffer.allocateDirect(data.length * 2);
@@ -33,6 +35,7 @@ public class NativeLibraryCheck {
             var decoded = ByteBuffer.allocateDirect(data.length);
             long length = (long) zstd.getMethod("ZSTD_decompress", ByteBuffer.class, ByteBuffer.class).invoke(null, decoded, output);
             if (length != data.length) throw new AssertionError("Zstd decompression");
+            byte[] restored = new byte[data.length];
             decoded.get(restored);
             if (!Arrays.equals(data, restored)) throw new AssertionError("LWJGL Zstd round trip");
         } else {

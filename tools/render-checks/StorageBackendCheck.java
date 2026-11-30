@@ -6,7 +6,9 @@ import me.cortex.voxy.client.VoxyCommands;
 import me.cortex.voxy.common.StorageConfigUtil;
 import me.cortex.voxy.common.config.Serialization;
 import me.cortex.voxy.common.config.section.SectionSerializationStorage;
+import me.cortex.voxy.common.config.compressors.LZ4Compressor;
 import me.cortex.voxy.common.config.storage.StorageConfig;
+import me.cortex.voxy.common.config.storage.other.ReadonlyCachingLayer;
 import me.cortex.voxy.common.config.storage.rocksdb.RocksDBStorageBackend;
 import me.cortex.voxy.common.platform.PlatformUtilImpl;
 import me.cortex.voxy.common.util.MemoryBuffer;
@@ -60,6 +62,43 @@ public class StorageBackendCheck {
                     db.putIdMapping(7, ByteBuffer.wrap(new byte[]{3, 9, 27}));
                     db.flush();
                 } finally { db.close(); }
+
+                var cache = new RocksDBStorageBackend(root.resolve("cache").toString());
+                var origin = new RocksDBStorageBackend(path);
+                var layer = new ReadonlyCachingLayer(cache, origin);
+                try {
+                    layer.setSectionData(91, data);
+                    layer.flush();
+                    if (cache.getSectionData(91, data.createUntrackedUnfreeableReference()) == null
+                            || origin.getIdMappingsData().get(7) == null) {
+                        throw new AssertionError("Flushing the layer closed a backend");
+                    }
+                } finally { layer.close(); }
+
+                var flushFailure = new IllegalStateException("expected WAL failure");
+                var failing = new RocksDBStorageBackend(path) {
+                    @Override public void flush() { throw flushFailure; }
+                };
+                try {
+                    failing.close();
+                    throw new AssertionError("Flush failure lost");
+                } catch (IllegalStateException e) {
+                    if (e != flushFailure) throw e;
+                }
+                new RocksDBStorageBackend(path).close();
+
+                byte[] repetitive = new byte[expected.length];
+                Arrays.fill(repetitive, (byte) 17);
+                UnsafeUtil.memcpy(repetitive, data.address);
+                var lz4 = new LZ4Compressor();
+                var compressed = lz4.compress(data).copy();
+                try {
+                    if (compressed.size >= data.size) throw new AssertionError("Fixture must compress");
+                    var restored = lz4.decompress(compressed);
+                    byte[] actual = new byte[(int) restored.size];
+                    UnsafeUtil.memcpy(restored.address, actual);
+                    if (!Arrays.equals(repetitive, actual)) throw new AssertionError("LZ4 restored the wrong length or data");
+                } finally { compressed.free(); }
                 db = new RocksDBStorageBackend(path);
                 try {
                     var loaded = db.getSectionData(91, data.createUntrackedUnfreeableReference());
@@ -72,7 +111,7 @@ public class StorageBackendCheck {
                     if (db.getSectionData(91, data.createUntrackedUnfreeableReference()) != null) throw new AssertionError("RocksDB delete failed");
                 } finally { db.close(); }
             } finally { data.free(); }
-            System.out.println("STORAGE_BACKEND_PASS default config, removed backend preservation, import commands and RocksDB reopen");
+            System.out.println("STORAGE_BACKEND_PASS config, import commands, RocksDB reopen after flush failure, cache flush, LZ4 round trip");
         } finally {
             try (var files = Files.walk(root)) {
                 for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
