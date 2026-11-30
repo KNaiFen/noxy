@@ -35,6 +35,22 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
     IrisVoxyRenderPipelineData pipeline;
     @Unique private me.cortex.voxy.client.iris.VoxySamplers voxy$samplers;
 
+    //? if neoforge {
+    /*@Shadow private boolean initializedBlockIds;
+    @Unique private boolean voxy$receivedBlockIds;
+
+    @Override
+    public boolean voxy$awaitingBlockIds() {
+        return !this.initializedBlockIds && !this.voxy$receivedBlockIds;
+    }
+
+    @Inject(method = "beginLevelRendering", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/LevelRenderer;allChanged()V"))
+    private void voxy$allowRendererRebuild(CallbackInfo ci) {
+        // Iris sets initializedBlockIds after allChanged; the new mapping is already installed.
+        this.voxy$receivedBlockIds = true;
+    }
+    *///? }
+
     @Override
     public me.cortex.voxy.client.iris.VoxySamplers voxy$getSamplers() {
         // Samplers are requested while Iris is still constructing its programs.
@@ -49,7 +65,7 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
 
     @Inject(method = "destroy", at = @At("HEAD"))
     private void voxy$clearSrDepth(CallbackInfo ci) {
-        FullDepth.clear();
+        FullDepth.clear((IrisRenderingPipeline)(Object)this);
     }
 
     @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/pipeline/transform/ShaderPrinter;resetPrintState()V"))

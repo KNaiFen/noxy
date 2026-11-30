@@ -1,7 +1,10 @@
 package me.cortex.voxy.client.compat.sr;
 
 import me.cortex.voxy.common.config.NoxyRenderConfig;
+import me.cortex.voxy.client.core.util.IrisUtil;
 import io.homo.superresolution.common.minecraft.MinecraftUtils;
+import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.objectweb.asm.tree.ClassNode;
@@ -10,11 +13,16 @@ import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.service.MixinService;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.WeakHashMap;
+import java.util.function.Supplier;
 
 /** Photon inverse clip-W contract. No optional SR classes are linked before adoption. */
 public final class FullDepth {
     private static boolean available;
-    private static boolean adopted;
+    private static final ThreadLocal<boolean[]> compiling = new ThreadLocal<>();
+    private static final java.util.Set<IrisRenderingPipeline> adopted =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     public static void initialize() {
         if (!NoxyRenderConfig.CONFIG.fullDistanceDepth) return;
@@ -47,12 +55,37 @@ public final class FullDepth {
     }
 
     public static boolean available() { return available; }
-    public static boolean active() { return adopted; }
-    public static void adopt() { adopted = true; }
-    public static void clear() { adopted = false; }
+    public static boolean active() {
+        return available && NoxyRenderConfig.CONFIG.fullDistanceDepth && IrisUtil.irisShaderPackEnabled()
+                && Iris.getPipelineManager().getPipelineNullable() instanceof IrisRenderingPipeline pipeline
+                && adopted.contains(pipeline);
+    }
+
+    public static IrisRenderingPipeline trackCompilation(Supplier<IrisRenderingPipeline> constructor) {
+        if (!available) return constructor.get();
+        var adoption = new boolean[1];
+        compiling.set(adoption);
+        try {
+            // Iris publishes the pipeline only after its constructor finishes linking programs.
+            var pipeline = constructor.get();
+            if (adoption[0]) adopted.add(pipeline);
+            return pipeline;
+        } finally {
+            compiling.remove();
+        }
+    }
+
+    public static void adopt() {
+        var adoption = compiling.get();
+        if (adoption != null) adoption[0] = true;
+    }
+
+    public static void clear(IrisRenderingPipeline pipeline) { adopted.remove(pipeline); }
     public static float near() { return MinecraftUtils.getCameraNear(); }
 
     public static Matrix4f projection(Matrix4fc original) {
+        // SR may supply an identity matrix before it has a previous camera frame.
+        if ((original.properties() & Matrix4fc.PROPERTY_AFFINE) != 0) return new Matrix4f(original);
         return new Matrix4f(original).m02(-original.m03()).m12(-original.m13())
                 .m22(-original.m23()).m32(2 * near() - original.m33());
     }

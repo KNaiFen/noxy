@@ -1,10 +1,11 @@
 package me.cortex.voxy.client.core;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import me.cortex.voxy.client.core.gl.shader.Shader;
 import me.cortex.voxy.client.core.util.IrisUtil;
 import me.cortex.voxy.client.iris.IGetIrisVoxyPipelineData;
 import net.irisshaders.iris.Iris;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL45C;
 
 import static org.lwjgl.opengl.GL11C.*;
 
@@ -58,15 +59,16 @@ public record RenderProperties(boolean isZero2One, boolean isReverseZ, boolean u
     }
 
     public static RenderProperties getRenderProperties() {
-        RenderProperties properties = new RenderProperties(
-                true,
-                false,
-                false);
-
-        if (IrisUtil.IRIS_INSTALLED && IrisUtil.SHADER_SUPPORT) {
-            properties = new RenderProperties(properties.isZero2One(), properties.isReverseZ(), irisUseBlockAtlasUv());
+        boolean zeroToOne = false;
+        try {
+            var capabilities = GL.getCapabilities();
+            if (capabilities.OpenGL45 || capabilities.GL_ARB_clip_control) {
+                zeroToOne = glGetInteger(GL45C.GL_CLIP_DEPTH_MODE) == GL45C.GL_ZERO_TO_ONE;
+            }
+        } catch (IllegalStateException noContext) {
+            // Without an active GL context, use OpenGL's default clip depth mode.
         }
-
-        return properties;
+        return new RenderProperties(zeroToOne, false,
+                IrisUtil.IRIS_INSTALLED && IrisUtil.SHADER_SUPPORT && irisUseBlockAtlasUv());
     }
 }

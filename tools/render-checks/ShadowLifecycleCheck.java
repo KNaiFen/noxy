@@ -1,6 +1,7 @@
 import me.cortex.voxy.client.core.rendering.shadow.*;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
 import java.util.*;
+import java.nio.file.*;
 import me.cortex.voxy.client.core.gl.*;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
@@ -22,6 +23,22 @@ public class ShadowLifecycleCheck {
         for(boolean timing:new boolean[]{false,true}){
             NoxyRenderConfig.CONFIG.shadowGpuTiming=timing;
             int buffers=GlBuffer.getCount();long bytes=GlBuffer.getTotalSize();int textures=GlTexture.getCount();
+            for (String shader : List.of("commands.comp", "depth.frag")) {
+                var path = Path.of("assets/voxy/shaders/shadow", shader);
+                Files.createDirectories(path.getParent());
+                Files.writeString(path, "invalid shader syntax\n");
+                try {
+                    new LodShadowRenderer(options,me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature.OFF);
+                    throw new AssertionError("Invalid shadow shader accepted: " + shader);
+                } catch (RuntimeException expected) {
+                    if (!expected.getMessage().contains("Shader")) throw expected;
+                } finally {
+                    Files.delete(path);
+                    Files.deleteIfExists(Path.of("SHADER_DUMP.txt"));
+                }
+                if (GlBuffer.getCount()!=buffers||GlBuffer.getTotalSize()!=bytes||GlTexture.getCount()!=textures)
+                    throw new AssertionError("Shadow constructor leaked after " + shader);
+            }
             var renderer=new LodShadowRenderer(options,me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature.OFF);var field=LodShadowRenderer.class.getDeclaredField("timerQueries");field.setAccessible(true);var queries=(int[])field.get(renderer);
             if(queries.length!=(timing?4:0))throw new AssertionError("Timer allocation");
             var debug=new ArrayList<String>();renderer.addDebug(debug);if(debug.getFirst().contains("ms update")!=timing)throw new AssertionError("Timer diagnostic");

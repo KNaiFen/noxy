@@ -26,8 +26,7 @@ public class ShadowCompareCheck {
         long window=glfwCreateWindow(32,32,"Photon PCF",0,0);if(window==0)throw new AssertionError("GL context");
         glfwMakeContextCurrent(window);GL.createCapabilities();
         Path receiver=Path.of(args[0]);
-        String source=Files.readString(receiver).replace("#include \"/include/misc/noxy_compat.glsl\"",
-                Files.readString(receiver.getParent().getParent().getParent().resolve("misc/noxy_compat.glsl")));
+        String source=RunRegression.photonShadowReceiver(receiver);
         int[] programs={program(source,false),program(source,true)};
         int[] maps=new int[3];String[] prefixes={"vx_lod_shadow","vx_lod_shadow_near","vx_lod_shadow_supplement"};
         int sampler=glGenSamplers();glSamplerParameteri(sampler,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glSamplerParameteri(sampler,GL_TEXTURE_MAG_FILTER,GL_LINEAR);

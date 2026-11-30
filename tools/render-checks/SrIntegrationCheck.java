@@ -4,6 +4,9 @@ import me.cortex.voxy.client.mixin.ClientVoxyMixinPlugin;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.common.platform.PlatformUtil;
 import me.cortex.voxy.commonImpl.VoxyCommon;
+import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.pipeline.*;
+import net.irisshaders.iris.shaderpack.ShaderPack;
 import org.joml.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
@@ -46,6 +49,23 @@ public class SrIntegrationCheck {
     static NoxyRenderConfig loadConfig() throws Exception {
         var load = NoxyRenderConfig.class.getDeclaredMethod("load"); load.setAccessible(true);
         return (NoxyRenderConfig) load.invoke(null);
+    }
+    static sun.misc.Unsafe unsafe() throws ReflectiveOperationException {
+        var field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        return (sun.misc.Unsafe) field.get(null);
+    }
+
+    static void setActivePack(boolean enabled) throws Exception {
+        var field = Iris.class.getDeclaredField("currentPack");
+        field.setAccessible(true);
+        field.set(null, enabled ? unsafe().allocateInstance(ShaderPack.class) : null);
+    }
+
+    static void setCurrentPipeline(Object pipeline) throws Exception {
+        var field = PipelineManager.class.getDeclaredField("pipeline");
+        field.setAccessible(true);
+        field.set(Iris.getPipelineManager(), pipeline);
     }
     static void migration(Path config) throws Exception {
         var render = config.resolve("noxy-render.json");
@@ -149,8 +169,7 @@ public class SrIntegrationCheck {
         }
         var writer = new ClassWriter(0); handlers.accept(writer); transformed.put("TransformedDepthHooks", writer.toByteArray());
         var loader = new Loader(transformed); var hooks = loader.loadClass("TransformedDepthHooks");
-        var unsafeField = sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); unsafeField.setAccessible(true);
-        var instanceHooks = ((sun.misc.Unsafe) unsafeField.get(null)).allocateInstance(hooks);
+        var instanceHooks = unsafe().allocateInstance(hooks);
         var stateType = Class.forName("io.homo.superresolution.common.workmode.SRWorkModeState");
         var state = stateType.getMethod("defaults").invoke(null);
         var stateCallback = new org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<>("state", false, state);
@@ -158,7 +177,18 @@ public class SrIntegrationCheck {
         stateHook.invoke(instanceHooks, stateCallback);
         var initialization = stateType.getMethod("initializationDescription").invoke(state);
         if ((boolean) initialization.getClass().getMethod("isDepthInverted").invoke(initialization)) throw new AssertionError("Unadopted depth changed initialization");
-        FullDepth.adopt(); stateHook.invoke(instanceHooks, stateCallback);
+        var pipeline = (IrisRenderingPipeline) unsafe().allocateInstance(IrisRenderingPipeline.class);
+        var otherDimension = (IrisRenderingPipeline) unsafe().allocateInstance(IrisRenderingPipeline.class);
+        var vanilla = (VanillaRenderingPipeline) unsafe().allocateInstance(VanillaRenderingPipeline.class);
+        setActivePack(true);
+        setCurrentPipeline(otherDimension);
+        FullDepth.trackCompilation(() -> {
+            FullDepth.adopt();
+            if (FullDepth.active()) throw new AssertionError("Marked the old pipeline while compiling another");
+            return pipeline;
+        });
+        setCurrentPipeline(pipeline);
+        stateHook.invoke(instanceHooks, stateCallback);
         if (!(boolean) initialization.getClass().getMethod("isDepthInverted").invoke(initialization)) throw new AssertionError("Adopted inverse depth flag missing");
         var p = new Matrix4f().perspective(1, 1.7f, .05f, 1024).translate(.02f, -.01f, .03f).rotateX(.02f);
         var previous = new Matrix4f().perspective(1.05f, 1.7f, .05f, 1024).translate(-.01f, .03f, -.02f);
@@ -187,7 +217,29 @@ public class SrIntegrationCheck {
         if (constants.depthInverted()!=1 || constants.cameraFar()!=Float.POSITIVE_INFINITY || constants.cameraMotionIncluded()!=1 || constants.reset()!=0 || constants.jitterOffsetX()!=.37f) throw new AssertionError("FG depth metadata/history changed");
         if (!new Matrix4f().set(constants.cameraViewToClip()).equals(changed.projectionMatrix(),1e-6f)) throw new AssertionError("FG projection mismatch");
         if (!new Matrix4f().set(constants.cameraViewToClip()).mul(new Matrix4f().set(constants.clipToCameraView())).equals(new Matrix4f(),1e-4f)) throw new AssertionError("FG inverse mismatch");
-        FullDepth.clear();
+        if (!FullDepth.projection(new Matrix4f()).equals(new Matrix4f())) throw new AssertionError("First-frame projection became singular");
+        NoxyRenderConfig.CONFIG.fullDistanceDepth = false;
+        if (FullDepth.active()) throw new AssertionError("Runtime switch left SR depth active");
+        NoxyRenderConfig.CONFIG.fullDistanceDepth = true;
+        setActivePack(false);
+        if (FullDepth.active()) throw new AssertionError("Disabled shader pack left SR depth active");
+        setActivePack(true);
+        setCurrentPipeline(otherDimension);
+        if (FullDepth.active()) throw new AssertionError("Unadopted dimension inherited SR depth");
+        var compileFailure = new IllegalStateException("injected compile failure");
+        try {
+            FullDepth.trackCompilation(() -> { FullDepth.adopt(); throw compileFailure; });
+            throw new AssertionError("Compile failure swallowed");
+        } catch (IllegalStateException failure) {
+            if (failure != compileFailure) throw failure;
+        }
+        setCurrentPipeline(vanilla);
+        if (FullDepth.active()) throw new AssertionError("Vanilla fallback inherited SR depth");
+        setCurrentPipeline(FullDepth.trackCompilation(() -> otherDimension));
+        if (FullDepth.active()) throw new AssertionError("Adoption escaped failed construction");
+        setCurrentPipeline(pipeline);
+        if (!FullDepth.active()) throw new AssertionError("Adoption lost on return to the original pipeline");
+        FullDepth.clear(pipeline);
         var unchanged = new org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<>("dispatch", true, dispatch);
         dispatchHook.invoke(null, unchanged);
         if (unchanged.getReturnValue() != dispatch) throw new AssertionError("Cleared adoption changed base dispatch");

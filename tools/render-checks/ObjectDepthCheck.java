@@ -214,10 +214,16 @@ public class ObjectDepthCheck {
     }
 
     public static void main(String[] args) {
+        if (RenderProperties.getRenderProperties().isZero2One()) throw new AssertionError("No context must use default clip depth");
         if(!glfwInit()) throw new AssertionError("GLFW");
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE); glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,6);
         long window=glfwCreateWindow(64,64,"Noxy object depth",0,0); if(window==0) throw new AssertionError("GL context");
         glfwMakeContextCurrent(window); GL.createCapabilities(); com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
+        if (RenderProperties.getRenderProperties().isZero2One()) throw new AssertionError("Default OpenGL clip depth is negative one to one");
+        glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+        if (!RenderProperties.getRenderProperties().isZero2One()) throw new AssertionError("Zero-to-one clip mode not detected");
+        glClipControl(GL_LOWER_LEFT, GL_NEGATIVE_ONE_TO_ONE);
+        if (RenderProperties.getRenderProperties().isZero2One()) throw new AssertionError("Clip mode was cached");
         var clear=new Vector4f(0,0,0,0); var identity=new Matrix4f();
         for(boolean zero:new boolean[]{false,true}) for(boolean reverse:new boolean[]{false,true}) {
             try(var s=new Scene(zero,reverse,null)) {

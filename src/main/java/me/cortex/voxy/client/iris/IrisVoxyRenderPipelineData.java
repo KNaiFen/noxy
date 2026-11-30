@@ -383,20 +383,14 @@ public class IrisVoxyRenderPipelineData {
                 throw new IllegalStateException("Type not implemented for uniform: " + uniform);
                 //return this;
             }
-            //TODO: override the uniform1b call to specialcase booleans
+
+            @Override
+            public DynamicLocationalUniformHolder uniform1b(UniformUpdateFrequency frequency, String name, java.util.function.BooleanSupplier value) {
+                return this.uniform1i(frequency, name, () -> value.getAsBoolean() ? 1 : 0);
+            }
 
             @Override
             public LocationalUniformHolder addUniform(UniformUpdateFrequency uniformUpdateFrequency, Uniform uniform) {
-                //TODO: error/log the type of uniform that was added (and its location)
-
-                if (uniform instanceof BooleanUniform bu) {
-                    //TODO: need to assert the loc is from a actually valid location
-                    int loc = bu.getLocation();
-                    var ul = patch.getUniformList();
-                    if (loc<ul.length) {
-                        var uniformName = ul[loc];
-                    }
-                }
                 return this;
             }
 
@@ -417,6 +411,7 @@ public class IrisVoxyRenderPipelineData {
                 return null;
             }
         };
+        VoxyUniforms.addUniforms(uniformBuilder);
         CommonUniforms.addDynamicUniforms(uniformBuilder, FogMode.PER_FRAGMENT);
         cu.assignTo(uniformBuilder);
         cu.mapholderToPass(uniformBuilder, patch);
@@ -429,12 +424,10 @@ public class IrisVoxyRenderPipelineData {
             uniforms.add(new UniformWritingHolder(entry.getKey().getName(), Type.convert(entry.getKey().getType()),offset->createWriter(offset, cachedReturn, entry.getKey())));
         });
 
-        //? if neoforge {
-        /*// Minecraft 1.21.1 has no End flash; shader packs may still declare the newer uniform.
+        // These Minecraft versions have no End flash; newer shader packs may still declare it.
         if (!seenUniforms.contains("endFlashIntensity")) {
             uniformBuilder.uniform1f("endFlashIntensity", () -> 0.0f, null);
         }
-        *///? }
         if (uniforms.size() != patch.getUniformList().length) {
             Set<String> uniformsUnseen = new HashSet<>(List.of(patch.getUniformList()));
             for (var uniform : uniforms) {

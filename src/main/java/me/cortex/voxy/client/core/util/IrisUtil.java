@@ -2,6 +2,7 @@ package me.cortex.voxy.client.core.util;
 
 import me.cortex.voxy.client.core.VoxyRenderSystem;
 import me.cortex.voxy.client.core.rendering.Viewport;
+import me.cortex.voxy.client.iris.IGetIrisVoxyPipelineData;
 import net.caffeinemc.mods.sodium.client.render.chunk.ChunkRenderMatrices;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import net.irisshaders.iris.Iris;
@@ -61,6 +62,10 @@ public class IrisUtil {
 
     public static boolean irisShaderPackEnabled() {
         return IRIS_INSTALLED && irisShaderPackEnabled0();
+    }
+    public static boolean awaitingBlockIds() {
+        return IRIS_INSTALLED && Iris.getPipelineManager().getPipelineNullable() instanceof IGetIrisVoxyPipelineData data
+                && data.voxy$awaitingBlockIds();
     }
     private static boolean irisShadersEnabledInConfig0() {
         return !Iris.getCurrentPack().isEmpty();

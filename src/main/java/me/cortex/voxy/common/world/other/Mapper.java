@@ -61,8 +61,8 @@ public class Mapper {
     private final ConcurrentHashMap<String, BiomeEntry> biome2biomeEntry = new ConcurrentHashMap<>(2000,0.75f, 10);
     private final ObjectArrayList<BiomeEntry> biomeId2biomeEntry = new ObjectArrayList<>();
 
-    private Consumer<StateEntry> newStateCallback;
-    private Consumer<BiomeEntry> newBiomeCallback;
+    private volatile Consumer<StateEntry> newStateCallback;
+    private volatile Consumer<BiomeEntry> newBiomeCallback;
     public Mapper(IMappingStorage storage) {
         this.storage = storage;
         //Insert air since its a special entry (index 0)
@@ -211,7 +211,8 @@ public class Mapper {
             this.blockLock.unlock();
         }
 
-        if (this.newStateCallback!=null)this.newStateCallback.accept(entry);
+        var callback = this.newStateCallback;
+        if (callback != null) callback.accept(entry);
         return entry;
     }
 
@@ -237,7 +238,8 @@ public class Mapper {
             this.biomeLock.unlock();
         }
 
-        if (this.newBiomeCallback!=null)this.newBiomeCallback.accept(entry);
+        var callback = this.newBiomeCallback;
+        if (callback != null) callback.accept(entry);
         return entry;
     }
 

@@ -95,12 +95,10 @@ void setupScreenspace(in UnpackedNode node) {
     vec4 P011 = Axis[1] + P001;
     vec4 P111 = Axis[1] + P101;
 
-    #ifdef CURVATURE_WORLD
     // A box crossing the camera plane has no bounded eight-corner perspective divide.
     if(min(min(min(P000.w,P100.w),min(P001.w,P101.w)),min(min(P010.w,P110.w),min(P011.w,P111.w)))<=0.0) {
         _minBB=vec3(0);_maxBB=vec3(1);_screenSize=1e30;return;
     }
-    #endif
 
     //vec4 P000 = MVP * vec4(basePos, 1);
     //vec4 P100 = MVP * vec4(basePos+vec3(1,0,0)*(32<<node.lodLevel), 1);

@@ -55,8 +55,8 @@ public final class BeaconMaterialGpuPrototype {
         checks++;
     }
     public static void main(String[] args) throws Exception {
-        Path root = Path.of("../../src/main/resources/assets/voxy/shaders");
-        Path photon = Path.of("../../../../mc-shaders/photon/shaders");
+        Path root = RunRegression.projectPath("src/main/resources/assets/voxy/shaders");
+        Path photon = Path.of(System.getenv("PHOTON_ROOT")).resolve("shaders");
         String real = Files.readString(root.resolve("objects/object.frag"));
         // Keep the exact fragment body; provide only its imported depth comparison for clear-depth input.
         real = replace(real, "#import <voxy:util/depthutils.glsl>", "#define DEPTH_SCALAR_COMPARE_EQUAL(a,b) ((a)<=(b))");

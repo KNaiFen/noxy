@@ -122,8 +122,7 @@ public final class CurvatureCasterPrototype {
         for(int i=0;i<result[0].length;i++)if(result[0][i]<1) {covered++;if(Math.abs(result[0][i]-result[1][i])>1e-5)changed++;}
         if(covered==0||changed==0)throw new AssertionError("Caster did not bend: "+covered+"/"+changed);
         Path photon=Path.of(System.getenv("PHOTON_ROOT"));
-        String receiver=Files.readString(photon.resolve("shaders/include/lighting/shadows/lod.glsl"))
-                .replace("#include \"/include/misc/noxy_compat.glsl\"",Files.readString(photon.resolve("shaders/include/misc/noxy_compat.glsl")));
+        String receiver=RunRegression.photonShadowReceiver(photon.resolve("shaders/include/lighting/shadows/lod.glsl"));
         var sample=Shader.make()
                 .addSource(ShaderType.VERTEX,"#version 460 core\nvoid main(){vec2 p=vec2[](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,1))[gl_VertexID];gl_Position=vec4(p*2-1,0,1);}")
                 .addSource(ShaderType.FRAGMENT,"#version 460 core\n#define NOXY\n#define NOXY_TERRAIN_SHADOWS\n#define LOD_SHADOW\n#define SHADOW\n#define WORLD_OVERWORLD\n#define LOD_SHADOW_BLEND_WIDTH 32.0\n#define LOD_SHADOW_DEBUG 0\n"+receiver

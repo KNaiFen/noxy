@@ -26,11 +26,13 @@ checks = args.checks or ['StorageBackendCheck', 'NoxyConfigCheck', 'SettingsChec
 if neoforge and not args.checks:
     checks = ['NeoForgeSettingsCheck' if name == 'SettingsCheck' else name for name in checks]
 client_extra, = (Path(p) for p in paths if 'client-extra' in Path(p).name)
-launch = [JAVA / 'java.exe', *(['-Dnoxy.check.neoforge=true'] if neoforge else []), '-cp', cp, 'RunRegression']
+photon = Path(os.environ.get('PHOTON_ROOT', ROOT.parent.parent / 'mc-shaders/photon')).resolve()
+launch = [JAVA / 'java.exe', f'-Dnoxy.check.project={ROOT}', *(['-Dnoxy.check.neoforge=true'] if neoforge else []), '-cp', cp, 'RunRegression']
 
 def run(args, name):
     with (OUT / (name + '.log')).open('w', encoding='utf-8') as log:
-        result = subprocess.run([str(x) for x in args], cwd=OUT, stdout=log, stderr=subprocess.STDOUT)
+        result = subprocess.run([str(x) for x in args], cwd=OUT, stdout=log, stderr=subprocess.STDOUT,
+                                env={**os.environ, 'PHOTON_ROOT': str(photon)})
     if result.returncode:
         print((OUT / (name + '.log')).read_text(encoding='utf-8', errors='replace'))
         raise SystemExit(result.returncode)
@@ -43,7 +45,6 @@ run([JAVA / 'javac.exe', '-encoding', 'UTF-8', '-proc:none', '-cp', cp, '-d', OU
      *[ROOT / 'tools/render-checks' / (name + '.java') for name in checks]], 'compile')
 for name in checks:
     if name in ('ShadowReceiverCheck', 'ShadowCompareCheck'):
-        photon = Path(os.environ['PHOTON_ROOT'])
         run([*launch, name, photon / 'shaders/include/lighting/shadows/lod.glsl'], name)
     elif name == 'BlockShapeCheck':
         run([*launch, name, client_extra], name)

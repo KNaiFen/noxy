@@ -13,7 +13,7 @@ public final class CurvatureObjectPrototype {
         return source.replace(old,replacement);
     }
     static String source() throws Exception {
-        String source=Files.readString(Path.of("../../src/main/resources/assets/voxy/shaders/objects/object.vert"));
+        String source=Files.readString(RunRegression.projectPath("src/main/resources/assets/voxy/shaders/objects/object.vert"));
         source=replace(source,"#version 450 core","#version 450 core\n#define OBJECT_MOTION\n");
         String helper="""
             layout(location=240)uniform mat4 currentViewProjection;

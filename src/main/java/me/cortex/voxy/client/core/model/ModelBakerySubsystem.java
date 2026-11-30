@@ -28,7 +28,10 @@ public class ModelBakerySubsystem {
         catch(RuntimeException | Error failure){this.storage.free();throw failure;}
         this.processingThread = new Thread(()->{//TODO replace this with something good/integrate it into the async processor so that we just have less threads overall
             while (this.isRunning) {
-                while (this.factory.processAllThings());
+                do {
+                    Integer state;
+                    while (this.isRunning && (state = this.newStates.poll()) != null) this.requestBlockBake(state);
+                } while (this.isRunning && this.factory.processAllThings());
                 LockSupport.park();
             }
         }, "Model factory processor");
@@ -52,7 +55,9 @@ public class ModelBakerySubsystem {
     }
 
     public void shutdown() {
-        this.isRunning = false;
+        synchronized (this) {
+            this.isRunning = false;
+        }
         LockSupport.unpark(this.processingThread);
         try {
             this.processingThread.join();
@@ -88,7 +93,16 @@ public class ModelBakerySubsystem {
         LockSupport.unpark(this.processingThread);
     }
 
-    public void addBiome(Mapper.BiomeEntry biomeEntry) {
+    private final java.util.concurrent.ConcurrentLinkedQueue<Integer> newStates = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    public synchronized void addState(Mapper.StateEntry state) {
+        if (!this.isRunning || state.id == Mapper.AIR) return;
+        this.newStates.add(state.id);
+        LockSupport.unpark(this.processingThread);
+    }
+
+    public synchronized void addBiome(Mapper.BiomeEntry biomeEntry) {
+        if (!this.isRunning) return;
         this.factory.addBiome(biomeEntry);
         LockSupport.unpark(this.processingThread);
     }
@@ -107,7 +121,7 @@ public class ModelBakerySubsystem {
     }
 
     public boolean areQueuesEmpty() {
-        return this.factory.getInflightCount() == 0;
+        return this.newStates.isEmpty() && this.factory.getInflightCount() == 0;
     }
 
     public int getProcessingCount() {

@@ -54,8 +54,10 @@ import static org.lwjgl.opengl.GL20C.glUseProgram;
 import static org.lwjgl.opengl.GL30.glGetIntegeri;
 import static org.lwjgl.opengl.GL30C.*;
 import static org.lwjgl.opengl.GL33.glBindSampler;
+import static org.lwjgl.opengl.GL13C.GL_ACTIVE_TEXTURE;
 import static org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER;
 import static org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING;
+import static org.lwjgl.opengl.GL45C.glBindTextureUnit;
 
 public class VoxyRenderSystem {
     private final WorldEngine worldIn;
@@ -105,7 +107,8 @@ public class VoxyRenderSystem {
         Logger.info("Creating Voxy render system");
         var rollback = new java.util.ArrayDeque<Runnable>();
         rollback.push(world::releaseRef);
-        int[] oldBufferBindings = new int[10];
+        int[] oldBufferBindings = new int[16];
+        int activeTexture = 0;
         boolean capturedBindings = false;
 
         try {
@@ -118,6 +121,7 @@ public class VoxyRenderSystem {
             for (int i = 0; i < oldBufferBindings.length; i++) {
                 oldBufferBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
             }
+            activeTexture = glGetInteger(GL_ACTIVE_TEXTURE);
             capturedBindings = true;
 
             //wait for opengl to be finished, this should hopefully ensure all memory allocations are free
@@ -194,10 +198,17 @@ public class VoxyRenderSystem {
             }
 
             // Publish callbacks and start traversal only after all shaders are ready.
-            rollback.push(() -> {world.setDirtyCallback(null);world.getMapper().setBiomeCallback(null);});
-            Arrays.stream(world.getMapper().getBiomeEntries()).forEach(this.modelService::addBiome);
-            world.getMapper().setBiomeCallback(this.modelService::addBiome);
+            var mapper = world.getMapper();
+            rollback.push(() -> {
+                world.setDirtyCallback(null);
+                mapper.setBiomeCallback(null);
+                mapper.setStateCallback(null);
+            });
+            mapper.setBiomeCallback(this.modelService::addBiome);
+            mapper.setStateCallback(this.modelService::addState);
             world.setDirtyCallback(this.nodeManager::worldEvent);
+            Arrays.stream(mapper.getBiomeEntries()).forEach(this.modelService::addBiome);
+            Arrays.stream(mapper.getStateEntries()).forEach(this.modelService::addState);
             Logger.info("Voxy render system created with " + this.geometryData.getMaxCapacity() + " geometry capacity, using pipeline '" + this.pipeline.getClass().getSimpleName() + "' with renderer '" + sectionRenderer.getClass().getSimpleName() + "'");
             me.cortex.voxy.common.DiagnosticLog.event("noxy","RENDER created pipeline={} renderer={} geometry_capacity_bytes={} gpu_vendor={} gpu_renderer={} gl_version={}",this.pipeline.getClass().getSimpleName(),sectionRenderer.getClass().getSimpleName(),this.geometryData.getMaxCapacity(),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_VENDOR),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER),org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_VERSION));
             this.modelService.start();
@@ -211,10 +222,11 @@ public class VoxyRenderSystem {
                     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, oldBufferBindings[i]);
                 }
                 for (int i = 0; i < 12; i++) {
-                    GlStateManager._activeTexture(GlConst.GL_TEXTURE0+i);
-                    GlStateManager._bindTexture(0);
+                    glBindTextureUnit(i, 0);
                     glBindSampler(i, 0);
                 }
+                GlStateManager._activeTexture(activeTexture);
+                org.lwjgl.opengl.GL13C.glActiveTexture(activeTexture);
             }
         }
     }
@@ -285,7 +297,8 @@ public class VoxyRenderSystem {
         TimingStatistics.main.start();
 
         //TODO: optimize
-        int[] oldBufferBindings = new int[10];
+        int[] oldBufferBindings = new int[16];
+        int activeTexture = glGetInteger(GL_ACTIVE_TEXTURE);
         for (int i = 0; i < oldBufferBindings.length; i++) {
             oldBufferBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
         }
@@ -355,14 +368,14 @@ public class VoxyRenderSystem {
 
             GlStateManager._glBindVertexArray(0);//Clear binding
 
-            GlStateManager._activeTexture(GlConst.GL_TEXTURE1);
             for (int i = 0; i < 12; i++) {
-                GlStateManager._activeTexture(GlConst.GL_TEXTURE0+i);
-                GlStateManager._bindTexture(0);
+                glBindTextureUnit(i, 0);
                 glBindSampler(i, 0);
             }
 
             IrisUtil.clearIrisSamplers();//Thanks iris (sigh)
+            GlStateManager._activeTexture(activeTexture);
+            org.lwjgl.opengl.GL13C.glActiveTexture(activeTexture);
 
             //TODO: should/needto actually restore all of these, not just clear them
             //Clear all the bindings
@@ -546,8 +559,8 @@ public class VoxyRenderSystem {
 
             this.nodeManager.stop();
 
-            this.modelService.shutdown();
             this.renderGen.shutdown();
+            this.modelService.shutdown();
             this.traversal.free();
             this.nodeCleaner.free();
             this.geometryData.free();

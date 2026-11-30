@@ -1,14 +1,14 @@
 package me.cortex.voxy.client.mixin.iris;
 
-import me.cortex.voxy.client.iris.ShaderLoadError;
-import me.cortex.voxy.common.Logger;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import me.cortex.voxy.client.compat.sr.FullDepth;
+import me.cortex.voxy.client.core.util.IrisUtil;
 import net.irisshaders.iris.Iris;
-import net.irisshaders.iris.shaderpack.ShaderPack;
-import net.irisshaders.iris.shaderpack.materialmap.NamespacedId;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import net.minecraft.client.Minecraft;
@@ -26,18 +26,16 @@ public class MixinIris {
     private static void voxy$recreateRenderer(CallbackInfo ci) {
         var mc = Minecraft.getInstance();
         if (mc.level != null) {
+            //? if neoforge {
+            /*if (IrisUtil.awaitingBlockIds()) return;
+            *///? }
             var renderer = (IGetVoxyRenderSystem) mc.levelRenderer;
             if (renderer.voxy$getRenderSystem() == null) renderer.voxy$createRenderer();
         }
     }
 
-    @Redirect(method = "createPipeline", at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/shaderpack/ShaderPack;getProgramSet(Lnet/irisshaders/iris/shaderpack/materialmap/NamespacedId;)Lnet/irisshaders/iris/shaderpack/programs/ProgramSet;"))
-    private static ProgramSet voxy$redirectProgramSet(ShaderPack shaderPack, NamespacedId dim) {
-        try {
-            return shaderPack.getProgramSet(dim);
-        } catch (ShaderLoadError e) {
-            Logger.error(e);
-            return null;
-        }
+    @WrapOperation(method = "createPipeline", at = @At(value = "NEW", target = "(Lnet/irisshaders/iris/shaderpack/programs/ProgramSet;)Lnet/irisshaders/iris/pipeline/IrisRenderingPipeline;"))
+    private static IrisRenderingPipeline voxy$trackSrDepth(ProgramSet programs, Operation<IrisRenderingPipeline> original) {
+        return FullDepth.trackCompilation(() -> original.call(programs));
     }
 }

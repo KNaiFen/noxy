@@ -58,11 +58,38 @@ public final class RenderInitFailureCheck {
             previousBuffers=GlBuffer.getCount();previousBytes=GlBuffer.getTotalSize();previousTextures=GlTexture.getCount();
         }
         for(int round=0;round<2;round++){
-            var renderer=new VoxyRenderSystem(world,manager);renderer.shutdown();RenderResourceReuse.clearResources();
+            var renderer=new VoxyRenderSystem(world,manager);
+            var nodeField=VoxyRenderSystem.class.getDeclaredField("nodeManager");nodeField.setAccessible(true);
+            var nodes=nodeField.get(renderer);
+            var submit=nodes.getClass().getDeclaredMethod("submitChildChange",me.cortex.voxy.common.world.WorldSection.class);
+            submit.setAccessible(true);
+            var section=world.acquire(0,0,0,0);
+            var begun=new java.util.concurrent.CountDownLatch(1);
+            var stopped=new java.util.concurrent.CountDownLatch(1);
+            var writer=new java.util.concurrent.FutureTask<Void>(()->{
+                submit.invoke(nodes,section);
+                begun.countDown();
+                for(int i=0;i<32;i++)submit.invoke(nodes,section);
+                stopped.await();
+                for(int i=0;i<32;i++)submit.invoke(nodes,section);
+                return null;
+            });
+            var writeThread=new Thread(writer,"test section writer");
+            writeThread.start();
+            try {
+                if(!begun.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new AssertionError("section writer did not start");
+                renderer.shutdown();
+            } finally {
+                stopped.countDown();
+            }
+            writer.get(5,java.util.concurrent.TimeUnit.SECONDS);
+            if(section.getRefCount()!=1)throw new AssertionError("shutdown leaked child section refs: "+section.getRefCount());
+            section.release();
+            RenderResourceReuse.clearResources();
             if(Thread.getAllStackTraces().keySet().stream().anyMatch(t->t.isAlive()&&(t.getName().equals("Model factory processor")||t.getName().equals("Async Node Manager"))))throw new AssertionError("shutdown worker leak");
             if(GlBuffer.getCount()!=previousBuffers||GlBuffer.getTotalSize()!=previousBytes||GlTexture.getCount()!=previousTextures)throw new AssertionError("successful rebuild leaked GPU allocation");
         }
         manager.shutdown();world.free();glDeleteTextures(texture);if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
-        System.out.println("RENDER_INIT_FAILURE_PASS 14 real constructor failures and two successful rebuild/shutdown cycles, stable GPU allocation, no worker/service/world-ref leak");
+        System.out.println("RENDER_INIT_FAILURE_PASS 14 real constructor failures, two shutdowns with overlapping/late child updates, stable GPU allocation, no worker/service/world/section ref leak");
     }
 }

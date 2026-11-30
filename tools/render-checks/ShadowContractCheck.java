@@ -34,6 +34,12 @@ public class ShadowContractCheck {
                 ?"{\"version\":1,\"uniforms\":[],\"opaquePatchData\":\"void fixture(){}\",\"opaqueDrawBuffers\":[1],\"translucentDrawBuffers\":[13]}":null);
         if(defaultCurvature==null||!defaultCurvature.getWorldCurvature().equals(IrisShaderPatch.WorldCurvature.OFF))
             throw new AssertionError("Omitted worldCurvature must default to OFF");
+        for (String bad : java.util.List.of("{", "{\"version\":2}", "{\"version\":1,\"blending\":{\"0\":\"off\"}}")) {
+            if (IrisShaderPatch.makePatch(null,directory,path->path.equals(directory.resolve("voxy.json")) ? bad : null) != null)
+                throw new AssertionError("Invalid Noxy patch must fall back to no patch: " + bad);
+        }
+        if (IrisShaderPatch.makePatch(null,directory,path->{throw new me.cortex.voxy.client.iris.ShaderLoadError("injected");}) != null)
+            throw new AssertionError("Patch read failure must fall back to no patch");
         System.out.println("CURVATURE_CONTRACT_PASS enabled contract=1 radius=4096 protected=256 and omitted defaults to OFF");
         var names=new HashSet<String>();
         UniformHolder uniforms=(UniformHolder)Proxy.newProxyInstance(UniformHolder.class.getClassLoader(),new Class[]{UniformHolder.class},

@@ -413,7 +413,7 @@ public class ModelFactory {
     public boolean processUploads(long budgetNanos) {
         long deadline = System.nanoTime() + budgetNanos;
         boolean budgeted = NoxyRenderConfig.CONFIG.budgetModelUploads;
-        var upload = this.uploadResults.poll();
+        var upload = this.uploadResults.peek();
         if (upload==null) return false;
         IntArrayList completed = budgeted ? new IntArrayList() : null;
 
@@ -421,7 +421,18 @@ public class ModelFactory {
         glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
         glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        boolean submitted = false;
+        boolean beforeRelocation = false;
         do {
+            var stream = UploadStream.INSTANCE;
+            long bytes = upload.uploadBytes();
+            if (bytes > stream.capacity() || !stream.canUpload(bytes)) {
+                if (submitted && budgeted && !beforeRelocation) break;
+                // The first result must make progress. A relocation must also finish
+                // before we publish the batch; commit prior copies before any wait.
+                stream.commit();
+            }
+            this.uploadResults.remove();
             // Model upload resets modelId; capture it before submitting.
             int modelId = upload instanceof ModelBakeResultUpload model ? model.modelId : -1;
             upload.upload(this.storage);
@@ -430,11 +441,13 @@ public class ModelFactory {
                 this.biomeUploads.decrementAndGet();
             }
             else if (budgeted) completed.add(modelId);
+            submitted = true;
             // Models preceding a relocation use the old stride; complete through
             // that relocation atomically. Later models already use the new stride
             // and can wait for the next frame without exposing mismatched colours.
-            if (budgeted && (modelId == -1 || this.biomeUploads.get() == 0) && System.nanoTime() >= deadline) break;
-            upload = this.uploadResults.poll();
+            beforeRelocation = modelId != -1 && this.biomeUploads.get() != 0;
+            if (budgeted && !beforeRelocation && System.nanoTime() >= deadline) break;
+            upload = this.uploadResults.peek();
         } while (upload != null);
         UploadStream.INSTANCE.commit();
         if (budgeted) {
@@ -482,6 +495,7 @@ public class ModelFactory {
     }
 
     private interface ResultUploader {
+        long uploadBytes();
         void upload(ModelStore store);
         void free();
     }
@@ -496,6 +510,14 @@ public class ModelFactory {
 
         public int biomeUploadIndex = -1;
         public @Nullable MemoryBuffer biomeUpload;
+
+        @Override
+        public long uploadBytes() {
+            int alignment = UploadStream.BASE_ALLOCATION_ALIGNEMENT;
+            return UploadStream.alignUp(this.model.size, alignment)
+                    + (this.geometry == null ? 0 : UploadStream.alignUp(this.geometry.size, alignment))
+                    + (this.biomeUpload == null ? 0 : UploadStream.alignUp(this.biomeUpload.size, alignment));
+        }
 
         public void upload(ModelStore store) {//Uploads and resets for reuse
             this.upload(store.modelBuffer, store.modelColourBuffer, store.textures);
@@ -913,6 +935,13 @@ public class ModelFactory {
         private BiomeUploadResult(int biomes, int models) {
             this.biomeColourBuffer = new MemoryBuffer(biomes*models*4);
             this.modelBiomeIndexPairs = new MemoryBuffer(models*8);
+        }
+
+        @Override
+        public long uploadBytes() {
+            int alignment = UploadStream.BASE_ALLOCATION_ALIGNEMENT;
+            return UploadStream.alignUp(this.biomeColourBuffer.size, alignment)
+                    + (this.modelBiomeIndexPairs.size / 8) * alignment;
         }
 
         public void upload(ModelStore store) {

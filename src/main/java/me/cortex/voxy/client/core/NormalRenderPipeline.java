@@ -10,6 +10,7 @@ import me.cortex.voxy.client.core.rendering.hierachical.HierarchicalOcclusionTra
 import me.cortex.voxy.client.core.rendering.hierachical.NodeCleaner;
 import me.cortex.voxy.client.core.rendering.post.FullscreenBlit;
 import me.cortex.voxy.client.core.util.GPUTiming;
+import me.cortex.voxy.client.core.util.IrisUtil;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 
@@ -38,7 +39,8 @@ import static org.lwjgl.opengl.GL45C.glBindTextureUnit;
 import static org.lwjgl.opengl.GL45C.glTextureParameterf;
 
 public class NormalRenderPipeline extends AbstractRenderPipeline {
-    private final boolean beacons=me.cortex.voxy.client.core.beacon.SeenBeacons.enabled()&&!Minecraft.useShaderTransparency();
+    private final boolean beacons=me.cortex.voxy.client.core.beacon.SeenBeacons.enabled()
+            && !Minecraft.useShaderTransparency() && !IrisUtil.irisShaderPackEnabled();
     public boolean hasBeacons(){return beacons;}
     private GlTexture colourTex;
     private GlTexture colourSSAOTex;
@@ -57,6 +59,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
     private final float[] lateMatrix=new float[16];
 
     public void renderBeaconsAfterBlockEntities(Viewport<?> viewport,float partial) {
+        int activeTexture = glGetInteger(org.lwjgl.opengl.GL13C.GL_ACTIVE_TEXTURE);
         for(int i=0;i<5;i++)lateBuffers[i]=glGetIntegeri(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING,i+1);
         int beaconBuffer=glGetIntegeri(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING,8);
         int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
@@ -68,7 +71,9 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
         lateFinish=true;finish(viewport,lateSource,lateWidth,lateHeight);lateFinish=false;
         org.lwjgl.opengl.GL20C.glUseProgram(0);glEnable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);
         com.mojang.blaze3d.platform.GlStateManager._glBindVertexArray(0);
-        for(int i=0;i<8;i++){com.mojang.blaze3d.platform.GlStateManager._activeTexture(GL_TEXTURE0+i);com.mojang.blaze3d.platform.GlStateManager._bindTexture(0);glBindSampler(i,0);}
+        for(int i=0;i<8;i++){glBindTextureUnit(i,0);glBindSampler(i,0);}
+        com.mojang.blaze3d.platform.GlStateManager._activeTexture(activeTexture);
+        org.lwjgl.opengl.GL13C.glActiveTexture(activeTexture);
         for(int i=0;i<5;i++)org.lwjgl.opengl.GL30C.glBindBufferBase(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER,i+1,lateBuffers[i]);
         org.lwjgl.opengl.GL30C.glBindBufferBase(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER,8,beaconBuffer);
     }
@@ -185,7 +190,12 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
         if(beacons&&!lateFinish) {
             lateSource=sourceFrameBuffer;lateWidth=srcWidth;lateHeight=srcHeight;
             int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(sourceFrameBuffer,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-            if(earlySourceDepth==null||earlySourceDepth.getWidth()!=srcWidth||earlySourceDepth.getHeight()!=srcHeight){if(earlySourceDepth!=null)earlySourceDepth.free();earlySourceDepth=new GlTexture().store(GL_DEPTH_COMPONENT32F,1,srcWidth,srcHeight);}
+            int format = org.lwjgl.opengl.GL45C.glGetTextureLevelParameteri(source, 0, org.lwjgl.opengl.GL11C.GL_TEXTURE_INTERNAL_FORMAT);
+            if (earlySourceDepth == null || earlySourceDepth.getWidth() != srcWidth
+                    || earlySourceDepth.getHeight() != srcHeight || earlySourceDepth.getFormat() != format) {
+                if (earlySourceDepth != null) earlySourceDepth.free();
+                earlySourceDepth = new GlTexture().store(format, 1, srcWidth, srcHeight);
+            }
             org.lwjgl.opengl.GL43C.glCopyImageSubData(source,GL_TEXTURE_2D,0,0,0,0,earlySourceDepth.id,GL_TEXTURE_2D,0,0,0,0,srcWidth,srcHeight,1);
         }
         //glBlitNamedFramebuffer(this.fbSSAO.id, sourceFrameBuffer, 0,0, viewport.width, viewport.height, 0,0, viewport.width, viewport.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);

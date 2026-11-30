@@ -26,8 +26,8 @@ public class VoxyUniforms {
         if (getVrs == null || getVrs.voxy$getRenderSystem() == null) {
             return new Matrix4f();
         }
-        var vrs = getVrs.voxy$getRenderSystem();
-        return new Matrix4f(vrs.getViewport().MVP);
+        var viewport = getVrs.voxy$getRenderSystem().getViewport();
+        return viewport == null ? new Matrix4f() : new Matrix4f(viewport.MVP);
     }
 
     public static Matrix4f getModelView() {//This is 1 frame late ;-; cries, since the update occurs _before_ the voxy render pipeline
@@ -35,8 +35,8 @@ public class VoxyUniforms {
         if (getVrs == null || getVrs.voxy$getRenderSystem() == null) {
             return new Matrix4f();
         }
-        var vrs = getVrs.voxy$getRenderSystem();
-        return new Matrix4f(vrs.getViewport().modelView);
+        var viewport = getVrs.voxy$getRenderSystem().getViewport();
+        return viewport == null ? new Matrix4f() : new Matrix4f(viewport.modelView);
     }
 
     public static Matrix4f getProjection() {//This is 1 frame late ;-; cries, since the update occurs _before_ the voxy render pipeline
@@ -44,12 +44,8 @@ public class VoxyUniforms {
         if (getVrs == null || getVrs.voxy$getRenderSystem() == null) {
             return new Matrix4f();
         }
-        var vrs = getVrs.voxy$getRenderSystem();
-        var mat = vrs.getViewport().projection;
-        if (mat == null) {
-            return new Matrix4f();
-        }
-        return new Matrix4f(mat);
+        var viewport = getVrs.voxy$getRenderSystem().getViewport();
+        return viewport == null || viewport.projection == null ? new Matrix4f() : new Matrix4f(viewport.projection);
     }
 
     public static void addUniforms(UniformHolder uniforms) {

@@ -12,11 +12,8 @@ import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shaderpack.include.AbsolutePackPath;
 import org.lwjgl.opengl.ARBDrawBuffersBlend;
 
-import java.io.IOException;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
@@ -50,8 +47,8 @@ public class IrisShaderPatch {
                 for (var entry : json.getAsJsonObject().entrySet()) {
                     ret.put(Integer.parseInt(entry.getKey()), entry.getValue().getAsString());
                 }
-            } catch (Exception e) {
-                Logger.error(e);
+            } catch (NumberFormatException | IllegalStateException | UnsupportedOperationException e) {
+                throw new JsonParseException("Invalid Noxy SSBO bindings", e);
             }
             return ret;
         }
@@ -84,8 +81,8 @@ public class IrisShaderPatch {
                         ret.put(entry.getKey(), type);
                     }
                 }
-            } catch (Exception e) {
-                Logger.error(e);
+            } catch (IllegalStateException | UnsupportedOperationException e) {
+                throw new JsonParseException("Invalid Noxy sampler bindings", e);
             }
             return ret;
         }
@@ -117,10 +114,8 @@ public class IrisShaderPatch {
                 case "GL_SRC1_COLOR" -> GL_SRC1_COLOR;
                 case "GL_ONE_MINUS_SRC1_COLOR" -> GL_ONE_MINUS_SRC1_COLOR;
                 case "GL_ONE_MINUS_SRC1_ALPHA" -> GL_ONE_MINUS_SRC1_ALPHA;
-                default -> {
-                    Logger.error("Unknown blend option " + type);
-                    yield -1;
-                }
+                case "GL_SRC1_ALPHA" -> GL_SRC1_ALPHA;
+                default -> throw new JsonParseException("Unknown Noxy blend factor: " + type);
             };
         }
         @Override
@@ -147,17 +142,13 @@ public class IrisShaderPatch {
                                 state = new BlendState(buffer, true, 0,0,0,0);
                             } else {
                                 var parts = str.split(" ");
-                                if (parts.length < 4) {
-                                    state = new BlendState(buffer, true, -1, -1, -1, -1);
-                                } else {
-                                    bs = List.of(parts);
-                                }
+                                bs = List.of(parts);
                             }
                         } else {
-                            Logger.error("Unknown blend state "+val);
-                            state = null;
+                            throw new JsonParseException("Invalid Noxy blend state: " + val);
                         }
                         if (bs != null) {
+                            if (bs.size() != 4) throw new JsonParseException("Expected four Noxy blend factors: " + val);
                             int[] v = bs.stream().mapToInt(BlendStateDeserializer::parseType).toArray();
                             state = new BlendState(buffer, false, v[0], v[1], v[2], v[3]);
                         }
@@ -165,11 +156,10 @@ public class IrisShaderPatch {
                     }
                     return ret;
                 }
-            } catch (Exception e) {
-                Logger.error(e);
+            } catch (NumberFormatException | IllegalStateException | UnsupportedOperationException e) {
+                throw new JsonParseException("Invalid Noxy blending", e);
             }
-            Logger.error("Failed to parse blend state: " + json);
-            return ret;
+            throw new JsonParseException("Invalid Noxy blend state: " + json);
         }
     }
 
@@ -198,6 +188,7 @@ public class IrisShaderPatch {
         public String checkValid() {
             String shadowError = this.validateShadows();
             if (shadowError != null) return shadowError;
+            if (this.translucentDrawBuffers == null) return "Translucent draw buffers are null";
             if (this.blending != null) {
                 int i = 0;
                 for (BlendState state : this.blending.values()) {
@@ -219,9 +210,6 @@ public class IrisShaderPatch {
             }
             if (this.opaqueDrawBuffers == null) {
                 return "Opaque draw buffers are null";
-            }
-            if (this.translucentDrawBuffers == null) {
-                return "Translucent draw buffers are null";
             }
             return null;
         }
@@ -335,21 +323,10 @@ public class IrisShaderPatch {
             .create();
 
     public static IrisShaderPatch makePatch(ShaderPack ipack, AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider) {
-        String voxyPatchData = sourceProvider.apply(directory.resolve("voxy.json"));
-        if (voxyPatchData == null) {//No voxy patch data in shaderpack
-            return null;
-        }
-
-        //A more graceful exit on blank string
-        if (voxyPatchData.isBlank()) {
-            return null;
-        }
-
-        //Escape things
-        voxyPatchData = voxyPatchData.replace("\\", "\\\\");
-
-        PatchGson patchData = null;
         try {
+            String voxyPatchData = sourceProvider.apply(directory.resolve("voxy.json"));
+            if (voxyPatchData == null || voxyPatchData.isBlank()) return null;
+            voxyPatchData = voxyPatchData.replace("\\", "\\\\");
             //TODO: basicly find any "commented out" quotation marks and escape them (if the line, when stripped starts with a // or /* then escape all quotation marks in that line)
             {
                 StringBuilder builder = new StringBuilder(voxyPatchData.length());
@@ -370,9 +347,12 @@ public class IrisShaderPatch {
             //Stupid chunk fade in patch (should probably just breaks
             voxyPatchData = voxyPatchData.replaceAll("void _cfi_ignoreMarker\\(\\) \\{\\}", "");
 
-            patchData = GSON.fromJson(voxyPatchData, PatchGson.class);
+            PatchGson patchData = GSON.fromJson(voxyPatchData, PatchGson.class);
             if (patchData == null) {
                 throw new IllegalStateException("Voxy patch json returned null, this is most likely due to malformed json file");
+            }
+            if (patchData.version != VERSION) {
+                throw new IllegalStateException("Expected patch version " + VERSION + ", got " + patchData.version);
             }
 
             {//Inject data from the auxilery files if they are present
@@ -399,23 +379,10 @@ public class IrisShaderPatch {
             if (invalidPatchDataReason!=null) {
                 throw new IllegalStateException("voxy json patch not valid: " + invalidPatchDataReason);
             }
-        } catch (Exception e) {
-            patchData = null;
-            Logger.error("Failed to parse patch data gson, dumping json",e);
-            try {
-                Files.writeString(Path.of("JSON_DUMP.txt"), voxyPatchData);
-            } catch (IOException j) {
-                throw new RuntimeException(j);
-            }
-            throw new ShaderLoadError("Failed to parse patch data gson, dumping json",e);
-        }
-        if (patchData == null) {
+            return new IrisShaderPatch(patchData, ipack);
+        } catch (ShaderLoadError | IllegalStateException | JsonParseException e) {
+            Logger.error("Ignoring invalid Noxy shader patch " + directory.resolve("voxy.json"), e);
             return null;
         }
-        if (patchData.version != VERSION) {
-            Logger.error("Shader has voxy patch data, but patch version is incorrect. expected " + VERSION + " got "+patchData.version);
-            throw new IllegalStateException("Shader version mismatch expected " + VERSION + " got "+patchData.version);
-        }
-        return new IrisShaderPatch(patchData, ipack);
     }
 }

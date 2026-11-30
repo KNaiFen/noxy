@@ -19,9 +19,7 @@ public class ShadowReceiverCheck {
         if (window == 0) throw new IllegalStateException("GL context failed");
         glfwMakeContextCurrent(window); GL.createCapabilities();
         Path receiver = Path.of(args[0]);
-        String receiverSource = Files.readString(receiver).replace(
-                "#include \"/include/misc/noxy_compat.glsl\"",
-                Files.readString(receiver.getParent().getParent().getParent().resolve("misc/noxy_compat.glsl")));
+        String receiverSource = RunRegression.photonShadowReceiver(receiver);
         String source = "#version 460 core\n#define VOXY_LOD_SHADOWS_CASCADED\n#define VOXY_SHADOWS_PARTITIONED\n#define LOD_SHADOW\n#define SHADOW\n#define WORLD_OVERWORLD\n"
                 + "#define LOD_SHADOW_BLEND_WIDTH 32.0\n#define LOD_SHADOW_DEBUG 0\n"
                 + receiverSource

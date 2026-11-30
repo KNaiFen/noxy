@@ -242,6 +242,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         }
         glMultiDrawElementsIndirectCountARB(GL_TRIANGLES, GL_UNSIGNED_SHORT, indirectOffset, drawCountOffset, maxDrawCount, 0);
+        glProvokingVertex(GL_LAST_VERTEX_CONVENTION);
         if (VoxyClient.getOcclusionDebugState()==3) {
             glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
         }
@@ -288,6 +289,7 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
         glProvokingVertex(GL_FIRST_VERTEX_CONVENTION);
         if(this.worldCurvatureEnabled)org.lwjgl.opengl.GL20C.glUniform4f(20,this.curvature.protectedRadiusBlocks(),this.curvature.inverseTwoRadius(),1,0);
         glMultiDrawElementsIndirectCountARB(GL_TRIANGLES, GL_UNSIGNED_SHORT, TRANSLUCENT_OFFSET*5*4, 4*4, Math.min(this.geometryManager.getSectionCount(), TRANSLUCENT_DRAW_COUNT), 0);
+        glProvokingVertex(GL_LAST_VERTEX_CONVENTION);
 
         glEnable(GL_CULL_FACE);
         glBindVertexArray(0);

@@ -71,6 +71,8 @@ public class UploadStream {
         return true;
     }
 
+    public long capacity() { return this.uploadBuffer.size(); }
+
     public long rawUploadAddress(int size) {
         if (size < 0) {
             throw new IllegalStateException("Negative size");

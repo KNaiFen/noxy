@@ -66,6 +66,7 @@ public class AsyncNodeManager {
     public final int maxNodeCount;
     private final long geometryCapacity;
     private volatile boolean running = true;
+    private final Object submissionLock = new Object();
     private volatile Throwable uncaughtException;
 
     private final NodeManager manager;
@@ -128,8 +129,10 @@ public class AsyncNodeManager {
             if (e == null) {
                 e = new RuntimeException("null throwable");
             }
-            this.uncaughtException = e;
-            this.running = false;
+            synchronized (this.submissionLock) {
+                this.uncaughtException = e;
+                this.running = false;
+            }
         });
         this.thread.setName("Async Node Manager");
 
@@ -590,23 +593,25 @@ public class AsyncNodeManager {
     }
 
     private void submitChildChange(WorldSection section) {
-        if (!this.running) {
-            return;
+        synchronized (this.submissionLock) {
+            if (!this.running) return;
+            section.acquire();//We must acquire the section before putting in the queue
+            this.childUpdateQueue.add(section);
+            this.addWork();
         }
-        section.acquire();//We must acquire the section before putting in the queue
-        this.childUpdateQueue.add(section);
-        this.addWork();
     }
 
     private void submitGeometryResult(BuiltSection geometry) {
-        if (!this.running) {
-            geometry.free();
-            geometry.buildConsumed();
-            return;
+        synchronized (this.submissionLock) {
+            if (this.running) {
+                this.pendingGeometryBytes.addAndGet(geometry.geometryBuffer == null ? 0 : geometry.geometryBuffer.size);
+                this.geometryUpdateQueue.add(geometry);
+                this.addWork();
+                return;
+            }
         }
-        this.pendingGeometryBytes.addAndGet(geometry.geometryBuffer == null ? 0 : geometry.geometryBuffer.size);
-        this.geometryUpdateQueue.add(geometry);
-        this.addWork();
+        geometry.free();
+        geometry.buildConsumed();
     }
 
     public void submitRemoveBatch(MemoryBuffer batch) {//Only called from render thread
@@ -655,10 +660,9 @@ public class AsyncNodeManager {
     }
 
     public void stop() {
-        if (!this.running) {
-            throw new IllegalStateException();
+        synchronized (this.submissionLock) {
+            this.running = false;
         }
-        this.running = false;
         LockSupport.unpark(this.thread);
         try {
             while (this.thread.isAlive()) {
@@ -728,18 +732,19 @@ public class AsyncNodeManager {
     }
 
     public void worldEvent(WorldSection section, int flags, int neighborMask) {
-        //If there is any change, we need to clear the geometry cache before emitting update
-        this.geometryCache.clear(section.key);
+        synchronized (this.submissionLock) {
+            if (!this.running) return;
+            this.geometryCache.clear(section.key);
+            this.router.forwardEvent(section, flags);
 
-        this.router.forwardEvent(section, flags);
-
-        if (neighborMask != 0) {//trigger rebuilds for neighbors
-            if ((neighborMask&0b000001)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x, section.y-1, section.z));//-y
-            if ((neighborMask&0b000010)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x, section.y+1, section.z));//+y
-            if ((neighborMask&0b000100)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x-1, section.y, section.z));//-x
-            if ((neighborMask&0b001000)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x+1, section.y, section.z));//+x
-            if ((neighborMask&0b010000)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x, section.y, section.z-1));//-z
-            if ((neighborMask&0b100000)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x, section.y, section.z+1));//+z
+            if (neighborMask != 0) {//trigger rebuilds for neighbors
+                if ((neighborMask&0b000001)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x, section.y-1, section.z));//-y
+                if ((neighborMask&0b000010)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x, section.y+1, section.z));//+y
+                if ((neighborMask&0b000100)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x-1, section.y, section.z));//-x
+                if ((neighborMask&0b001000)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x+1, section.y, section.z));//+x
+                if ((neighborMask&0b010000)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x, section.y, section.z-1));//-z
+                if ((neighborMask&0b100000)!=0) this.router.triggerRemesh(WorldEngine.getWorldSectionId(section.lvl, section.x, section.y, section.z+1));//+z
+            }
         }
     }
 

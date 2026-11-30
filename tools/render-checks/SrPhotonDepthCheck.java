@@ -18,6 +18,14 @@ import static org.lwjgl.opengl.GL46.*;
 public class SrPhotonDepthCheck {
     public static void main(String[] args) throws Exception {
         net.minecraftforge.fml.loading.FMLPaths.loadAbsolutePaths(Path.of("photon-game").toAbsolutePath());
+        var platform = me.cortex.voxy.commonImpl.VoxyCommon.class.getDeclaredField("PLATFORM_UTIL");
+        platform.setAccessible(true);
+        var originalPlatform = platform.get(null);
+        var platformType = me.cortex.voxy.common.platform.PlatformUtil.class;
+        platform.set(null, java.lang.reflect.Proxy.newProxyInstance(platformType.getClassLoader(), new Class<?>[]{platformType},
+                (proxy, method, values) -> method.getName().equals("isModLoaded") ? values[0].equals("oculus") : method.invoke(originalPlatform, values)));
+        var available = FullDepth.class.getDeclaredField("available"); available.setAccessible(true); available.setBoolean(null, true);
+        SrIntegrationCheck.setActivePack(true);
         var irisConfig = net.irisshaders.iris.Iris.class.getDeclaredField("irisConfig"); irisConfig.setAccessible(true);
         irisConfig.set(null, new net.irisshaders.iris.config.IrisConfig(Path.of("unused-test-config.properties")));
         if (!glfwInit()) throw new AssertionError("GLFW"); glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
@@ -39,7 +47,7 @@ public class SrPhotonDepthCheck {
         int fbo = SrColorHistoryCheck.target(motion,output); glBindFramebuffer(GL_FRAMEBUFFER,fbo);
         int samples = 0, links = 0; double maximum = 0; var referenceMotion = new ArrayList<float[]>();
         for (String mode : List.of("base","native","legacy","other-algorithm")) {
-            FullDepth.clear();
+            SrIntegrationCheck.setCurrentPipeline(null);
             var values = new LinkedHashMap<String,String>();
             for (var value : SrColorHistoryCheck.environment(true)) values.put(value.key(),value.value());
             values.put("VOXY","1"); values.put("NOXY","1"); values.put("NOXY_WORLD_POSITION","1");
@@ -61,7 +69,16 @@ public class SrPhotonDepthCheck {
                 if (FullDepth.active()) throw new AssertionError("Disabled setting still adopted depth");
             }
             NoxyRenderConfig.CONFIG.fullDistanceDepth = true;
-            hook.invoke(hookInstance, callback);
+            var pipeline = FullDepth.trackCompilation(() -> {
+                try {
+                    hook.invoke(hookInstance, callback);
+                    return (net.irisshaders.iris.pipeline.IrisRenderingPipeline) SrIntegrationCheck.unsafe()
+                            .allocateInstance(net.irisshaders.iris.pipeline.IrisRenderingPipeline.class);
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            SrIntegrationCheck.setCurrentPipeline(pipeline);
             if (FullDepth.active()!=full) throw new AssertionError("Wrong adoption " + mode);
             if (full && glGetUniformf(program,glGetUniformLocation(program,"vxSrDepthNear"))!=.05f) throw new AssertionError("Near uniform not registered");
             int caseIndex = 0;
@@ -106,8 +123,9 @@ public class SrPhotonDepthCheck {
                 }
             }
             glDeleteProgram(program);
+            FullDepth.clear(pipeline);
         }
-        FullDepth.clear(); glDeleteTextures(new int[]{depth,lodDepth,motion,output}); glDeleteFramebuffers(fbo);
+        glDeleteTextures(new int[]{depth,lodDepth,motion,output}); glDeleteFramebuffers(fbo);
         if (glGetError()!=GL_NO_ERROR) throw new AssertionError("GL error"); glfwDestroyWindow(window); glfwTerminate();
         System.out.printf(Locale.ROOT,"SR_PHOTON_DEPTH_PASS links=%d samples=%d native/legacy/base/non-DLSS, shadows off, odd sizes, 4 scales, jitter, bob, near/16384 LOD/sky, motion identical, max error=%.9g%n",links,samples,maximum);
     }

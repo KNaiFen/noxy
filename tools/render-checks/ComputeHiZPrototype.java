@@ -185,7 +185,7 @@ public final class ComputeHiZPrototype {
         GLFW.glfwMakeContextCurrent(window);GL.createCapabilities();
         System.out.println(glGetString(GL_RENDERER)+" / "+glGetString(GL_VERSION));
         int shader=glCreateShader(GL_COMPUTE_SHADER);
-        glShaderSource(shader,Files.readString(Path.of("../../tools/render-checks/hiz-reduce.comp")));
+        glShaderSource(shader,Files.readString(RunRegression.projectPath("tools/render-checks/hiz-reduce.comp")));
         glCompileShader(shader);if(glGetShaderi(shader,GL_COMPILE_STATUS)==0)throw new AssertionError(glGetShaderInfoLog(shader));
         compute=glCreateProgram();glAttachShader(compute,shader);glLinkProgram(compute);
         if(glGetProgrami(compute,GL_LINK_STATUS)==0)throw new AssertionError(glGetProgramInfoLog(compute));
@@ -262,7 +262,7 @@ public final class ComputeHiZPrototype {
             var raster=new HiZBuffer(properties,GL_DEPTH24_STENCIL8);
             var initial=Shader.make().apply(properties::apply).add(ShaderType.VERTEX,"voxy:hiz/blit.vsh")
                     .add(ShaderType.FRAGMENT,"voxy:hiz/blit.fsh").compile();
-            String screenspace=Files.readString(Path.of("../../src/main/resources/assets/voxy/shaders/lod/hierarchical/screenspace.glsl"));
+            String screenspace=Files.readString(RunRegression.projectPath("src/main/resources/assets/voxy/shaders/lod/hierarchical/screenspace.glsl"));
             String cull=screenspace.substring(screenspace.indexOf("bool isCulledByHiz()"),screenspace.indexOf("//Returns if we should decend"));
             int cv=glCreateShader(GL_VERTEX_SHADER),cf=glCreateShader(GL_FRAGMENT_SHADER);
             glShaderSource(cv,"#version 450\nvoid main(){vec2 p=vec2[](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,1))[gl_VertexID];gl_Position=vec4(p*2-1,0,1);}");

@@ -30,8 +30,8 @@ public class WorldEngine {
     public final SectionStorage storage;
     private final Mapper mapper;
     private final ActiveSectionTracker sectionTracker;
-    private ISectionChangeCallback dirtyCallback;
-    private ISectionSaveCallback saveCallback;
+    private volatile ISectionChangeCallback dirtyCallback;
+    private volatile ISectionSaveCallback saveCallback;
     volatile boolean isLive = true;
 
     public void setDirtyCallback(ISectionChangeCallback callback) {
@@ -124,8 +124,9 @@ public class WorldEngine {
         if (section.tracker != this.sectionTracker) {
             throw new IllegalStateException("Section is not from here");
         }
-        if (this.dirtyCallback != null && (this.coverage==null||!this.coverage.deferUpdate(section,changeState,neighborMsk))) {
-            this.dirtyCallback.accept(section, changeState, neighborMsk);
+        var callback = this.dirtyCallback;
+        if (callback != null && (this.coverage==null||!this.coverage.deferUpdate(section,changeState,neighborMsk))) {
+            callback.accept(section, changeState, neighborMsk);
         }
         if ((changeState&UPDATE_TYPE_DONT_SAVE)==0) {
             section.markDirty();
@@ -201,8 +202,9 @@ public class WorldEngine {
     }
 
     public boolean saveSection(WorldSection section, boolean nonBlocking, boolean sectionAlreadyAcquired) {
-        if (this.saveCallback != null) {
-            return this.saveCallback.save(this, section, nonBlocking, sectionAlreadyAcquired);
+        var callback = this.saveCallback;
+        if (callback != null) {
+            return callback.save(this, section, nonBlocking, sectionAlreadyAcquired);
         }
         return false;
     }

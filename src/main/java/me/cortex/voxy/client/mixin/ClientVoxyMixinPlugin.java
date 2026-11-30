@@ -31,7 +31,7 @@ public class ClientVoxyMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (mixinClassName.startsWith("me.cortex.voxy.client.mixin.sr.")) return FullDepth.available();
+        if (mixinClassName.startsWith("me.cortex.voxy.client.mixin.sr.")) return irisInstalled && FullDepth.available();
         if (mixinClassName.startsWith("me.cortex.voxy.client.mixin.nvidium.")) return nvidiumInstalled;
         return !mixinClassName.startsWith("me.cortex.voxy.client.mixin.iris.") || irisInstalled;
     }
