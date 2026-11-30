@@ -25,12 +25,16 @@ public class ShadowContractCheck {
         options.lodShadowResolution=0;if(options.validateShadows()!=null)throw new AssertionError("Disabled pack rejected");
         var directory=net.irisshaders.iris.shaderpack.include.AbsolutePackPath.fromAbsolutePath("/program");
         var parsed=IrisShaderPatch.makePatch(null,directory,path->path.equals(directory.resolve("voxy.json"))
-                ?"{\"version\":1,\"uniforms\":[],\"opaquePatchData\":\"void fixture(){}\",\"opaqueDrawBuffers\":[1],\"translucentDrawBuffers\":[13],\"worldCurvature\":{\"contract\":1,\"enabled\":true,\"radiusBlocks\":4096}}":null);
+                ?"{\"version\":1,\"uniforms\":[],\"opaquePatchData\":\"void fixture(){}\",\"opaqueDrawBuffers\":[1],\"translucentDrawBuffers\":[13],\"worldCurvature\":{\"contract\":1,\"enabled\":true,\"radiusBlocks\":4096,\"protectedRadiusBlocks\":256}}":null);
         if(parsed==null)throw new AssertionError("True pack parser fixture failed");
-        // Gson currently ignores unknown curvature fields: acceptance is NOT capability negotiation.
-        if(java.util.Arrays.stream(patch.getDeclaredFields()).anyMatch(field->field.getName().equals("worldCurvature")))
-            throw new AssertionError("Update this negative control when a real curvature contract is introduced");
-        System.out.println("CURVATURE_JSON_NEGATIVE_CONTROL unknown fields accepted; no curvature capability or production state");
+        var curvature=parsed.getWorldCurvature();
+        if(!curvature.enabled()||curvature.contract()!=1||curvature.radiusBlocks()!=4096f||curvature.protectedRadiusBlocks()!=256f)
+            throw new AssertionError("World curvature contract parsed incorrectly: "+curvature);
+        var defaultCurvature=IrisShaderPatch.makePatch(null,directory,path->path.equals(directory.resolve("voxy.json"))
+                ?"{\"version\":1,\"uniforms\":[],\"opaquePatchData\":\"void fixture(){}\",\"opaqueDrawBuffers\":[1],\"translucentDrawBuffers\":[13]}":null);
+        if(defaultCurvature==null||!defaultCurvature.getWorldCurvature().equals(IrisShaderPatch.WorldCurvature.OFF))
+            throw new AssertionError("Omitted worldCurvature must default to OFF");
+        System.out.println("CURVATURE_CONTRACT_PASS enabled contract=1 radius=4096 protected=256 and omitted defaults to OFF");
         var names=new HashSet<String>();
         UniformHolder uniforms=(UniformHolder)Proxy.newProxyInstance(UniformHolder.class.getClassLoader(),new Class[]{UniformHolder.class},
                 (proxy,method,values)->{if(values!=null)for(Object value:values)if(value instanceof String name)names.add(name);return proxy;});

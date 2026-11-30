@@ -32,8 +32,8 @@ public class SettingsCheck {
             var general = VoxyConfigScreenPages.page();
             var performance = VoxyConfigScreenPages.performancePage();
             var rendering = VoxyConfigScreenPages.renderingPage();
-            if (performance.getOptions().size() != 10 || rendering.getOptions().size() != 9)
-                throw new AssertionError("Missing settings controls");
+            if (performance.getOptions().size() != 10 || rendering.getOptions().size() != 10)
+                throw new AssertionError("Missing settings controls: perf=" + performance.getOptions().size() + " render=" + rendering.getOptions().size());
             var storages = new HashSet<>();
             for (var page : java.util.List.of(general, performance, rendering)) {
                 for (var option : page.getOptions()) {
@@ -63,7 +63,7 @@ public class SettingsCheck {
                 if (!Modifier.isVolatile(NoxyRenderConfig.class.getField(field).getModifiers()))
                     throw new AssertionError("Live worker setting is not volatile: " + field);
             }
-            System.out.println("SETTINGS_PASS three pages, 19 controls, shared batch, deferred contract changes, saved JSON, live visibility");
+            System.out.println("SETTINGS_PASS three pages, 20 controls, shared batch, deferred contract changes, saved JSON, live visibility");
         } finally {
             for (String name : java.util.List.of("noxy-config.json", "noxy-render.json", "embeddium-options.json"))
                 Files.deleteIfExists(FMLPaths.CONFIGDIR.get().resolve(name));

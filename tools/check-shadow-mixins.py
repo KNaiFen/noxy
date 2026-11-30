@@ -41,13 +41,25 @@ for line in (BUILD/'moddev/artifacts/intermediateToNamed.srg').read_text().split
 forge=BUILD/'moddev/artifacts/forge-1.20.1-47.4.20.jar'
 run([JAVA/'java.exe','-cp',cp,'RemapDependency',OUT/'named-to-srg.srg',forge,OUT/'forge-srg.jar'],'remap-forge')
 version=next(line.split('=',1)[1].strip() for line in (ROOT/'gradle.properties').read_text().splitlines() if line.startswith('mod_version'))
-release=BUILD/f'libs/noxy-{version}+1.20.1-legacyforge.jar'
+platform=os.environ.get('NATIVE_PLATFORM','windows')
+release=next((p for p in [
+    BUILD/f'libs/noxy-{version}+1.20.1-legacyforge-{platform}.jar',
+    BUILD/f'libs/noxy-{version}+1.20.1-legacyforge.jar',
+    *sorted(p for p in (BUILD/'libs').glob(f'noxy-{version}+1.20.1-legacyforge-*.jar') if not p.name.endswith('-sources.jar')),
+] if p.is_file()), BUILD/f'libs/noxy-{version}+1.20.1-legacyforge-{platform}.jar')
+if not release.is_file():
+    raise FileNotFoundError(f'Missing built Noxy JAR: {release} (run :1.20.1-forge:build first)')
 srg=[str(OUT),str(release),str(OUT/'forge-srg.jar')]
 for raw in paths:
     p=Path(raw)
     if p in [BUILD/'classes/java/main',BUILD/'resources/main',forge]:continue
     for mod,ver in [('oculus','1.20.1-1.8.0'),('embeddium','0.3.31+mc1.20.1')]:
         if p.name.startswith(mod+'-'):
-            raw=str(next((cache/'maven.modrinth'/mod/ver).rglob(f'{mod}-{ver}.jar')))
+            found=next((cache/'maven.modrinth'/mod/ver).rglob(f'{mod}-{ver}.jar'), None)
+            if found is None and mod=='oculus':
+                local_mod=ROOT/'build/rebuild-check/client/mods'/f'{mod}-{ver}.jar'
+                if local_mod.is_file():found=local_mod
+            if found is None:raise FileNotFoundError(f'Missing {mod}-{ver}.jar in Gradle cache')
+            raw=str(found)
     srg.append(raw)
 run([JAVA/'java.exe','-cp',os.pathsep.join(srg),'ShadowMixinCheck','srg',OUT/'targets.txt',OUT/'srg'],'srg-forge085')

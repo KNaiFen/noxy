@@ -23,7 +23,18 @@ cp = os.pathsep.join([str(OUT), *paths, str(sr)])
 compat = ROOT.parent.parent / 'mc-shaders/mod-sr-compat'
 combined_paths = [str(compat / 'build/classes/java/main'), str(compat / 'build/resources/main')]
 for group, name, version in [('org.lwjgl', 'lwjgl-vulkan', '3.3.4'), ('net.neoforged', 'bus', '8.0.5')]:
-    combined_paths.append(str(next((cache / group / name / version).glob('*/*.jar'))))
+    found = next((cache / group / name / version).glob('*/*.jar'), None)
+    if found is None and (cache / group / name).is_dir():
+        found = next((cache / group / name).rglob(f'{name}-*.jar'), None)
+    if found is None:
+        with zipfile.ZipFile(sr) as archive:
+            bundled = next((entry for entry in archive.namelist() if entry.startswith('META-INF/') and entry.endswith('.jar') and Path(entry).name.startswith(f'{name}-')), None)
+            if bundled is not None:
+                found = OUT / Path(bundled).name
+                found.write_bytes(archive.read(bundled))
+    if found is None:
+        raise FileNotFoundError(f'Missing {group}:{name}:{version} in Gradle cache or {sr}')
+    combined_paths.append(str(found))
 combined_cp = os.pathsep.join([cp, *combined_paths])
 
 
@@ -57,14 +68,29 @@ for line in (BUILD / 'moddev/artifacts/intermediateToNamed.srg').read_text().spl
 forge = BUILD / 'moddev/artifacts/forge-1.20.1-47.4.20.jar'
 run([JAVA / 'java.exe', '-cp', cp, 'RemapDependency', OUT / 'named-to-srg.srg', forge, OUT / 'forge-srg.jar'], 'remap-forge')
 version = next(line.split('=', 1)[1].strip() for line in (ROOT / 'gradle.properties').read_text().splitlines() if line.startswith('mod_version'))
-production = [str(OUT), str(BUILD / f'libs/noxy-{version}+1.20.1-legacyforge.jar'), str(OUT / 'forge-srg.jar')]
+platform = os.environ.get('NATIVE_PLATFORM', 'windows')
+release = next((p for p in [
+    BUILD / f'libs/noxy-{version}+1.20.1-legacyforge-{platform}.jar',
+    BUILD / f'libs/noxy-{version}+1.20.1-legacyforge.jar',
+    *sorted(p for p in (BUILD / 'libs').glob(f'noxy-{version}+1.20.1-legacyforge-*.jar') if not p.name.endswith('-sources.jar')),
+] if p.is_file()), BUILD / f'libs/noxy-{version}+1.20.1-legacyforge-{platform}.jar')
+if not release.is_file():
+    raise FileNotFoundError(f'Missing built Noxy JAR: {release} (run :1.20.1-forge:build first)')
+production = [str(OUT), str(release), str(OUT / 'forge-srg.jar')]
 for raw in paths:
     path = Path(raw)
     if path in [BUILD / 'classes/java/main', BUILD / 'resources/main', forge]:
         continue
     for mod, ver in [('oculus', '1.20.1-1.8.0'), ('embeddium', '0.3.31+mc1.20.1')]:
         if path.name.startswith(mod + '-'):
-            raw = str(next((cache / 'maven.modrinth' / mod / ver).rglob(f'{mod}-{ver}.jar')))
+            found = next((cache / 'maven.modrinth' / mod / ver).rglob(f'{mod}-{ver}.jar'), None)
+            if found is None and mod == 'oculus':
+                local_mod = ROOT / 'build/rebuild-check/client/mods' / f'{mod}-{ver}.jar'
+                if local_mod.is_file():
+                    found = local_mod
+            if found is None:
+                raise FileNotFoundError(f'Missing {mod}-{ver}.jar in Gradle cache')
+            raw = str(found)
     production.append(raw)
 production.append(str(sr))
 run([JAVA / 'java.exe', '-cp', os.pathsep.join(production), 'SrIntegrationCheck', 'srg'], 'srg')
