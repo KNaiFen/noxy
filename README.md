@@ -5,7 +5,9 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.27`，Windows 安装包名为 `noxy-0.1.27+1.20.1-legacyforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.33`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.33+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.33+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+
+`0.1.33` 正式支持 Forge 1.20.1 与 NeoForge 1.21.1 双版本（NeoForge 客户端依赖 Sodium），修复并发关停与存储导入可靠性、渲染深度映射与光影补丁、SR 全深度滞留、GL 状态恢复、Chunky Mixin 插件兼容性，以及 NeoForge 光影首帧零尺寸视口与限流期已排队卸载快照刷新等问题；建议配套 Voxy Distant `0.2.65`。
 
 `0.1.27` 自动适配 Serene Seasons Forge `9.1.0.2`：符合气候和光照条件的远景地面、屋顶、树叶顶面在寒冷季节显示雪材质，回暖后恢复原外观；保留真实雪／冰与缓存地形，补齐白桦的目标群系颜色。无需新增季节协议；与 VD 一起使用时升级客户端 VD 至 `0.2.54`，以接受新的 Noxy 版本。适配范围与性能验证见 [季节覆雪说明](../docs/noxy/serene-seasons-compatibility-20261016.md)。
 
