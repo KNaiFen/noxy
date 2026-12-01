@@ -8,6 +8,7 @@ import org.lwjgl.system.MemoryStack;
 import java.util.List;
 
 import static org.lwjgl.opengl.GL46C.*;
+import static org.lwjgl.opengl.NVRepresentativeFragmentTest.GL_REPRESENTATIVE_FRAGMENT_TEST_NV;
 
 /** Render-thread snapshot of the external state a Noxy pass can overwrite. */
 public final class GlStateGuard implements AutoCloseable {
@@ -43,8 +44,9 @@ public final class GlStateGuard implements AutoCloseable {
     private int[][] blend = new int[0][];
     private int textureCount, drawBufferCount, activeTexture, mojangActiveTexture, extraActiveBinding;
     private int drawFramebuffer, readFramebuffer, program, vao, element, array, drawIndirect, dispatchIndirect, parameter;
-    private int depthFunc, cullFace, frontFace, polygonMode;
+    private int depthFunc, cullFace, frontFace, polygonMode, provokingVertex;
     private boolean depthTest, depthWrite, stencilTest, cull, scissor, indirectParameters;
+    private boolean representativeFragments, representativeFragmentTest;
     private int image, imageLevel, imageLayer, imageAccess, imageFormat;
     private boolean imageLayered;
 
@@ -124,11 +126,14 @@ public final class GlStateGuard implements AutoCloseable {
         this.cull = glIsEnabled(GL_CULL_FACE);
         this.cullFace = glGetInteger(GL_CULL_FACE_MODE);
         this.frontFace = glGetInteger(GL_FRONT_FACE);
+        this.provokingVertex = glGetInteger(GL_PROVOKING_VERTEX);
         this.scissor = glIsEnabled(GL_SCISSOR_TEST);
         glGetIntegerv(GL_SCISSOR_BOX, this.scissorBox);
         this.drawIndirect = glGetInteger(GL_DRAW_INDIRECT_BUFFER_BINDING);
         this.dispatchIndirect = glGetInteger(GL_DISPATCH_INDIRECT_BUFFER_BINDING);
         var caps = GL.getCapabilities();
+        this.representativeFragments = caps.GL_NV_representative_fragment_test;
+        if (this.representativeFragments) this.representativeFragmentTest = glIsEnabled(GL_REPRESENTATIVE_FRAGMENT_TEST_NV);
         this.indirectParameters = caps.OpenGL46 || caps.GL_ARB_indirect_parameters;
         if (this.indirectParameters) this.parameter = glGetInteger(GL_PARAMETER_BUFFER_BINDING);
         this.image = glGetIntegeri(GL_IMAGE_BINDING_NAME, 0);
@@ -168,6 +173,8 @@ public final class GlStateGuard implements AutoCloseable {
         setEnabled(GL_CULL_FACE, this.cull);
         glCullFace(this.cullFace);
         glFrontFace(this.frontFace);
+        glProvokingVertex(this.provokingVertex);
+        if (this.representativeFragments) setEnabled(GL_REPRESENTATIVE_FRAGMENT_TEST_NV, this.representativeFragmentTest);
         glPolygonMode(GL_FRONT_AND_BACK, this.polygonMode);
         if (this.scissor) glEnablei(GL_SCISSOR_TEST, 0); else glDisablei(GL_SCISSOR_TEST, 0);
         glScissorIndexed(0, this.scissorBox[0], this.scissorBox[1], this.scissorBox[2], this.scissorBox[3]);

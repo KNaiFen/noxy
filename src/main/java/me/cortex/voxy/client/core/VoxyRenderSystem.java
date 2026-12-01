@@ -33,6 +33,7 @@ import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.thread.ServiceManager;
 import me.cortex.voxy.common.world.WorldEngine;
 import me.cortex.voxy.commonImpl.VoxyCommon;
+import me.cortex.voxy.commonImpl.compat.SableCompat;
 import net.caffeinemc.mods.sodium.client.render.chunk.ChunkRenderMatrices;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -47,6 +48,7 @@ import static org.lwjgl.opengl.GL11.GL_VIEWPORT;
 import static org.lwjgl.opengl.GL11.glFinish;
 import static org.lwjgl.opengl.GL11.glGetIntegerv;
 import static org.lwjgl.opengl.GL11.glViewport;
+import static org.lwjgl.opengl.GL45C.*;
 
 public class VoxyRenderSystem {
     private final WorldEngine worldIn;
@@ -67,6 +69,13 @@ public class VoxyRenderSystem {
 
     private final AbstractRenderPipeline pipeline;
     private final GlStateGuard glState = new GlStateGuard();
+    private final int[] sourceViewport = new int[4];
+    private boolean inLevelFrame, opaquePrepared;
+    private DeferredFrame deferredFrame;
+
+    private record DeferredFrame(Viewport<?> viewport, int sourceFb, int sourceDepth, int width, int height,
+                                 int textureWidth, int textureHeight, int format) {}
+
     public AbstractRenderPipeline getPipeline() { return this.pipeline; }
     private final RenderProperties properties;
 
@@ -256,7 +265,87 @@ public class VoxyRenderSystem {
         return viewport;
     }
 
+    public boolean isInLevelFrame() { return this.inLevelFrame; }
+
+    public void beginLevelFrame() {
+        this.inLevelFrame = true;
+        this.opaquePrepared = false;
+        if (this.deferredFrame != null) this.discardDeferredFrame();
+        if (this.pipeline instanceof IrisVoxyRenderPipeline iris) iris.clearDeferredTranslucents();
+        if (this.pipeline instanceof NormalRenderPipeline normal) normal.clearLateBeacons();
+    }
+
+    public void prepareOpaque(Viewport<?> viewport) {
+        this.opaquePrepared = true;
+    }
+
+    public void discardDeferredFrame() {
+        this.deferredFrame = null;
+    }
+
+    public void endLevelFrame() {
+        this.inLevelFrame = false;
+        if (this.deferredFrame != null) this.discardDeferredFrame();
+    }
+
+    // Called only from the standard Sodium CUTOUT pass.
+    public boolean tryDeferOpaque(Viewport<?> viewport) {
+        if (!this.isInLevelFrame() || IrisUtil.irisShadowActive() || VoxyClient.disableSodiumChunkRender()
+                || !SableCompat.hasLoadedSubLevels(Minecraft.getInstance().level)
+                || viewport == null || viewport.width <= 0 || viewport.height <= 0) return false;
+
+        int sourceFb = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        if (sourceFb == 0 || glGetNamedFramebufferAttachmentParameteri(sourceFb, GL_DEPTH_ATTACHMENT,
+                GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) != GL_TEXTURE) return false;
+        int depth = glGetNamedFramebufferAttachmentParameteri(sourceFb, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        if (depth == 0 || !glIsTexture(depth) || glGetTextureParameteri(depth, GL_TEXTURE_TARGET) != GL_TEXTURE_2D
+                || glGetNamedFramebufferAttachmentParameteri(sourceFb, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL) != 0) return false;
+        int format = glGetTextureLevelParameteri(depth, 0, GL_TEXTURE_INTERNAL_FORMAT);
+        if (format == 0) return false;
+        glGetIntegerv(GL_VIEWPORT, this.sourceViewport);
+        if (this.sourceViewport[0] != 0 || this.sourceViewport[1] != 0) return false;
+        int width = this.sourceViewport[2], height = this.sourceViewport[3];
+        int textureWidth = glGetTextureLevelParameteri(depth, 0, GL_TEXTURE_WIDTH);
+        int textureHeight = glGetTextureLevelParameteri(depth, 0, GL_TEXTURE_HEIGHT);
+        boolean fullViewport = viewport.width == textureWidth && viewport.height == textureHeight;
+        boolean fullGlViewport = width == textureWidth && height == textureHeight;
+        boolean sameRaster = this.pipeline instanceof IrisVoxyRenderPipeline iris
+                ? (iris.usesViewportDimensions() ? fullGlViewport && viewport.width <= textureWidth && viewport.height <= textureHeight : fullViewport)
+                : fullViewport && fullGlViewport;
+        if (!sameRaster) return false;
+
+        if (!this.opaquePrepared) this.prepareOpaque(viewport);
+        try (var ignored = this.glState.capture()) {
+            this.pipeline.captureTerrainDepth(depth, viewport.width, viewport.height);
+        }
+        this.deferredFrame = new DeferredFrame(viewport, sourceFb, depth, width, height, textureWidth, textureHeight, format);
+        return true;
+    }
+
+    public void renderDeferredOpaque() {
+        var pending = this.deferredFrame;
+        if (pending == null) return;
+        this.deferredFrame = null;
+        int fb = pending.sourceFb(), depth = pending.sourceDepth();
+        if (!glIsFramebuffer(fb) || glCheckNamedFramebufferStatus(fb, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE
+                || glGetNamedFramebufferAttachmentParameteri(fb, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) != GL_TEXTURE
+                || glGetNamedFramebufferAttachmentParameteri(fb, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) != depth
+                || glGetNamedFramebufferAttachmentParameteri(fb, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL) != 0
+                || !glIsTexture(depth) || glGetTextureParameteri(depth, GL_TEXTURE_TARGET) != GL_TEXTURE_2D
+                || glGetTextureLevelParameteri(depth, 0, GL_TEXTURE_WIDTH) != pending.textureWidth()
+                || glGetTextureLevelParameteri(depth, 0, GL_TEXTURE_HEIGHT) != pending.textureHeight()
+                || glGetTextureLevelParameteri(depth, 0, GL_TEXTURE_INTERNAL_FORMAT) != pending.format()) {
+            this.discardDeferredFrame();
+            return;
+        }
+        this.renderOpaque(pending.viewport(), pending);
+    }
+
     public void renderOpaque(Viewport<?> viewport) {
+        this.renderOpaque(viewport, null);
+    }
+
+    private void renderOpaque(Viewport<?> viewport, DeferredFrame pending) {
         if (viewport == null) {
             return;
         }
@@ -267,12 +356,13 @@ public class VoxyRenderSystem {
 
         try (var state = this.pipeline instanceof IrisVoxyRenderPipeline iris
                 ? iris.captureState(this.glState) : this.glState.capture()) {
+            if (pending == null && (!this.inLevelFrame || !this.opaquePrepared)) this.prepareOpaque(viewport);
             TimingStatistics.resetSamplers();
             TimingStatistics.all.start();
             GPUTiming.INSTANCE.marker();//Start marker
             TimingStatistics.main.start();
 
-            int boundFB = state.drawFramebuffer();
+            int boundFB = pending == null ? state.drawFramebuffer() : pending.sourceFb();
             glViewport(0, 0, viewport.width, viewport.height);
             if (boundFB == 0) {
                 throw new IllegalStateException("Cannot use the default framebuffer as cannot source from it");
@@ -288,7 +378,11 @@ public class VoxyRenderSystem {
             TimingStatistics.E.stop();
 
             GPUTiming.INSTANCE.marker();
-            this.pipeline.runPipeline(viewport, boundFB, state.viewportWidth(), state.viewportHeight());
+            if (pending == null) {
+                this.pipeline.runPipeline(viewport, boundFB, state.viewportWidth(), state.viewportHeight());
+            } else {
+                this.pipeline.runDeferredPipeline(viewport, boundFB, pending.width(), pending.height());
+            }
             GPUTiming.INSTANCE.marker();
 
             TimingStatistics.main.stop();
@@ -466,6 +560,7 @@ public class VoxyRenderSystem {
     }
 
     public void shutdown() {
+        if (this.deferredFrame != null) this.discardDeferredFrame();
         Logger.info("Flushing download stream");
         DownloadStream.INSTANCE.flushWaitClear();
         Logger.info("Shutting down rendering");

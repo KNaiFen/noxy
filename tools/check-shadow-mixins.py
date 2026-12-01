@@ -16,7 +16,7 @@ paths.insert(0,str(OUT/'mixinextras.jar'))
 cp=os.pathsep.join([str(OUT),*paths])
 mixins=['iris.MixinProgramSet','iris.MixinIrisRenderingPipeline','iris.MixinIris','iris.MixinStandardMacros',
         'sodium.AccessorSodiumWorldRenderer','sodium.AccessorRenderSectionManager','sodium.MixinRenderSectionManager','iris.MixinIrisSamplers',
-        'minecraft.MixinBeaconFrame','minecraft.MixinBeaconChunk','minecraft.MixinBeaconChanges',
+        'minecraft.MixinLevelRenderer','minecraft.MixinBeaconFrame','minecraft.MixinBeaconChunk','minecraft.MixinBeaconChanges',
         'minecraft.MixinBeaconObservation','minecraft.MixinBeaconOwnership']
 targets=['net.irisshaders.iris.shaderpack.programs.ProgramSet','net.irisshaders.iris.pipeline.IrisRenderingPipeline',
          'net.irisshaders.iris.Iris','net.irisshaders.iris.gl.shader.StandardMacros',

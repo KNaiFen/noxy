@@ -30,6 +30,22 @@ public abstract class MixinLevelRenderer implements IGetVoxyRenderSystem {
         return this.renderer;
     }
 
+    @Inject(method = "renderLevel", at = @At("HEAD"))
+    private void voxy$beginLevelFrame(CallbackInfo ci) {
+        if (this.renderer != null) this.renderer.beginLevelFrame();
+    }
+
+    @Inject(method = "renderLevel", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/DimensionSpecialEffects;constantAmbientLight()Z", ordinal = 0, shift = At.Shift.AFTER))
+    private void voxy$renderDeferredOpaque(CallbackInfo ci) {
+        if (this.renderer != null) this.renderer.renderDeferredOpaque();
+    }
+
+    @Inject(method = "renderLevel", at = @At("RETURN"))
+    private void voxy$endLevelFrame(CallbackInfo ci) {
+        if (this.renderer != null) this.renderer.endLevelFrame();
+    }
+
     @Inject(method = "allChanged()V", at = @At("RETURN"), order = 900)//We want to inject before sodium
     private void voxy$reloadVoxyRenderer(CallbackInfo ci) {
         if (this.renderer != null && me.cortex.voxy.client.compat.SeasonalSnow.isSeasonRefresh()

@@ -9,6 +9,7 @@ import me.cortex.voxy.client.core.rendering.hierachical.AsyncNodeManager;
 import me.cortex.voxy.client.core.rendering.hierachical.HierarchicalOcclusionTraverser;
 import me.cortex.voxy.client.core.rendering.hierachical.NodeCleaner;
 import me.cortex.voxy.client.core.rendering.post.FullscreenBlit;
+import me.cortex.voxy.client.core.rendering.post.DepthSnapshot;
 import me.cortex.voxy.client.core.rendering.objects.DistantObjectRenderer;
 import me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer;
 import me.cortex.voxy.client.core.rendering.util.DepthFramebuffer;
@@ -22,6 +23,7 @@ import org.lwjgl.system.MemoryUtil;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
+import static me.cortex.voxy.client.core.rendering.post.DepthSnapshot.DEPTH_SAMPLER;
 import static org.lwjgl.opengl.GL11C.GL_ALWAYS;
 import static org.lwjgl.opengl.GL11C.GL_DEPTH_TEST;
 import static org.lwjgl.opengl.GL11C.GL_EQUAL;
@@ -44,6 +46,8 @@ import static org.lwjgl.opengl.GL42.*;
 import static org.lwjgl.opengl.GL45.glClearNamedFramebufferfi;
 import static org.lwjgl.opengl.GL45.glGetNamedFramebufferAttachmentParameteri;
 import static org.lwjgl.opengl.GL45C.glBindTextureUnit;
+import static org.lwjgl.opengl.GL45C.GL_CLIP_DEPTH_MODE;
+import static org.lwjgl.opengl.GL45C.GL_ZERO_TO_ONE;
 
 public abstract class AbstractRenderPipeline extends TrackedObject {
     public final RenderProperties properties;
@@ -60,16 +64,13 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
     private float objectSourceU, objectSourceV;
 
     private final FullscreenBlit depthStencilSetup;
+    private DepthSnapshot terrainSnapshot;
+    private FullscreenBlit sableVanillaMask, sableDepth;
+    private int vanillaTerrainDepth;
 
     public final DepthFramebuffer fb = new DepthFramebuffer(GL_DEPTH24_STENCIL8);
 
     protected final boolean deferTranslucency;
-
-    private static final int DEPTH_SAMPLER = glGenSamplers();
-    static {
-        glSamplerParameteri(DEPTH_SAMPLER, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glSamplerParameteri(DEPTH_SAMPLER, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    }
 
     protected AbstractRenderPipeline(RenderProperties properties, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier, boolean deferTranslucency, me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature worldCurvature) {
         this.properties = properties;
@@ -111,6 +112,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         var rs = ((AbstractSectionRenderer)this.sectionRenderer);
         GPUTiming.INSTANCE.marker("RO");
         rs.renderOpaque(viewport);
+        if (this.sableDeferredFrame()) this.keepOpaqueStencil();
         var occlusionDebug = VoxyClient.getOcclusionDebugState();
         if (occlusionDebug==0) {
             GPUTiming.INSTANCE.marker("I");
@@ -120,19 +122,27 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
 
         if (occlusionDebug<=1) {
             TimingStatistics.G.start();
+            if (this.sableDeferredFrame()) this.keepOpaqueStencil();
             rs.buildDrawCalls(viewport);
             TimingStatistics.G.stop();
         }
 
         GPUTiming.INSTANCE.marker("TP");
         rs.renderTemporal(viewport);
+        if (this.sableDeferredFrame()) {
+            this.keepOpaqueStencil();
+            glDepthFunc(this.properties.closerEqualDepthCompare());
+        }
 
         rs.postOpaquePreperation(viewport);
 
         this.postOpaquePreTranslucent(viewport, sourceFrameBuffer);
         GPUTiming.INSTANCE.marker("RT");
 
-        if (!this.deferTranslucency && !(this instanceof NormalRenderPipeline normal && normal.hasBeacons())) {
+        // Iris must copy the opaque source depth before deferred LOD water writes the translucent targets.
+        boolean deferredInIris = this instanceof IrisVoxyRenderPipeline iris && iris.deferFrameTranslucents();
+        if (!deferredInIris && !(this instanceof NormalRenderPipeline normal && normal.hasBeacons())) {
+            if (this.sableDeferredFrame()) useTranslucentStencil();
             rs.renderTranslucent(viewport);
         }
         GPUTiming.INSTANCE.marker();
@@ -141,7 +151,30 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         glBindFramebuffer(GL_FRAMEBUFFER, sourceFrameBuffer);
     }
 
-    protected void initDepthStencil(int sourceFrameBuffer, int targetFb, int srcWidth, int srcHeight, int width, int height) {
+    final void captureTerrainDepth(int sourceDepth, int width, int height) {
+        if (this.terrainSnapshot == null) this.terrainSnapshot = new DepthSnapshot(this.properties);
+        this.terrainSnapshot.capture(sourceDepth, width, height);
+    }
+
+    final void runDeferredPipeline(Viewport<?> viewport, int sourceFramebuffer, int srcWidth, int srcHeight) {
+        this.vanillaTerrainDepth = this.terrainSnapshot.texture();
+        try {
+            this.runPipeline(viewport, sourceFramebuffer, srcWidth, srcHeight);
+        } finally {
+            this.vanillaTerrainDepth = 0;
+        }
+    }
+
+    protected final boolean sableDeferredFrame() { return this.vanillaTerrainDepth != 0; }
+
+    protected static float sourceClearDepth(Viewport<?> viewport) {
+        return viewport.vanillaProjection.m32() < 0 ? 1.0f : 0.0f;
+    }
+
+    protected void initDepthStencil(Viewport<?> viewport, int sourceFrameBuffer, int targetFb, int srcWidth, int srcHeight) {
+        glDisable(GL_SCISSOR_TEST);
+        glDepthMask(true);
+        glStencilMask(0xFF);
         glClearNamedFramebufferfi(targetFb, GL_DEPTH_STENCIL, 0, this.properties.clearDepth(), 1);
         // using blit to copy depth from mismatched depth formats is not portable so instead a full screen pass is performed for a depth copy
         // the mismatched formats in this case is the d32 to d24s8
@@ -157,28 +190,105 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         glStencilMask(0xFF);
 
 
-        this.depthStencilSetup.bind();
         int depthTexture = glGetNamedFramebufferAttachmentParameteri(sourceFrameBuffer, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-        glBindTextureUnit(0, depthTexture);
         glBindSampler(0, DEPTH_SAMPLER);
-        this.objectSourceU = (float)width / srcWidth;
-        this.objectSourceV = (float)height / srcHeight;
-        glUniform2f(1, this.objectSourceU, this.objectSourceV);
-        glDepthMask(true);
+        this.objectSourceU = (float)viewport.width / srcWidth;
+        this.objectSourceV = (float)viewport.height / srcHeight;
         glColorMask(false,false,false,false);
-        this.depthStencilSetup.blit();
-
+        if (this.sableDeferredFrame()) {
+            this.initSableDepth(viewport, depthTexture);
+            this.keepOpaqueStencil();
+        } else {
+            this.depthStencilSetup.bind();
+            glBindTextureUnit(0, depthTexture);
+            glUniform2f(1, this.objectSourceU, this.objectSourceV);
+            this.depthStencilSetup.blit();
+            // Make Voxy terrain render only where there isn't vanilla terrain.
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            glStencilFunc(GL_EQUAL, 1, 0xFF);
+        }
 
         glDepthFunc(this.properties.closerEqualDepthCompare());
         glColorMask(true,true,true,true);
+    }
 
-        //Make voxy terrain render only where there isnt mc terrain
-        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    private void initSableDepth(Viewport<?> viewport, int depthTexture) {
+        if (this.sableVanillaMask == null) {
+            this.sableVanillaMask = new FullscreenBlit(this.properties, "voxy:post/setup_sable_vanilla_mask.frag");
+        }
+        if (this.sableDepth == null) {
+            this.sableDepth = new FullscreenBlit(this.properties, "voxy:post/setup_sable_depth.frag", builder -> {
+                if (this.hasTAA()) builder.define("SABLE_TAA").replace("/* SABLE_TAA_FUNCTION */", this.taaFunction("sableTaaShift"));
+            });
+        }
+        glDisable(GL_CULL_FACE);
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        glBindTextureUnit(0, this.vanillaTerrainDepth);
+        glBindTextureUnit(1, depthTexture);
+        glBindSampler(1, DEPTH_SAMPLER);
+        float sourceClear = sourceClearDepth(viewport);
+        this.sableVanillaMask.bind();
+        glUniform1f(0, sourceClear);
+        this.sableVanillaMask.blit();
+
         glStencilFunc(GL_EQUAL, 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
+        glStencilMask(0x03);
+        this.sableDepth.bind();
+        boolean zeroToOne = glGetInteger(GL_CLIP_DEPTH_MODE) == GL_ZERO_TO_ONE;
+        glUniform1f(0, sourceClear);
+        glUniform2f(1, zeroToOne ? 1 : 2, zeroToOne ? 0 : -1);
+        glUniform2f(2, viewport.width, viewport.height);
+        new Matrix4f(viewport.vanillaProjection).invert().getToAddress(SCRATCH);
+        nglUniformMatrix4fv(3, 1, false, SCRATCH);
+        viewport.projection.getToAddress(SCRATCH);
+        nglUniformMatrix4fv(4, 1, false, SCRATCH);
+        if (this.hasTAA()) this.bindUniforms();
+        this.sableDepth.blit();
+        glBindSampler(1, 0);
+    }
+
+    protected final void useOpaqueStencil() {
+        if (!this.sableDeferredFrame()) return;
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_LEQUAL, 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+        glStencilMask(0x01);
+        glDepthFunc(this.properties.closerDepthCompare());
+    }
+
+    private void keepOpaqueStencil() {
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_LEQUAL, 1, 0xFF);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        glStencilMask(0x00);
+    }
+
+    protected static void useTranslucentStencil() {
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_EQUAL, 1, 0x01);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        glStencilMask(0x00);
+    }
+
+    protected final void writeStencilDepth(FullscreenBlit shader, int reference, int mask) {
+        this.fb.bind();
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_DEPTH_TEST);
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_EQUAL, reference, mask);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        glStencilMask(0x00);
+        glDepthFunc(GL_ALWAYS);
+        glDepthMask(true);
+        glColorMask(false, false, false, false);
+        shader.blit();
+        glColorMask(true, true, true, true);
+        glDepthFunc(this.properties.closerEqualDepthCompare());
     }
 
     private static final long SCRATCH = MemoryUtil.nmemAlloc(4*4*4);
-    protected static void transformBlitDepth(FullscreenBlit blitShader, int srcDepthTex, int dstFB, Viewport<?> viewport, Matrix4f targetTransform) {
+    protected void transformBlitDepth(FullscreenBlit blitShader, int srcDepthTex, int dstFB, Viewport<?> viewport, Matrix4f targetTransform) {
         // at this point the dst frame buffer doesn't have a stencil attachment so we don't need to keep the stencil test on for the blit
         // in the worst case the dstFB does have a stencil attachment causing this pass to become 'corrupted'
         glDisable(GL_STENCIL_TEST);
@@ -186,12 +296,15 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
 
         blitShader.bind();
         glBindTextureUnit(0, srcDepthTex);
+        glBindSampler(0, DEPTH_SAMPLER);
         new Matrix4f(viewport.MVP).invert().getToAddress(SCRATCH);
         nglUniformMatrix4fv(1, 1, false, SCRATCH);//inverse fromProjection
         targetTransform.getToAddress(SCRATCH);//new Matrix4f(tooProjection).mul(vp.modelView).get(data);
         nglUniformMatrix4fv(2, 1, false, SCRATCH);//tooProjection
 
         glEnable(GL_DEPTH_TEST);
+        glDepthFunc(this.properties.closerEqualDepthCompare());
+        glDepthMask(true);
         blitShader.blit();
         glDisable(GL_STENCIL_TEST);
         glDisable(GL_DEPTH_TEST);
@@ -229,6 +342,9 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
 
     @Override
     protected void free0() {
+        if (this.terrainSnapshot != null) this.terrainSnapshot.free();
+        if (this.sableVanillaMask != null) this.sableVanillaMask.delete();
+        if (this.sableDepth != null) this.sableDepth.delete();
         if (this.objectRenderer != null) this.objectRenderer.free();
         this.fb.free();
         if(this.sectionRenderer!=null)this.sectionRenderer.free();

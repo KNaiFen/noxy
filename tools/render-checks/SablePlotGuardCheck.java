@@ -75,6 +75,12 @@ public final class SablePlotGuardCheck {
         require(!SableCompat.isPlotChunk(otherLevel, X, Z), "level without container");
         require(!SableCompat.isPlotChunk(level, X + 1, Z), "adjacent chunk outside Plot");
         require(installed ? SubLevelContainer.lookups == 3 : SubLevelContainer.lookups == 0, "optional API lookups");
+        require(!SableCompat.hasLoadedSubLevels(null), "null Sable depth level");
+        require(!SableCompat.hasLoadedSubLevels(otherLevel), "missing Sable container");
+        require(!SableCompat.hasLoadedSubLevels(level), "empty Sable container");
+        SubLevelContainer.loadedCount = 1;
+        require(SableCompat.hasLoadedSubLevels(level) == installed, "loaded Sable sub-level");
+        require(SubLevelContainer.listLookups == 0, "preferred count getter bypassed");
 
         var plot = chunk(unsafe, level, X, Z);
         var mainland = chunk(unsafe, level, X + 1, Z);
@@ -129,7 +135,7 @@ public final class SablePlotGuardCheck {
             VoxyCommon.shutdownInstance();
             RemoteLodHooks.handler = null;
         }
-        System.out.println("SABLE_PLOT_GUARD_PASS " + args[0] + ", per-level bounds, remote dispatch and local admission");
+        System.out.println("SABLE_PLOT_GUARD_PASS " + args[0] + ", per-level bounds, loaded count, remote dispatch and local admission");
     }
 
     private static LevelChunk chunk(Unsafe unsafe, Level level, int x, int z) throws Exception {

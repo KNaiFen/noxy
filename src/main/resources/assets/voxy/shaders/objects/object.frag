@@ -47,10 +47,9 @@ void main() {
         vec4 scene = inverseSourceProjection * vec4(ndc, nearDepth * depthToNdc.x + depthToNdc.y, 1.0);
         vec4 object = inverseObjectProjection * vec4(ndc, gl_FragCoord.z * depthToNdc.x + depthToNdc.y, 1.0);
         if (object.z / object.w < scene.z / scene.w) discard;
-    } else {
-        float farDepth = texelFetch(terrainDepth, ivec2(gl_FragCoord.xy), 0).r;
-        if (!DEPTH_SCALAR_COMPARE_EQUAL(gl_FragCoord.z, farDepth)) discard;
     }
+    float farDepth = texelFetch(terrainDepth, ivec2(gl_FragCoord.xy), 0).r;
+    if (farDepth != NEAR && farDepth != FAR && !DEPTH_SCALAR_COMPARE_EQUAL(gl_FragCoord.z, farDepth)) discard;
     vec4 colour = texture(objectTexture, objectUv) * objectColour;
     if (colour.a <= 0.1) discard;
     colour.a = 1.0;

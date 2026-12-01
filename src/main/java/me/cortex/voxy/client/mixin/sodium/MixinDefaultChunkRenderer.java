@@ -35,7 +35,7 @@ public abstract class MixinDefaultChunkRenderer extends ShaderChunkRenderer {
         CallbackInfo ci) {
         if (VoxyClient.disableSodiumChunkRender()) {
             super.begin(renderPass);
-            this.doRender(matrices, renderPass, camera);
+            this.doRender(matrices, renderPass, camera, false);
             super.end(renderPass);
             ci.cancel();
         }
@@ -46,11 +46,11 @@ public abstract class MixinDefaultChunkRenderer extends ShaderChunkRenderer {
         //? if 1.21.1
         boolean indexedRenderingEnabled,
         CallbackInfo ci) {
-        this.doRender(matrices, renderPass, camera);
+        this.doRender(matrices, renderPass, camera, !VoxyClient.disableSodiumChunkRender());
     }
 
     @Unique
-    private void doRender(ChunkRenderMatrices matrices, TerrainRenderPass renderPass, CameraTransform camera) {
+    private void doRender(ChunkRenderMatrices matrices, TerrainRenderPass renderPass, CameraTransform camera, boolean allowDeferred) {
         if (renderPass == DefaultTerrainRenderPasses.CUTOUT) {
             var renderer = ((IGetVoxyRenderSystem) Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
             if (renderer != null) {
@@ -60,7 +60,7 @@ public abstract class MixinDefaultChunkRenderer extends ShaderChunkRenderer {
                 } else {
                     viewport = renderer.setupViewport(matrices.projection(), matrices.modelView(), camera.x, camera.y, camera.z);
                 }
-                renderer.renderOpaque(viewport);
+                if (!allowDeferred || !renderer.tryDeferOpaque(viewport)) renderer.renderOpaque(viewport);
             }
         }
     }

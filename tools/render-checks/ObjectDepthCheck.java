@@ -234,6 +234,10 @@ public class ObjectDepthCheck {
                 s.followingPixel("following entity front",2,true);
                 s.reset(5,Float.POSITIVE_INFINITY,true);
                 s.draw(s.instance(10,RED,0,identity)); s.expect("source occludes",clear,s.properties.inverseClearDepth());
+                s.reset(40,10,false);
+                s.draw(s.instance(20,RED,0,identity)); s.expect("Sable behind LOD: farther object occluded",clear,s.depth(s.view.projection,10));
+                s.reset(40,Float.POSITIVE_INFINITY,false);
+                s.draw(s.instance(20,RED,0,identity)); s.expect("Sable FAR placeholder allows front object",RED,s.depth(s.view.projection,20));
                 s.reset(Float.POSITIVE_INFINITY,40,false);
                 s.draw(s.instance(10,RED,0,identity)); s.expect("mountain front",RED,s.depth(s.view.projection,10));
                 s.reset(Float.POSITIVE_INFINITY,40,false);

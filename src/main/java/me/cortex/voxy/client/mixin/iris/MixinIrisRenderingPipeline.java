@@ -107,7 +107,8 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
 
     @Inject(method="beginTranslucents",at=@At("HEAD"),remap=false)
     private void voxy$beaconCore(CallbackInfo ci){
-        if(this.pipeline==null||this.pipeline.thePipeline==null||!this.pipeline.thePipeline.hasBeacons())return;
+        if(this.pipeline==null||this.pipeline.thePipeline==null||!this.pipeline.thePipeline.hasBeacons()
+                ||!this.pipeline.thePipeline.hasPendingDeferredTranslucents())return;
         var renderer=((IGetVoxyRenderSystem)Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
         //? if 1.21.1 {
         float partial=Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
@@ -118,10 +119,12 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
     }
 
     @Inject(method="beginTranslucents",at=@At(value="INVOKE",target="Lnet/irisshaders/iris/targets/RenderTargets;copyPreTranslucentDepth()V",shift=At.Shift.AFTER),remap=false)
-    private void voxy$beaconTranslucents(CallbackInfo ci){
-        if(this.pipeline==null||this.pipeline.thePipeline==null||!this.pipeline.thePipeline.hasBeacons())return;
+    private void voxy$deferredTranslucents(CallbackInfo ci){
+        if(this.pipeline==null||this.pipeline.thePipeline==null)return;
+        var pipeline=this.pipeline.thePipeline;
+        if(!pipeline.hasBeacons()&&!pipeline.hasPendingDeferredTranslucents())return;
         var renderer=((IGetVoxyRenderSystem)Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
-        if(renderer!=null&&renderer.getViewport()!=null)this.pipeline.thePipeline.renderBeaconTranslucents(renderer.getViewport());
+        if(renderer!=null&&renderer.getViewport()!=null)pipeline.renderDeferredTranslucents(renderer.getViewport());
     }
 
     @Override

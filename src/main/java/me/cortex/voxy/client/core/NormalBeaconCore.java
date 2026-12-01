@@ -87,6 +87,7 @@ final class NormalBeaconCore {
         if(resized||colourAttachment!=colour){glNamedFramebufferTexture(depth.framebuffer.id,GL_COLOR_ATTACHMENT0,colour,0);depth.framebuffer.verify();colourAttachment=colour;}
         depth.clear(1);
         glBindFramebuffer(GL_FRAMEBUFFER,depth.framebuffer.id);glDisable(GL_STENCIL_TEST);
+        org.lwjgl.opengl.GL14C.glBlendEquation(org.lwjgl.opengl.GL14C.GL_FUNC_ADD);
         if(this.patched)glDisable(GL_BLEND);else {glEnable(GL_BLEND);glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);}
         glDisable(GL_CULL_FACE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glDepthMask(true);
         shader.bind();glBindVertexArray(me.cortex.voxy.client.core.gl.GlVertexArray.STATIC_VAO);

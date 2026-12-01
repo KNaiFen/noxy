@@ -2,6 +2,7 @@ package me.cortex.voxy.client.core;
 
 import me.cortex.voxy.client.core.gl.GlBuffer;
 import me.cortex.voxy.client.core.gl.GlStateGuard;
+import me.cortex.voxy.client.core.gl.GlTexture;
 import me.cortex.voxy.client.core.beacon.SeenBeacons;
 import me.cortex.voxy.client.core.rendering.shadow.LodShadowRenderer;
 import me.cortex.voxy.client.core.rendering.section.geometry.BasicSectionGeometryData;
@@ -27,6 +28,7 @@ import static org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT;
 import static org.lwjgl.opengl.GL30C.*;
 import static org.lwjgl.opengl.GL31.GL_UNIFORM_BUFFER;
 import static org.lwjgl.opengl.GL45C.*;
+import static me.cortex.voxy.client.core.rendering.post.DepthSnapshot.DEPTH_SAMPLER;
 
 public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final IrisVoxyRenderPipelineData data;
@@ -41,7 +43,11 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final FullscreenBlit depthBlit;
     public final DepthFramebuffer fbTranslucent = new DepthFramebuffer(this.fb.getFormat());
 
-    private final FullscreenBlit shaderDepthHackFixTransformBlit;
+    private FullscreenBlit depthFar;
+    private FullscreenBlit clearOverriddenSourceDepth;
+    private GlTexture stencilView;
+    private int stencilViewSource;
+    private boolean pendingTranslucents;
 
     private final GlBuffer shaderUniforms;
     private NormalBeaconCore beaconCore;
@@ -50,6 +56,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final GlStateGuard beaconState = new GlStateGuard();
     private final boolean beacons;
     public boolean hasBeacons(){return this.beacons;}
+    boolean usesViewportDimensions() { return this.data.useViewportDims; }
 
     public IrisVoxyRenderPipeline(RenderProperties properties, IrisVoxyRenderPipelineData data, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {
         super(properties, nodeManager, nodeCleaner, traversal, frexSupplier, data.shouldDeferTranslucency()||
@@ -93,10 +100,8 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         }
 
         if (!this.data.skipShaderDepthHackFix) {
-            this.shaderDepthHackFixTransformBlit = new FullscreenBlit(properties, "voxy:post/fullscreen2.vert", "voxy:post/noop.frag");
-            rollback.push(this.shaderDepthHackFixTransformBlit::delete);
-        } else {
-            this.shaderDepthHackFixTransformBlit = null;
+            this.depthFar = new FullscreenBlit(properties, "voxy:post/depth_far.frag");
+            rollback.push(this.depthFar::delete);
         }
 
         this.depthBlit = new FullscreenBlit(properties, "voxy:post/blit_texture_depth_cutout.frag");
@@ -136,6 +141,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     @Override
     public void free() {
+        this.clearDeferredTranslucents();
         if(this.beaconCore!=null)this.beaconCore.free();
         if (this.shadows != null) this.shadows.free();
         if (this.data.thePipeline != this) {
@@ -146,9 +152,9 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         this.depthBlit.delete();
         this.fbTranslucent.free();
 
-        if (this.shaderDepthHackFixTransformBlit != null) {
-            this.shaderDepthHackFixTransformBlit.delete();
-        }
+        if (this.depthFar != null) this.depthFar.delete();
+        if (this.clearOverriddenSourceDepth != null) this.clearOverriddenSourceDepth.delete();
+        if (this.stencilView != null) this.stencilView.free();
 
         if (this.shaderUniforms != null) {
             this.shaderUniforms.free();
@@ -171,7 +177,10 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     @Override
     protected int setup(Viewport<?> viewport, int sourceFramebuffer, int srcWidth, int srcHeight) {
         if(this.beaconCore!=null)this.beaconCore.beginFrame();
-        this.fb.resize(viewport.width, viewport.height);
+        if (this.fb.resize(viewport.width, viewport.height) && this.stencilView != null) {
+            this.stencilView.free();
+            this.stencilView = null;
+        }
         this.fbTranslucent.resize(viewport.width, viewport.height);
 
         if (false) {//TODO: only do this if shader specifies
@@ -185,23 +194,31 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
             srcWidth = viewport.width;
             srcHeight = viewport.height;
         }
-        this.initDepthStencil(sourceFramebuffer, this.fb.framebuffer.id, srcWidth, srcHeight, viewport.width, viewport.height);
+        this.initDepthStencil(viewport, sourceFramebuffer, this.fb.framebuffer.id, srcWidth, srcHeight);
         return this.fb.getDepthTex().id;
     }
 
     @Override
     protected void postOpaquePreTranslucent(Viewport<?> viewport, int sourceFrameBuffer) {
-        if (this.shaderDepthHackFixTransformBlit != null) {
+        boolean sable = this.sableDeferredFrame();
+        if (sable) {
+            if (this.depthFar == null) this.depthFar = new FullscreenBlit(this.properties, "voxy:post/depth_far.frag");
+            if (this.data.skipShaderDepthHackFix) this.writeStencilDepth(this.depthFar, 2, 0xFF);
+            else this.writeStencilDepth(this.depthFar, 0, 0x01);
+        } else if (this.depthFar != null && !this.data.skipShaderDepthHackFix) {
             this.fb.bind();
             glEnable(GL_DEPTH_TEST);
             glColorMask(false, false, false, false);
             glDepthFunc(GL_ALWAYS);
-            glStencilFunc(GL_EQUAL, 0, 0xFF);//set the depth to 1 where the mask is 0
-            this.shaderDepthHackFixTransformBlit.blit();
-            glStencilFunc(GL_EQUAL, 1, 0xFF);//revert the mask test
+            glDepthMask(true);
+            glStencilFunc(GL_EQUAL, 0, 0xFF);
+            this.depthFar.blit();
+            glStencilFunc(GL_EQUAL, 1, 0xFF);
             glDepthFunc(this.properties.closerEqualDepthCompare());
             glColorMask(true, true, true, true);
         }
+
+        if (sable && !this.data.renderToVanillaDepth) this.clearOverriddenSourceDepth(viewport, sourceFrameBuffer);
 
         glTextureBarrier();
 
@@ -220,6 +237,40 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         glBlitNamedFramebuffer(this.fb.framebuffer.id, this.fbTranslucent.framebuffer.id, 0,0, viewport.width, viewport.height, 0,0, viewport.width, viewport.height, msk, GL_NEAREST);
     }
 
+    private void clearOverriddenSourceDepth(Viewport<?> viewport, int sourceFramebuffer) {
+        var depth = this.fb.getDepthTex();
+        if (this.stencilView == null || this.stencilViewSource != depth.id) {
+            if (this.stencilView != null) this.stencilView.free();
+            this.stencilView = depth.createView();
+            this.stencilViewSource = depth.id;
+            glTextureParameteri(this.stencilView.id, GL_DEPTH_STENCIL_TEXTURE_MODE, GL_STENCIL_INDEX);
+        }
+        if (this.clearOverriddenSourceDepth == null) {
+            this.clearOverriddenSourceDepth = new FullscreenBlit(this.properties, "voxy:post/clear_sable_overridden_depth.frag");
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, sourceFramebuffer);
+        glViewport(0, 0, viewport.width, viewport.height);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, 0, viewport.width, viewport.height);
+        glDisable(GL_STENCIL_TEST);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_ALWAYS);
+        glDepthMask(true);
+        glColorMask(false, false, false, false);
+        // The view aliases the stencil attachment written by the opaque pass.
+        glTextureBarrier();
+        glBindTextureUnit(0, this.stencilView.id);
+        glBindSampler(0, DEPTH_SAMPLER);
+        this.clearOverriddenSourceDepth.bind();
+        glUniform1f(0, sourceClearDepth(viewport));
+        this.clearOverriddenSourceDepth.blit();
+        glDisable(GL_SCISSOR_TEST);
+        this.fb.bind();
+        glColorMask(true, true, true, true);
+        glDepthFunc(this.properties.closerEqualDepthCompare());
+    }
+
     @Override
     protected void finish(Viewport<?> viewport, int sourceFrameBuffer, int srcWidth, int srcHeight) {
         if (this.shadows != null) {
@@ -228,7 +279,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         }
         if (this.data.renderToVanillaDepth && srcWidth == viewport.width  && srcHeight == viewport.height) {//We can only depthblit out if destination size is the same
             glColorMask(false, false, false, false);
-            AbstractRenderPipeline.transformBlitDepth(this.depthBlit,
+            this.transformBlitDepth(this.depthBlit,
                     this.fbTranslucent.getDepthTex().id, sourceFrameBuffer,
                     viewport, new Matrix4f(viewport.vanillaProjection).mul(viewport.modelView));
             glColorMask(true, true, true, true);
@@ -255,10 +306,23 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         }
     }
 
-    public void renderBeaconTranslucents(Viewport<?> viewport){
-        if(!this.beacons)return;
+    boolean deferFrameTranslucents() {
+        this.pendingTranslucents = this.deferTranslucency || this.sableDeferredFrame() && !this.data.renderToVanillaDepth;
+        return this.pendingTranslucents;
+    }
+
+    public boolean hasPendingDeferredTranslucents() { return this.pendingTranslucents; }
+
+    void clearDeferredTranslucents() { this.pendingTranslucents = false; }
+
+    public void renderDeferredTranslucents(Viewport<?> viewport) {
+        if (!this.pendingTranslucents) return;
+        this.clearDeferredTranslucents();
         try (var state = this.captureState(this.beaconState)) {
-            glEnable(GL_STENCIL_TEST);glStencilFunc(GL_EQUAL,1,255);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
+            glViewport(0, 0, viewport.width, viewport.height);
+            glDisable(GL_SCISSOR_TEST);
+            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            useTranslucentStencil();
             ((AbstractSectionRenderer)this.sectionRenderer).renderTranslucent(viewport);
         }
     }
@@ -298,6 +362,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     @Override
     public void setupAndBindOpaque(Viewport<?> viewport) {
         this.fb.bind();
+        this.useOpaqueStencil();
         this.doBindings();
     }
 
