@@ -8,6 +8,7 @@ import me.cortex.voxy.commonImpl.VoxyCommon;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.irisshaders.iris.gl.IrisRenderSystem;
+import net.irisshaders.iris.gl.sampler.SamplerLimits;
 import net.irisshaders.iris.shadows.ShadowRenderer;
 
 import java.io.IOException;
@@ -21,7 +22,8 @@ public class IrisUtil {
 
     public static CapturedViewportParameters CAPTURED_VIEWPORT_PARAMETERS;
 
-    public static final boolean IRIS_INSTALLED = VoxyCommon.getPlatformUtil().isModLoaded("iris") || VoxyCommon.getPlatformUtil().isModLoaded("oculus");
+    public static final boolean IRIS_INSTALLED = VoxyCommon.getPlatformUtil() != null
+            && (VoxyCommon.getPlatformUtil().isModLoaded("iris") || VoxyCommon.getPlatformUtil().isModLoaded("oculus"));
     public static final boolean SHADER_SUPPORT = true;//System.getProperty("voxy.enableExperimentalIrisPipeline", "false").equalsIgnoreCase("true");
 
 
@@ -33,8 +35,8 @@ public class IrisUtil {
         return IRIS_INSTALLED && irisShadowActive0();
     }
 
-    public static void clearIrisSamplers() {
-        if (IRIS_INSTALLED) clearIrisSamplers0();
+    public static void syncSamplerCache(int[] samplers, int count) {
+        if (IRIS_INSTALLED) syncSamplerCache0(samplers, count);
     }
     public static void reload() {
         if (IRIS_INSTALLED) reload0();
@@ -50,9 +52,11 @@ public class IrisUtil {
         }
     }
 
-    private static void clearIrisSamplers0() {
-        for (int i = 0; i < 16; i++) {
-            IrisRenderSystem.bindSamplerToUnit(i, 0);
+    private static void syncSamplerCache0(int[] samplers, int count) {
+        int limit = Math.min(count, SamplerLimits.get().getMaxTextureUnits());
+        for (int i = 0; i < limit; i++) {
+            // The guard already wrote raw GL, including when Iris would report a cache hit.
+            IrisRenderSystem.bindSamplerToUnit(i, samplers[i]);
         }
     }
 

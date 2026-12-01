@@ -3,6 +3,7 @@ package me.cortex.voxy.client.core;
 import com.mojang.blaze3d.systems.RenderSystem;
 import me.cortex.voxy.client.config.VoxyConfig;
 import me.cortex.voxy.client.core.gl.GlFramebuffer;
+import me.cortex.voxy.client.core.gl.GlStateGuard;
 import me.cortex.voxy.client.core.gl.GlTexture;
 import me.cortex.voxy.client.core.rendering.Viewport;
 import me.cortex.voxy.client.core.rendering.hierachical.AsyncNodeManager;
@@ -54,28 +55,23 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
     private NormalBeaconCore beaconCore;
     private int lateSource,lateWidth,lateHeight;
     private boolean lateFinish;
-    private final int[] lateBuffers=new int[5];
+    private final GlStateGuard beaconState = new GlStateGuard();
     private final Matrix4f lateInverse=new Matrix4f();
     private final float[] lateMatrix=new float[16];
 
     public void renderBeaconsAfterBlockEntities(Viewport<?> viewport,float partial) {
-        int activeTexture = glGetInteger(org.lwjgl.opengl.GL13C.GL_ACTIVE_TEXTURE);
-        for(int i=0;i<5;i++)lateBuffers[i]=glGetIntegeri(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING,i+1);
-        int beaconBuffer=glGetIntegeri(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING,8);
-        int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-        if(beaconCore==null)beaconCore=new NormalBeaconCore(properties);
-        beaconCore.render(viewport,colourSSAOTex.id,fb.getDepthTex().id,source,earlySourceDepth.id,partial);
-        beaconCore.merge(fb.framebuffer.id);
-        glEnable(GL_STENCIL_TEST);glStencilFunc(GL_EQUAL,1,255);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
-        ((me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer)sectionRenderer).renderTranslucent(viewport);
-        lateFinish=true;finish(viewport,lateSource,lateWidth,lateHeight);lateFinish=false;
-        org.lwjgl.opengl.GL20C.glUseProgram(0);glEnable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);
-        com.mojang.blaze3d.platform.GlStateManager._glBindVertexArray(0);
-        for(int i=0;i<8;i++){glBindTextureUnit(i,0);glBindSampler(i,0);}
-        com.mojang.blaze3d.platform.GlStateManager._activeTexture(activeTexture);
-        org.lwjgl.opengl.GL13C.glActiveTexture(activeTexture);
-        for(int i=0;i<5;i++)org.lwjgl.opengl.GL30C.glBindBufferBase(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER,i+1,lateBuffers[i]);
-        org.lwjgl.opengl.GL30C.glBindBufferBase(org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER,8,beaconBuffer);
+        try (var state = this.beaconState.capture()) {
+            int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+            if(beaconCore==null)beaconCore=new NormalBeaconCore(properties);
+            beaconCore.render(viewport,colourSSAOTex.id,fb.getDepthTex().id,source,earlySourceDepth.id,partial);
+            beaconCore.merge(fb.framebuffer.id);
+            glEnable(GL_STENCIL_TEST);glStencilFunc(GL_EQUAL,1,255);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
+            ((me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer)sectionRenderer).renderTranslucent(viewport);
+            lateFinish=true;
+            finish(viewport,lateSource,lateWidth,lateHeight);
+        } finally {
+            lateFinish=false;
+        }
     }
 
     protected NormalRenderPipeline(RenderProperties properties, AsyncNodeManager nodeManager, NodeCleaner nodeCleaner, HierarchicalOcclusionTraverser traversal, BooleanSupplier frexSupplier) {

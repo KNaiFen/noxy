@@ -5,6 +5,7 @@ import me.cortex.voxy.common.world.service.VoxelIngestService;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import me.cortex.voxy.commonImpl.VoxyInstance;
 import me.cortex.voxy.commonImpl.WorldIdentifier;
+import me.cortex.voxy.commonImpl.compat.SableCompat;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -70,6 +71,7 @@ public abstract class MixinClientLevel {
         int z = pos.getZ()&15;
         if (x == 0 || x==15 || y==0 || y==15 || z==0||z==15) {//Update if there is a statechange on the boarder
             var csp = SectionPos.of(pos);
+            if (SableCompat.isPlotChunk(self, csp.x(), csp.z())) return;
             //Is not using voxy$cheekyGetChunk as dont think is need
             var chunk = self.getChunk(pos.getX()>>4, pos.getZ()>>4, ChunkStatus.FULL, false);
             if (chunk != null) {
@@ -79,7 +81,7 @@ public abstract class MixinClientLevel {
                 var blp = lp.getLayerListener(LightLayer.BLOCK).getDataLayerData(csp);
                 var slp = lp.getLayerListener(LightLayer.SKY).getDataLayerData(csp);
 
-                VoxelIngestService.rawIngest(wi, section, csp.x(), csp.y(), csp.z(), blp, slp);
+                VoxelIngestService.rawIngest(self, wi, section, csp.x(), csp.y(), csp.z(), blp, slp);
             }
         }
     }

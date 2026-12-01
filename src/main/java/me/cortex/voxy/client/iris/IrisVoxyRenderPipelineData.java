@@ -411,7 +411,7 @@ public class IrisVoxyRenderPipelineData {
                 return null;
             }
         };
-        VoxyUniforms.addUniforms(uniformBuilder);
+        // VoxyUniforms are already registered into CustomUniforms via MixinMatrixUniforms -> CommonUniforms.addNonDynamicUniforms.
         CommonUniforms.addDynamicUniforms(uniformBuilder, FogMode.PER_FRAGMENT);
         cu.assignTo(uniformBuilder);
         cu.mapholderToPass(uniformBuilder, patch);
@@ -439,9 +439,11 @@ public class IrisVoxyRenderPipelineData {
         return uniforms;
     }
 
-    private record TextureWSampler(String name, IntSupplier texture, int sampler) { }
-    public record ImageSet(String layout, IntConsumer bindingFunction) {
-
+    private record TextureWSampler(String name, IntSupplier texture, int sampler, int target) { }
+    public record ImageSet(String layout, IntConsumer bindingFunction, List<Integer> targets) {
+        public ImageSet { targets = List.copyOf(targets); }
+        public ImageSet(String layout, IntConsumer bindingFunction) { this(layout, bindingFunction, List.of()); }
+        public int count() { return this.targets.size(); }
     }
     private static ImageSet createImageSet(IrisRenderingPipeline ipipe, IrisShaderPatch patch) {
         var samplerDataSet = patch.getSamplerSet();
@@ -489,7 +491,7 @@ public class IrisVoxyRenderPipelineData {
             @Override
             public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
                 if (!this.hasSampler(names)) return false;
-                samplerSet.add(new TextureWSampler(this.name(names), texture, sampler!=null?sampler.getId():-1));
+                samplerSet.add(new TextureWSampler(this.name(names), texture, sampler!=null?sampler.getId():-1, type.getGlType()));
                 return true;
             }
 
@@ -499,9 +501,9 @@ public class IrisVoxyRenderPipelineData {
                 var name = this.name(names);
                 var ex = externalTextures.get(name);
                 if (ex != null) {
-                    samplerSet.add(new TextureWSampler(name, ex, 0));//unbind any sampler and use the externalTextureSupplier
+                    samplerSet.add(new TextureWSampler(name, ex, 0, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D));//unbind any sampler and use the externalTextureSupplier
                 } else {
-                    samplerSet.add(new TextureWSampler(name, () -> texture, -1));
+                    samplerSet.add(new TextureWSampler(name, () -> texture, -1, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D));
                 }
             }
         };
@@ -530,9 +532,11 @@ public class IrisVoxyRenderPipelineData {
 
         StringBuilder builder = new StringBuilder();
         TextureWSampler[] samplers = new TextureWSampler[samplerSet.size()];
+        List<Integer> targets = new ArrayList<>(samplers.length);
         int i = 0;
         for (var entry : samplerSet) {
             samplers[i]=entry;
+            targets.add(entry.target);
 
             String samplerType = samplerDataSet.get(entry.name);
             builder.append("layout(binding=(BASE_SAMPLER_BINDING_INDEX+").append(i).append(")) uniform ").append(samplerType).append(" ").append(entry.name).append(";\n");
@@ -544,17 +548,28 @@ public class IrisVoxyRenderPipelineData {
             for (int j = 0; j < samplers.length; j++) {
                 int unit = j+base;
                 var ts = samplers[j];
-                glBindTextureUnit(unit, ts.texture.getAsInt());
+                int texture = ts.texture.getAsInt();
+                if (texture != 0) {
+                    glBindTextureUnit(unit, texture);
+                } else {
+                    // DSA zero would unbind every target on this external texture unit.
+                    int active = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL13C.GL_ACTIVE_TEXTURE);
+                    org.lwjgl.opengl.GL13C.glActiveTexture(org.lwjgl.opengl.GL13C.GL_TEXTURE0 + unit);
+                    org.lwjgl.opengl.GL11C.glBindTexture(ts.target, 0);
+                    org.lwjgl.opengl.GL13C.glActiveTexture(active);
+                }
                 int sampler = ts.sampler;
                 if (sampler != -1) {
                     glBindSampler(unit, sampler);
                 }//TODO: might need to bind sampler 0
             }
         };
-        return new ImageSet(builder.toString(), bindingFunction);
+        return new ImageSet(builder.toString(), bindingFunction, targets);
     }
 
-    public record SSBOSet(String layout, IntConsumer bindingFunction){}
+    public record SSBOSet(String layout, IntConsumer bindingFunction, int count) {
+        public SSBOSet(String layout, IntConsumer bindingFunction) { this(layout, bindingFunction, 0); }
+    }
     private record SSBOBinding(int irisIndex, int bindingOffset) {}
     private static SSBOSet createSSBOLayouts(Int2ObjectMap<String> ssbos, ShaderStorageBufferHolder ssboStore) {
         if (ssboStore == null) return null;//If there is no store, there cannot be any ssbos
@@ -578,6 +593,6 @@ public class IrisVoxyRenderPipelineData {
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, base+binding.bindingOffset, ssboStore.getBufferIndex(binding.irisIndex));
             }
         };
-        return new SSBOSet(builder.toString(), bindingFunction);
+        return new SSBOSet(builder.toString(), bindingFunction, bindings.length);
     }
 }

@@ -9,7 +9,9 @@ import me.cortex.voxy.common.world.WorldEngine;
 import me.cortex.voxy.common.world.WorldUpdater;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import me.cortex.voxy.commonImpl.WorldIdentifier;
+import me.cortex.voxy.commonImpl.compat.SableCompat;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -107,7 +109,7 @@ public class VoxelIngestService {
     }
 
     public boolean enqueueIngest(WorldEngine engine, LevelChunk chunk) {
-        return this.enqueueIngest(engine,chunk,false);
+        return !SableCompat.isPlotChunk(chunk) && this.enqueueIngest(engine,chunk,false);
     }
 
     private boolean enqueueIngest(WorldEngine engine, LevelChunk chunk,boolean finalUpdate) {
@@ -210,7 +212,7 @@ public class VoxelIngestService {
 
     //Utility method to ingest a chunk into the given WorldIdentifier or world
     public static boolean tryIngestChunk(WorldIdentifier worldId, LevelChunk chunk) {
-        return tryIngestChunk(worldId,chunk,false);
+        return !SableCompat.isPlotChunk(chunk) && tryIngestChunk(worldId,chunk,false);
     }
     private static boolean tryIngestChunk(WorldIdentifier worldId, LevelChunk chunk,boolean finalUpdate) {
         if (worldId == null) return false;
@@ -224,11 +226,11 @@ public class VoxelIngestService {
 
     //Try to automatically ingest the chunk into the correct world
     public static boolean tryAutoIngestChunk(LevelChunk chunk) {
-        return tryIngestChunk(WorldIdentifier.of(chunk.getLevel()), chunk);
+        return !SableCompat.isPlotChunk(chunk) && tryIngestChunk(WorldIdentifier.of(chunk.getLevel()), chunk, false);
     }
 
     public static boolean ingestBeforeUnload(LevelChunk chunk) {
-        return tryIngestChunk(WorldIdentifier.of(chunk.getLevel()),chunk,true);
+        return !SableCompat.isPlotChunk(chunk) && tryIngestChunk(WorldIdentifier.of(chunk.getLevel()),chunk,true);
     }
 
     private boolean rawIngest0(WorldEngine engine, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
@@ -238,14 +240,18 @@ public class VoxelIngestService {
         return this.enqueue(engine,section,x,y,z,bl,sl,false);
     }
 
-    public static boolean rawIngest(WorldIdentifier id, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
-        if (id == null) return false;
+    public static boolean rawIngest(Level level, WorldIdentifier id, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
+        if (id == null || SableCompat.isPlotChunk(level, x, z)) return false;
         var engine = id.getOrCreateEngine();
         if (engine == null) return false;
         return rawIngest(engine, section, x, y, z, bl, sl);
     }
 
-    public static boolean rawIngest(WorldEngine engine, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
+    public static boolean rawIngest(Level level, WorldEngine engine, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
+        return !SableCompat.isPlotChunk(level, x, z) && rawIngest(engine, section, x, y, z, bl, sl);
+    }
+
+    private static boolean rawIngest(WorldEngine engine, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
         if (!shouldIngestSection(section, x, y, z)) return false;
         if (engine.instanceIn == null) return false;
         if (!engine.instanceIn.isIngestEnabled(null)) return false;//TODO: dont pass in null

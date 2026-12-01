@@ -34,7 +34,8 @@ public class VoxySamplers {
                     }
                     samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> {
                         var data = ((IGetIrisVoxyPipelineData) pipeline).voxy$getPipelineData();
-                        return data == null || data.thePipeline == null ? 0 : data.thePipeline.getShadows().getTexture(cascade);
+                        var shadows = data == null || data.thePipeline == null ? null : data.thePipeline.getShadows();
+                        return shadows == null ? 0 : shadows.getTexture(cascade);
                     }, sampler, name);
                 }
             }

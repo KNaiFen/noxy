@@ -52,6 +52,105 @@ public class ShadowContractCheck {
         var plugin=new ClientVoxyMixinPlugin();plugin.onLoad("me.cortex.voxy.client.mixin");
         if(plugin.shouldApplyMixin("net.irisshaders.iris.Iris","me.cortex.voxy.client.mixin.iris.MixinIris"))throw new AssertionError("Missing Iris accepted");
         if(!plugin.shouldApplyMixin("Minecraft","me.cortex.voxy.client.mixin.minecraft.MixinMinecraft"))throw new AssertionError("Core mixin disabled");
-        System.out.println("SHADOW_CONTRACT_PASS pack names/defaults/validation, 12 receiver uniforms, no-Iris selection");
+        verifyPipelineUniformSet(directory);
+        System.out.println("SHADOW_CONTRACT_PASS pack names/defaults/validation, 12 receiver uniforms, pipeline UBO set, no-Iris selection");
+    }
+
+    private static void verifyPipelineUniformSet(net.irisshaders.iris.shaderpack.include.AbsolutePackPath directory) throws Exception {
+        String customName = "net.irisshaders.iris.uniforms.custom.CustomUniforms";
+        String pipelineDataName = "me.cortex.voxy.client.iris.IrisVoxyRenderPipelineData";
+        ClassLoader parent = ShadowContractCheck.class.getClassLoader();
+        ClassLoader loader = new ClassLoader(parent) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                synchronized (getClassLoadingLock(name)) {
+                    Class<?> loaded = findLoadedClass(name);
+                    if (loaded != null) return loaded;
+                    if (name.equals(customName) || name.startsWith(customName + "$")
+                            || name.equals(pipelineDataName) || name.startsWith(pipelineDataName + "$")) {
+                        try (var in = parent.getResourceAsStream(name.replace('.', '/') + ".class")) {
+                            if (in == null) throw new ClassNotFoundException(name);
+                            byte[] bytes = in.readAllBytes();
+                            if (name.equals(customName)) bytes = addLocationMapAccessor(bytes);
+                            Class<?> defined = defineClass(name, bytes, 0, bytes.length);
+                            if (resolve) resolveClass(defined);
+                            return defined;
+                        } catch (Exception e) {
+                            throw new ClassNotFoundException(name, e);
+                        }
+                    }
+                    return super.loadClass(name, resolve);
+                }
+            }
+        };
+        var required = java.util.List.of(
+                "vx_lod_shadow_curvature", "vx_lod_shadow_curvature_center", "vx_lod_scene_from_clip",
+                "vx_lod_shadow_matrix", "vx_lod_shadow_params", "vx_lod_shadow_near_matrix",
+                "vx_lod_shadow_near_params", "vx_lod_shadow_voxel_sizes", "vx_lod_shadow_bands",
+                "vx_lod_shadow_near_bands", "vx_lod_shadow_generation", "vx_lod_history_valid",
+                "vxRenderDistance", "endFlashIntensity");
+        StringBuilder uniformsJson = new StringBuilder();
+        for (int i = 0; i < required.size(); i++) {
+            if (i > 0) uniformsJson.append(',');
+            uniformsJson.append('"').append(required.get(i)).append('"');
+        }
+        String patchJson = "{\"version\":1,\"uniforms\":[" + uniformsJson + "],\"opaquePatchData\":\"void fixture(){}\",\"opaqueDrawBuffers\":[1],\"translucentDrawBuffers\":[13]}";
+        var patch = IrisShaderPatch.makePatch(null, directory, path -> path.equals(directory.resolve("voxy.json")) ? patchJson : null);
+        if (patch == null) throw new AssertionError("Shadow uniform fixture patch failed");
+        Class<?> customClass = loader.loadClass(customName);
+        Class<?> builderClass = loader.loadClass(customName + "$Builder");
+        Object builder = builderClass.getDeclaredConstructor().newInstance();
+        java.util.function.Consumer<UniformHolder>[] inputs = new java.util.function.Consumer[]{ (java.util.function.Consumer<UniformHolder>) VoxyUniforms::addUniforms };
+        Object customUniforms = builderClass.getMethod("build", java.util.function.Consumer[].class).invoke(builder, (Object) inputs);
+        Class<?> dataClass = loader.loadClass(pipelineDataName);
+        var createUniformSet = dataClass.getDeclaredMethod("createUniformSet", customClass, IrisShaderPatch.class);
+        createUniformSet.setAccessible(true);
+        java.util.List<?> holders;
+        try {
+            holders = (java.util.List<?>) createUniformSet.invoke(null, customUniforms, patch);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof Exception cause) throw cause;
+            throw e;
+        }
+        if (holders.size() != required.size()) {
+            throw new AssertionError("Expected " + required.size() + " uniforms, got " + holders.size());
+        }
+        var createLayout = dataClass.getDeclaredMethod("createUniformLayoutStructAndUpdater", java.util.List.class);
+        createLayout.setAccessible(true);
+        Object layout = createLayout.invoke(null, holders);
+        if (layout == null) throw new AssertionError("Missing UBO StructLayout");
+        String struct = (String) layout.getClass().getMethod("layout").invoke(layout);
+        for (String name : required) {
+            if (!struct.contains(" " + name + ";")) throw new AssertionError("Missing uniform in UBO layout: " + name);
+        }
+        int size = (int) layout.getClass().getMethod("size").invoke(layout);
+        if (size <= 0 || (size & 15) != 0) throw new AssertionError("Unaligned UBO layout size: " + size);
+        var updater = (java.util.function.LongConsumer) layout.getClass().getMethod("updater").invoke(layout);
+        var buffer = org.lwjgl.system.MemoryUtil.memAlloc(size);
+        try {
+            updater.accept(org.lwjgl.system.MemoryUtil.memAddress(buffer));
+        } finally {
+            org.lwjgl.system.MemoryUtil.memFree(buffer);
+        }
+    }
+
+    private static byte[] addLocationMapAccessor(byte[] original) {
+        var reader = new org.objectweb.asm.ClassReader(original);
+        var node = new org.objectweb.asm.tree.ClassNode();
+        reader.accept(node, 0);
+        String accessor = "me/cortex/voxy/client/mixin/iris/CustomUniformsAccessor";
+        if (!node.interfaces.contains(accessor)) node.interfaces.add(accessor);
+        var getter = new org.objectweb.asm.tree.MethodNode(
+                org.objectweb.asm.Opcodes.ACC_PUBLIC, "getLocationMap", "()Ljava/util/Map;", null, null);
+        getter.instructions.add(new org.objectweb.asm.tree.VarInsnNode(org.objectweb.asm.Opcodes.ALOAD, 0));
+        getter.instructions.add(new org.objectweb.asm.tree.FieldInsnNode(
+                org.objectweb.asm.Opcodes.GETFIELD, node.name, "locationMap", "Ljava/util/Map;"));
+        getter.instructions.add(new org.objectweb.asm.tree.InsnNode(org.objectweb.asm.Opcodes.ARETURN));
+        getter.maxStack = 1;
+        getter.maxLocals = 1;
+        node.methods.add(getter);
+        var writer = new org.objectweb.asm.ClassWriter(0);
+        node.accept(writer);
+        return writer.toByteArray();
     }
 }

@@ -6,6 +6,7 @@ import me.cortex.voxy.client.core.IGetVoxyRenderSystem;
 import me.cortex.voxy.client.core.VoxyRenderSystem;
 import me.cortex.voxy.common.world.service.VoxelIngestService;
 import me.cortex.voxy.commonImpl.VoxyCommon;
+import me.cortex.voxy.commonImpl.compat.SableCompat;
 import net.caffeinemc.mods.sodium.client.gl.device.CommandList;
 import net.caffeinemc.mods.sodium.client.render.chunk.RenderSection;
 import net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager;
@@ -68,7 +69,8 @@ public class MixinRenderSectionManager {
     @Inject(method = "onChunkRemoved", at = @At("HEAD"))
     private void voxy$injectIngest(int x, int z, CallbackInfo ci) {
         //TODO: Am not quite sure if this is right
-        if (VoxyConfig.CONFIG.ingestEnabled && !VoxyCommon.getPlatformUtil().isModLoaded("bobby")) {
+        if (VoxyConfig.CONFIG.ingestEnabled && !VoxyCommon.getPlatformUtil().isModLoaded("bobby")
+                && !SableCompat.isPlotChunk(this.level, x, z)) {
             var cccm = (ICheekyClientChunkCache)this.level.getChunkSource();
             if (cccm != null) {
                 var chunk = cccm.voxy$cheekyGetChunk(x, z);
@@ -82,7 +84,7 @@ public class MixinRenderSectionManager {
 
     @Inject(method = "onChunkAdded", at = @At("HEAD"))
     private void voxy$ingestOnAdd(int x, int z, CallbackInfo ci) {
-        if (this.level.levelRenderer != null && VoxyConfig.CONFIG.ingestEnabled) {
+        if (this.level.levelRenderer != null && VoxyConfig.CONFIG.ingestEnabled && !SableCompat.isPlotChunk(this.level, x, z)) {
             var cccm = this.level.getChunkSource();
             if (cccm != null) {
                 var chunk = cccm.getChunk(x, z, ChunkStatus.FULL, false);
@@ -151,6 +153,13 @@ public class MixinRenderSectionManager {
             //? }
         }
         int x = instance.getChunkX(), y = instance.getChunkY(), z = instance.getChunkZ();
+        if (SableCompat.isPlotChunk(this.level, x, z)) {
+            //? if 1.21.1 {
+            return changed;
+            //? } else {
+            return;
+            //? }
+        }
 
         if (wasBuilt && VoxyConfig.CONFIG.ingestEnabled) {
             var tracker = ((AccessorChunkTracker) ChunkTrackerHolder.get(this.level)).getChunkStatus();
@@ -177,7 +186,7 @@ public class MixinRenderSectionManager {
 
                     //Note: we dont do this check and just blindly ingest, it shouldbe ok :tm:
                     //if (blp != null || slp != null)
-                    VoxelIngestService.rawIngest(system.getEngine(), section, x, y, z, blp, slp);
+                    VoxelIngestService.rawIngest(this.level, system.getEngine(), section, x, y, z, blp, slp);
                 }
             }
         }
@@ -207,7 +216,7 @@ public class MixinRenderSectionManager {
                     var csp = SectionPos.of(x, y, z);
                     var blp = lp.getLayerListener(LightLayer.BLOCK).getDataLayerData(csp);
                     var slp = lp.getLayerListener(LightLayer.SKY).getDataLayerData(csp);
-                    VoxelIngestService.rawIngest(system.getEngine(), section, x, y, z,
+                    VoxelIngestService.rawIngest(this.level, system.getEngine(), section, x, y, z,
                             blp,
                             slp);
                 }

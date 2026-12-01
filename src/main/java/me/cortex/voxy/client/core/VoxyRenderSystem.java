@@ -1,7 +1,5 @@
 package me.cortex.voxy.client.core;
 
-import com.mojang.blaze3d.platform.GlConst;
-import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 
 import me.cortex.voxy.client.TimingStatistics;
@@ -9,6 +7,7 @@ import me.cortex.voxy.client.VoxyClient;
 import me.cortex.voxy.client.config.VoxyConfig;
 import me.cortex.voxy.client.core.gl.Capabilities;
 import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.core.gl.GlStateGuard;
 import me.cortex.voxy.client.core.gl.GlTexture;
 import me.cortex.voxy.client.core.model.ModelBakerySubsystem;
 import me.cortex.voxy.client.core.model.ModelStore;
@@ -45,19 +44,9 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.lwjgl.opengl.GL11.GL_VIEWPORT;
-import static org.lwjgl.opengl.GL11.glEnable;
 import static org.lwjgl.opengl.GL11.glFinish;
 import static org.lwjgl.opengl.GL11.glGetIntegerv;
 import static org.lwjgl.opengl.GL11.glViewport;
-import static org.lwjgl.opengl.GL11C.*;
-import static org.lwjgl.opengl.GL20C.glUseProgram;
-import static org.lwjgl.opengl.GL30.glGetIntegeri;
-import static org.lwjgl.opengl.GL30C.*;
-import static org.lwjgl.opengl.GL33.glBindSampler;
-import static org.lwjgl.opengl.GL13C.GL_ACTIVE_TEXTURE;
-import static org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER;
-import static org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING;
-import static org.lwjgl.opengl.GL45C.glBindTextureUnit;
 
 public class VoxyRenderSystem {
     private final WorldEngine worldIn;
@@ -77,6 +66,7 @@ public class VoxyRenderSystem {
     private final ViewportSelector<?> viewportSelector;
 
     private final AbstractRenderPipeline pipeline;
+    private final GlStateGuard glState = new GlStateGuard();
     public AbstractRenderPipeline getPipeline() { return this.pipeline; }
     private final RenderProperties properties;
 
@@ -107,9 +97,7 @@ public class VoxyRenderSystem {
         Logger.info("Creating Voxy render system");
         var rollback = new java.util.ArrayDeque<Runnable>();
         rollback.push(world::releaseRef);
-        int[] oldBufferBindings = new int[16];
-        int activeTexture = 0;
-        boolean capturedBindings = false;
+        boolean capturedState = false;
 
         try {
             if (Minecraft.getInstance().options.renderDistance().get()<3) {
@@ -118,11 +106,8 @@ public class VoxyRenderSystem {
                 Minecraft.getInstance().getChatListener().handleSystemMessage(Component.literal(msg), false);
             }
 
-            for (int i = 0; i < oldBufferBindings.length; i++) {
-                oldBufferBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
-            }
-            activeTexture = glGetInteger(GL_ACTIVE_TEXTURE);
-            capturedBindings = true;
+            this.glState.capture();
+            capturedState = true;
 
             //wait for opengl to be finished, this should hopefully ensure all memory allocations are free
             glFinish();
@@ -217,17 +202,7 @@ public class VoxyRenderSystem {
             while(!rollback.isEmpty())try{rollback.pop().run();}catch(RuntimeException | Error cleanup){e.addSuppressed(cleanup);}
             throw e;
         } finally {
-            if(capturedBindings){
-                for (int i = 0; i < oldBufferBindings.length; i++) {
-                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, oldBufferBindings[i]);
-                }
-                for (int i = 0; i < 12; i++) {
-                    glBindTextureUnit(i, 0);
-                    glBindSampler(i, 0);
-                }
-                GlStateManager._activeTexture(activeTexture);
-                org.lwjgl.opengl.GL13C.glActiveTexture(activeTexture);
-            }
+            if (capturedState) this.glState.close();
         }
     }
 
@@ -290,102 +265,45 @@ public class VoxyRenderSystem {
             return;//Only render on valid viewport
         }
 
-        TimingStatistics.resetSamplers();
+        try (var state = this.pipeline instanceof IrisVoxyRenderPipeline iris
+                ? iris.captureState(this.glState) : this.glState.capture()) {
+            TimingStatistics.resetSamplers();
+            TimingStatistics.all.start();
+            GPUTiming.INSTANCE.marker();//Start marker
+            TimingStatistics.main.start();
 
-        TimingStatistics.all.start();
-        GPUTiming.INSTANCE.marker();//Start marker
-        TimingStatistics.main.start();
+            int boundFB = state.drawFramebuffer();
+            glViewport(0, 0, viewport.width, viewport.height);
+            if (boundFB == 0) {
+                throw new IllegalStateException("Cannot use the default framebuffer as cannot source from it");
+            }
 
-        //TODO: optimize
-        int[] oldBufferBindings = new int[16];
-        int activeTexture = glGetInteger(GL_ACTIVE_TEXTURE);
-        for (int i = 0; i < oldBufferBindings.length; i++) {
-            oldBufferBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
-        }
+            this.pipeline.preSetup(viewport);
+            TimingStatistics.E.start();
+            if (!VoxyClient.disableSodiumChunkRender() && !IrisUtil.irisShadowActive()) {
+                this.chunkBoundRenderer.render(viewport);
+            } else {
+                viewport.depthBoundingBuffer.clear(this.properties.inverseClearDepth());
+            }
+            TimingStatistics.E.stop();
 
+            GPUTiming.INSTANCE.marker();
+            this.pipeline.runPipeline(viewport, boundFB, state.viewportWidth(), state.viewportHeight());
+            GPUTiming.INSTANCE.marker();
 
-        int oldFB = GL11.glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
-        int boundFB = oldFB;
-
-        int[] dims = new int[4];
-        glGetIntegerv(GL_VIEWPORT, dims);
-
-        glViewport(0,0, viewport.width, viewport.height);
-
-        //var target = DefaultTerrainRenderPasses.CUTOUT.getTarget();
-        //boundFB = ((net.minecraft.client.texture.GlTexture) target.getColorAttachment()).getOrCreateFramebuffer(((GlBackend) RenderSystem.getDevice()).getFramebufferManager(), target.getDepthAttachment());
-        if (boundFB == 0) {
-            throw new IllegalStateException("Cannot use the default framebuffer as cannot source from it");
-        }
-
-        //this.autoBalanceSubDivSize();
-
-        this.pipeline.preSetup(viewport);
-
-        TimingStatistics.E.start();
-        if ((!VoxyClient.disableSodiumChunkRender())&&!IrisUtil.irisShadowActive()) {
-            this.chunkBoundRenderer.render(viewport);
-        } else {
-            viewport.depthBoundingBuffer.clear(this.properties.inverseClearDepth());
-        }
-        TimingStatistics.E.stop();
-
-
-        GPUTiming.INSTANCE.marker();
-        //The entire rendering pipeline (excluding the chunkbound thing)
-        this.pipeline.runPipeline(viewport, boundFB, dims[2], dims[3]);
-        GPUTiming.INSTANCE.marker();
-
-
-        TimingStatistics.main.stop();
-        TimingStatistics.postDynamic.start();
-
-        PrintfDebugUtil.tick();
-
-        //As much dynamic runtime stuff here
-        {
-            //Tick upload stream (this is ok to do here as upload ticking is just memory management)
+            TimingStatistics.main.stop();
+            TimingStatistics.postDynamic.start();
+            PrintfDebugUtil.tick();
             UploadStream.INSTANCE.tick();
 
             while (this.renderDistanceTracker.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());//While FF is active, run until everything is processed
             TimingStatistics.H.start();
-            //Done here as is allows less gl state resetup
             do { this.modelService.tick(me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.modelUploadBudgetMicros * 1000L); } while (VoxyClient.isFrexActive() && !this.modelService.areQueuesEmpty());
             TimingStatistics.H.stop();
+            GPUTiming.INSTANCE.marker();
+            TimingStatistics.postDynamic.stop();
+            GPUTiming.INSTANCE.tick();
         }
-        GPUTiming.INSTANCE.marker();
-        TimingStatistics.postDynamic.stop();
-
-        GPUTiming.INSTANCE.tick();
-
-        glBindFramebuffer(GlConst.GL_FRAMEBUFFER, oldFB);
-        glViewport(dims[0], dims[1], dims[2], dims[3]);
-
-        {//Reset state manager stuffs
-            glUseProgram(0);
-            glEnable(GL_DEPTH_TEST);
-            glDisable(GL_STENCIL_TEST);
-
-            GlStateManager._glBindVertexArray(0);//Clear binding
-
-            for (int i = 0; i < 12; i++) {
-                glBindTextureUnit(i, 0);
-                glBindSampler(i, 0);
-            }
-
-            IrisUtil.clearIrisSamplers();//Thanks iris (sigh)
-            GlStateManager._activeTexture(activeTexture);
-            org.lwjgl.opengl.GL13C.glActiveTexture(activeTexture);
-
-            //TODO: should/needto actually restore all of these, not just clear them
-            //Clear all the bindings
-            for (int i = 0; i < oldBufferBindings.length; i++) {
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, oldBufferBindings[i]);
-            }
-
-            //((SodiumShader) Iris.getPipelineManager().getPipelineNullable().getSodiumPrograms().getProgram(DefaultTerrainRenderPasses.CUTOUT).getInterface()).setupState(DefaultTerrainRenderPasses.CUTOUT, fogParameters);
-        }
-
         TimingStatistics.all.stop();
 
         //TimingStatistics.I.start();

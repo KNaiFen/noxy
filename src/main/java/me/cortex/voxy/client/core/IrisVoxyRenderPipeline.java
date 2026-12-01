@@ -1,6 +1,7 @@
 package me.cortex.voxy.client.core;
 
 import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.core.gl.GlStateGuard;
 import me.cortex.voxy.client.core.beacon.SeenBeacons;
 import me.cortex.voxy.client.core.rendering.shadow.LodShadowRenderer;
 import me.cortex.voxy.client.core.rendering.section.geometry.BasicSectionGeometryData;
@@ -45,14 +46,8 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private final GlBuffer shaderUniforms;
     private NormalBeaconCore beaconCore;
     private int beaconSource;
-    private int beaconActiveTexture, beaconGenericUniform;
     private static final int UNIFORM_BINDING_POINT = 7;
-    private final int[] beaconViewport = new int[4];
-    private final int[] beaconUniformSlots = {0, UNIFORM_BINDING_POINT};
-    private final int[] beaconUniformBindings = new int[2];
-    private final long[] beaconUniformStarts = new long[2], beaconUniformSizes = new long[2];
-    private final int[] beaconBindings = new int[16];
-    private final int[][] beaconBlend;
+    private final GlStateGuard beaconState = new GlStateGuard();
     private final boolean beacons;
     public boolean hasBeacons(){return this.beacons;}
 
@@ -64,7 +59,6 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         try {
         this.data = data;
         this.beacons=SeenBeacons.enabled()&&data.beaconCore;
-        this.beaconBlend = new int[this.beacons ? glGetInteger(GL_MAX_DRAW_BUFFERS) : 0][5];
         var curvature=this.worldCurvature();
         if(curvature.enabled())this.data.worldCurvatureUniform.set(curvature.protectedRadiusBlocks(),curvature.inverseTwoRadius(),1,0);
         if (this.data.thePipeline != null) {
@@ -249,8 +243,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     /** Before Iris copies opaque depth and runs deferred lighting, after native beam ownership is known. */
     public void renderBeaconsBeforeTranslucents(Viewport<?> viewport,float partial){
         if(!this.beacons)return;
-        this.captureBeaconState();
-        try {
+        try (var state = this.captureState(this.beaconState)) {
             int source=glGetNamedFramebufferAttachmentParameteri(this.beaconSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
             glViewport(0,0,viewport.width,viewport.height);
             if(this.beaconCore==null)this.beaconCore=new NormalBeaconCore(this.properties,this);
@@ -259,66 +252,21 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
             this.beaconCore.merge(this.fb.framebuffer.id);
             this.beaconCore.merge(this.fbTranslucent.framebuffer.id);
             this.beaconCore.bridgeSource(viewport,this.beaconSource);
-        } finally {
-            this.restoreBeaconState();
         }
     }
 
     public void renderBeaconTranslucents(Viewport<?> viewport){
         if(!this.beacons)return;
-        this.captureBeaconState();
-        try {
+        try (var state = this.captureState(this.beaconState)) {
             glEnable(GL_STENCIL_TEST);glStencilFunc(GL_EQUAL,1,255);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
             ((AbstractSectionRenderer)this.sectionRenderer).renderTranslucent(viewport);
-        } finally {
-            this.restoreBeaconState();
         }
     }
 
-    private void captureBeaconState() {
-        this.beaconActiveTexture = glGetInteger(GL_ACTIVE_TEXTURE);
-        glGetIntegerv(GL_VIEWPORT, this.beaconViewport);
-        for (int i = 0; i < this.beaconBindings.length; i++) this.beaconBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
-        this.beaconGenericUniform = glGetInteger(GL_UNIFORM_BUFFER_BINDING);
-        for (int i = 0; i < this.beaconUniformSlots.length; i++) {
-            int slot = this.beaconUniformSlots[i];
-            this.beaconUniformBindings[i] = glGetIntegeri(GL_UNIFORM_BUFFER_BINDING, slot);
-            this.beaconUniformStarts[i] = glGetInteger64i(GL_UNIFORM_BUFFER_START, slot);
-            this.beaconUniformSizes[i] = glGetInteger64i(GL_UNIFORM_BUFFER_SIZE, slot);
-        }
-        for (int i = 0; i < this.beaconBlend.length; i++) {
-            int[] state = this.beaconBlend[i];
-            state[0] = glIsEnabledi(GL_BLEND, i) ? 1 : 0;
-            state[1] = glGetIntegeri(GL_BLEND_SRC_RGB, i);
-            state[2] = glGetIntegeri(GL_BLEND_DST_RGB, i);
-            state[3] = glGetIntegeri(GL_BLEND_SRC_ALPHA, i);
-            state[4] = glGetIntegeri(GL_BLEND_DST_ALPHA, i);
-        }
-    }
-
-    private void restoreBeaconState(){
-        glBindFramebuffer(GL_FRAMEBUFFER,this.beaconSource);glUseProgram(0);glEnable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);
-        com.mojang.blaze3d.platform.GlStateManager._glBindVertexArray(0);
-        glViewport(this.beaconViewport[0], this.beaconViewport[1], this.beaconViewport[2], this.beaconViewport[3]);
-        for(int i=0;i<12;i++){glBindTextureUnit(i,0);glBindSampler(i,0);}
-        com.mojang.blaze3d.platform.GlStateManager._activeTexture(this.beaconActiveTexture);
-        glActiveTexture(this.beaconActiveTexture);
-        for(int i=0;i<this.beaconBindings.length;i++)glBindBufferBase(GL_SHADER_STORAGE_BUFFER,i,this.beaconBindings[i]);
-        for (int i = 0; i < this.beaconUniformSlots.length; i++) {
-            int slot = this.beaconUniformSlots[i], buffer = this.beaconUniformBindings[i];
-            if (buffer != 0 && this.beaconUniformSizes[i] > 0) {
-                glBindBufferRange(GL_UNIFORM_BUFFER, slot, buffer, this.beaconUniformStarts[i], this.beaconUniformSizes[i]);
-            } else {
-                glBindBufferBase(GL_UNIFORM_BUFFER, slot, buffer);
-            }
-        }
-        glBindBuffer(GL_UNIFORM_BUFFER, this.beaconGenericUniform);
-        for (int i = 0; i < this.beaconBlend.length; i++) {
-            int[] state = this.beaconBlend[i];
-            if (state[0] != 0) glEnablei(GL_BLEND, i); else glDisablei(GL_BLEND, i);
-            glBlendFuncSeparatei(i, state[1], state[2], state[3], state[4]);
-        }
-        glDepthFunc(GL_LEQUAL);glEnable(GL_CULL_FACE);
+    GlStateGuard captureState(GlStateGuard state) {
+        var images = this.data.getImageSet();
+        var ssbos = this.data.getSsboSet();
+        return state.capture(images == null ? List.of() : images.targets(), ssbos == null ? 0 : ssbos.count());
     }
 
 
@@ -341,10 +289,10 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     private void doBindings() {
         this.bindUniforms();
         if (this.data.getSsboSet() != null) {
-            this.data.getSsboSet().bindingFunction().accept(10);
+            this.data.getSsboSet().bindingFunction().accept(GlStateGuard.IRIS_SSBO_BASE);
         }
         if (this.data.getImageSet() != null) {
-            this.data.getImageSet().bindingFunction().accept(6);
+            this.data.getImageSet().bindingFunction().accept(GlStateGuard.IRIS_TEXTURE_BASE);
         }
     }
     @Override

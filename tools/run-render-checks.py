@@ -22,7 +22,7 @@ paths = runtime_paths(BUILD, OUT, neoforge)
 cp = os.pathsep.join([str(OUT), *dict.fromkeys(paths)])
 checks = args.checks or ['StorageBackendCheck', 'NoxyConfigCheck', 'SettingsCheck', 'ServiceBudgetCheck', 'ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
                          'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck',
-                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'LodSeamCheck', 'MeshPassCheck', 'LayeredMeshCheck', 'SeasonalSnowCheck', 'SeasonRefreshCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'CoveredSaveCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'ObjectDepthCheck', 'SamplerLifecycleCheck', 'UploadStreamCheck', 'AsyncUploadCheck', 'CoverageCheckpointCheck']
+                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'LodSeamCheck', 'MeshPassCheck', 'LayeredMeshCheck', 'SeasonalSnowCheck', 'SeasonRefreshCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'CoveredSaveCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'ObjectDepthCheck', 'SamplerLifecycleCheck', 'GlStateRestoreCheck', 'SablePlotGuardCheck', 'UploadStreamCheck', 'AsyncUploadCheck', 'CoverageCheckpointCheck']
 if neoforge and not args.checks:
     checks = ['NeoForgeSettingsCheck' if name == 'SettingsCheck' else name for name in checks]
 client_extra, = (Path(p) for p in paths if 'client-extra' in Path(p).name)
@@ -39,9 +39,10 @@ def run(args, name):
     print('PASS ' + name, flush=True)
 
 section_fixture = [ROOT / 'tools/render-checks' / args.variant / 'SodiumSection.java'] if 'ChunkBoundsReloadCheck' in checks else []
+sable_fixture = [ROOT / 'tools/render-checks/sable/SubLevelContainer.java'] if 'SablePlotGuardCheck' in checks else []
 run([JAVA / 'javac.exe', '-encoding', 'UTF-8', '-proc:none', '-cp', cp, '-d', OUT,
      ROOT / 'tools/render-checks/RunRegression.java',
-     *section_fixture,
+     *section_fixture, *sable_fixture,
      *[ROOT / 'tools/render-checks' / (name + '.java') for name in checks]], 'compile')
 for name in checks:
     if name in ('ShadowReceiverCheck', 'ShadowCompareCheck'):
@@ -51,5 +52,8 @@ for name in checks:
     elif name == 'ModelSwitchCheck':
         for layers, depth in [('false','false'), ('true','false'), ('true','true')]:
             run([*launch, name, client_extra, layers, depth], name+'-'+layers+'-'+depth)
+    elif name == 'SablePlotGuardCheck':
+        for mode in ('absent', 'no-platform', 'present'):
+            run([*launch, name, mode], name+'-'+mode)
     else:
         run([*launch, name, BUILD / 'classes/java/main'], name)
