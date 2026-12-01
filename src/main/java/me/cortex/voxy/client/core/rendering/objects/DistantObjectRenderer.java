@@ -301,6 +301,7 @@ public final class DistantObjectRenderer extends TrackedObject {
                 glBindTextureUnit(0, instance.texture == 0 ? this.white.id : instance.texture);
                 glBindSampler(0, 0);
                 glBindVertexArray(instance.mesh.vao);
+                glUniform1i(30, instance.mesh.rich ? 1 : 0);
                 glDrawArrays(GL_TRIANGLES, 0, instance.mesh.vertices);
                 if (this.motionEnabled && instance.historyKey != 0) {
                     if (previous == null) { previous = new History(curved); this.history.put(instance.historyKey, previous); }

@@ -18,6 +18,7 @@ import me.cortex.voxy.client.core.rendering.util.DepthFramebuffer;
 import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.client.iris.IrisVoxyRenderPipelineData;
 import net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings;
+import net.minecraft.world.level.block.state.BlockState;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL30;
 
@@ -137,6 +138,15 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     @Override
     public void setupExtraModelBakeryData(ModelBakerySubsystem modelService) {
         modelService.factory.setCustomBlockStateMapping(WorldRenderingSettings.INSTANCE.getBlockStateIds());
+    }
+
+    @Override
+    public int blockMaterialId(BlockState state) {
+        if (state == null) return 0;
+        var ids = WorldRenderingSettings.INSTANCE.getBlockStateIds();
+        if (ids == null || !ids.containsKey(state)) return 0;
+        int id = ids.getInt(state);
+        return id > 0 ? id : 0;
     }
 
     @Override

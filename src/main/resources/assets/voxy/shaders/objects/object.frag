@@ -11,9 +11,13 @@ layout(location = 19) uniform vec2 objectLight;
 layout(location = 20) uniform uint objectMaterial;
 layout(location = 21) uniform vec2 depthToNdc;
 layout(location = 22) uniform float sourceClearDepth;
+layout(location = 30) uniform int objectRichVertex;
 layout(location = 0) in vec3 worldNormal;
 layout(location = 1) in vec2 objectUv;
 layout(location = 2) in flat vec2 objectJitter;
+layout(location = 6) in vec4 fragVertexColour;
+layout(location = 7) in vec2 fragVertexLight;
+layout(location = 8) flat in uint fragVertexMaterial;
 #ifdef OBJECT_CURVATURE
 layout(location=5) in vec3 objectDisplayPosition;
 #endif
@@ -50,9 +54,12 @@ void main() {
     }
     float farDepth = texelFetch(terrainDepth, ivec2(gl_FragCoord.xy), 0).r;
     if (farDepth != NEAR && farDepth != FAR && !DEPTH_SCALAR_COMPARE_EQUAL(gl_FragCoord.z, farDepth)) discard;
-    vec4 colour = texture(objectTexture, objectUv) * objectColour;
+    vec4 tint = objectRichVertex != 0 ? (fragVertexColour * objectColour) : objectColour;
+    vec4 colour = texture(objectTexture, objectUv) * tint;
     if (colour.a <= 0.1) discard;
     colour.a = 1.0;
+    vec2 lightMap = objectRichVertex != 0 ? fragVertexLight : objectLight;
+    uint materialId = (objectRichVertex != 0 && fragVertexMaterial != 0u) ? fragVertexMaterial : objectMaterial;
 #ifdef OBJECT_MOTION
     bool valid = historyValid != 0 && previousObjectClip.w > 0.0;
     vec2 motion = valid ? previousObjectClip.xy / previousObjectClip.w * 0.5 + 0.5 - (uv - objectJitter * 0.5) : vec2(0.0);
@@ -64,10 +71,16 @@ void main() {
 #endif
     if (!gl_FrontFacing) normal = -normal;
 #ifdef OBJECT_PATCH
-    noxy_emitObjectFragment(NoxyObjectFragmentParameters(colour, normal, objectLight, objectMaterial));
+    noxy_emitObjectFragment(NoxyObjectFragmentParameters(colour, normal, lightMap, materialId));
 #else
     float shade = 0.6 + 0.4 * max(normal.y, 0.0);
-    float light = max(0.15, max(objectLight.x, objectLight.y));
-    outColour = vec4(colour.rgb * shade * light, 1.0);
+    if (objectRichVertex == 0) {
+        float light = max(0.15, max(lightMap.x, lightMap.y));
+        outColour = vec4(colour.rgb * shade * light, 1.0);
+    } else {
+        float level = max(0.15, max(lightMap.x, lightMap.y));
+        vec3 warm = mix(vec3(1.0), vec3(1.0, 0.84, 0.62), lightMap.x * (1.0 - lightMap.y * 0.55));
+        outColour = vec4(colour.rgb * shade * level * warm, 1.0);
+    }
 #endif
 }

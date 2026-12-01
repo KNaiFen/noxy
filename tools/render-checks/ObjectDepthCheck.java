@@ -5,10 +5,14 @@ import me.cortex.voxy.client.core.rendering.Viewport;
 import me.cortex.voxy.client.core.rendering.objects.DistantObjectRenderer;
 import me.cortex.voxy.client.core.rendering.objects.ObjectMesh;
 import me.cortex.voxy.client.core.rendering.post.FullscreenBlit;
+import me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature;
 import org.joml.*;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.*;
+import java.util.function.Function;
 import java.lang.Math;
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.opengl.GL46C.*;
@@ -43,6 +47,10 @@ public class ObjectDepthCheck {
         }
 
         Scene(boolean zero, boolean reverse, String patch, boolean projectionZero, boolean motion) {
+            this(zero, reverse, projectionZero, properties -> new DistantObjectRenderer(properties,null,patch,motion));
+        }
+
+        Scene(boolean zero, boolean reverse, boolean projectionZero, Function<RenderProperties, DistantObjectRenderer> createRenderer) {
             this.zero=zero; this.reverse=reverse;
             properties=new RenderProperties(projectionZero,reverse,false);
             glClipControl(GL_LOWER_LEFT,zero?GL_ZERO_TO_ONE:GL_NEGATIVE_ONE_TO_ONE);
@@ -50,7 +58,7 @@ public class ObjectDepthCheck {
             sourceProjection=new Matrix4f().perspective(1,1,reverse?100:.1f,reverse?.1f:100,zero);
             view=new View(properties);
             glPixelStorei(GL_UNPACK_SKIP_PIXELS,3);glPixelStorei(GL_UNPACK_SKIP_ROWS,2);
-            renderer=new DistantObjectRenderer(properties,null,patch,motion);
+            renderer=createRenderer.apply(properties);
             if(glGetInteger(GL_UNPACK_SKIP_PIXELS)!=3||glGetInteger(GL_UNPACK_SKIP_ROWS)!=2)throw new AssertionError("Pixel unpack state changed");
             glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);glPixelStorei(GL_UNPACK_SKIP_ROWS,0);
             var vertices=BufferUtils.createFloatBuffer(6*8);
@@ -154,6 +162,16 @@ public class ObjectDepthCheck {
             error(name);checks++;
         }
 
+        void expectRichPixel(String name, float worldX, int dy, Vector4f expected) {
+            int px=Math.round((worldX*view.projection.m00()/5*.5f+.5f)*width-.5f);
+            float[] pixel=new float[4];
+            glGetTextureSubImage(colour,0,px,height/2+dy,0,1,1,1,GL_RGBA,GL_FLOAT,pixel);
+            if (!(Math.abs(pixel[0]-expected.x)<=1e-5 && Math.abs(pixel[1]-expected.y)<=1e-5 &&
+                    Math.abs(pixel[2]-expected.z)<=1e-5 && Math.abs(pixel[3]-expected.w)<=1e-5))
+                throw new AssertionError(name+" colour="+Arrays.toString(pixel)+" expected="+expected);
+            error(name); checks++;
+        }
+
         void followingPixel(String name,float distance,boolean visible) {
             int colourAfter=texture(GL_RGBA32F,width*2,height*2);
             glNamedFramebufferTexture(source,GL_COLOR_ATTACHMENT0,colourAfter,0);
@@ -213,7 +231,116 @@ public class ObjectDepthCheck {
         int error=glGetError(); if(error!=GL_NO_ERROR) throw new AssertionError(name+" GL error 0x"+Integer.toHexString(error));
     }
 
-    public static void main(String[] args) {
+    private static ObjectMesh richMesh(boolean patched) {
+        int end = 4 + 12 * ObjectMesh.RICH_STRIDE;
+        var data = BufferUtils.createByteBuffer(end + 4);
+        data.putFloat(Float.NaN); // Guard bytes outside the upload and radius scan.
+        for (int half = 0; half < 2; half++) {
+            boolean left = half == 0;
+            int[] rgba = !patched ? new int[]{204,204,204,255} : left ? new int[]{204,102,51,64} : new int[]{51,153,255,192};
+            int block = patched ? (left ? 12 : 4) : (left ? 15 : 0);
+            int sky = patched ? (left ? 3 : 13) : (left ? 0 : 15);
+            for (float[] xy : new float[][]{{0,-1},{1,-1},{1,1},{0,-1},{1,1},{0,1}}) {
+                data.putFloat(xy[0]+half-1).putFloat(xy[1]).putFloat(0);
+                data.putFloat(0).putFloat(1).putFloat(0).putFloat(xy[0]).putFloat((xy[1]+1)/2);
+                for (int channel : rgba) data.put((byte)channel);
+                data.put((byte)(block*17)).put((byte)(sky*17)).putShort((short)0).putInt(left ? 10032 : 0);
+            }
+        }
+        data.putFloat(Float.NaN).position(4).limit(end);
+        var mesh = ObjectMesh.createRich(data);
+        if (!mesh.rich || mesh.parts != 0 || data.position() != 4 || data.limit() != end)
+            throw new AssertionError("Rich mesh format or buffer range changed");
+        return mesh;
+    }
+
+    private static void checkInvalidRichBuffers() {
+        int triangle = 3 * ObjectMesh.RICH_STRIDE;
+        var wrongOrder = ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN;
+        var invalid = Map.of(
+                "empty", BufferUtils.createByteBuffer(0),
+                "incomplete triangle", BufferUtils.createByteBuffer(triangle - 1),
+                "NaN", BufferUtils.createByteBuffer(triangle).putFloat(0,Float.NaN),
+                "infinity", BufferUtils.createByteBuffer(triangle).putFloat(ObjectMesh.RICH_STRIDE+8,Float.POSITIVE_INFINITY),
+                "heap", ByteBuffer.allocate(triangle).order(ByteOrder.nativeOrder()),
+                "non-native order", BufferUtils.createByteBuffer(triangle).order(wrongOrder));
+        for (var entry : invalid.entrySet()) {
+            try {
+                ObjectMesh.createRich(entry.getValue()).free();
+                throw new AssertionError("Accepted rich buffer: " + entry.getKey());
+            } catch (IllegalArgumentException expected) {
+                error(entry.getKey()); checks++;
+            }
+        }
+    }
+
+    private static void checkRichDraws(ObjectMesh palette) throws ReflectiveOperationException {
+        // Use the production constructor for the full shader matrix without adding a public test API.
+        var renderer = DistantObjectRenderer.class.getDeclaredConstructor(RenderProperties.class,
+                String.class, String.class, int.class, boolean.class, WorldCurvature.class);
+        renderer.setAccessible(true);
+        String patch = ShaderLoader.parse("voxy:objects/object.frag") + """
+
+                layout(location=0) out vec4 patchedColour;
+                void noxy_emitObjectFragment(NoxyObjectFragmentParameters p) {
+                    patchedColour = gl_FragCoord.y < objectSize.y * 0.5 ? p.sampledColour : vec4(p.lightMap,float(p.customId),1.0);
+                }
+                """;
+        var patchMesh = richMesh(true);
+        var normalMesh = richMesh(false);
+        try {
+            for (int flags = 0; flags < 16; flags++) {
+                boolean motion = (flags & 1) != 0, curved = (flags & 2) != 0, patched = (flags & 8) != 0;
+                String taa = (flags & 4) != 0 ? "vec2 objectTaaShift() { return vec2(0.002,-0.003); }" : null;
+                var curvature = curved ? new WorldCurvature(1,true,32768,256) : WorldCurvature.OFF;
+                String label = " [flags=" + flags + "]";
+                try (var s = new Scene(false,false,false,properties -> {
+                    try {
+                        return renderer.newInstance(properties,taa,patched ? patch : null,1,motion,curvature);
+                    } catch (ReflectiveOperationException failure) {
+                        throw new AssertionError("Object shader setup" + label,failure);
+                    }
+                })) {
+                    s.resize(101,65);
+                    var colour = patched ? new Vector4f(.5f,.75f,.25f,.8f) : new Vector4f(1);
+                    var legacy = new Vector4f(.3f,.6f,.9f,.8f);
+                    var part = new Vector4f(.9f,.4f,.2f,.7f);
+                    Matrix4fc[] parts = {new Matrix4f().translation(-.55f,0,0).scale(.45f),
+                            new Matrix4f().translation(.55f,0,0).scale(.45f)};
+                    s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+                    s.draw(new DistantObjectRenderer.Instance(patched ? patchMesh : normalMesh,0,0,-5,new Matrix4f(),colour,0,.35f,.55f,10000),
+                            new DistantObjectRenderer.Instance(s.mesh,-2,0,-5,new Matrix4f().scaling(.65f),legacy,0,.4f,.8f,5007),
+                            new DistantObjectRenderer.Instance(palette,2,0,-5,new Matrix4f(),part,0,.5f,.2f,7009,0,parts));
+                    Vector4f left = new Vector4f(.8f*colour.x,.4f*colour.y,.2f*colour.z,1);
+                    Vector4f right = new Vector4f(.2f*colour.x,.6f*colour.y,colour.z,1);
+                    float shade = curved ? .6f : 1;
+                    s.expectRichPixel("rich left tint or warm block light"+label,-.5f,-4,
+                            patched ? left : new Vector4f(.8f*shade,.8f*shade*.84f,.8f*shade*.62f,1));
+                    s.expectRichPixel("rich right tint or neutral sky light"+label,.5f,-4,
+                            patched ? right : new Vector4f(.8f*shade,.8f*shade,.8f*shade,1));
+                    s.expectRichPixel("legacy tint after rich"+label,-2,-4,
+                            new Vector4f(legacy).mul(patched ? 1 : shade*.8f).setComponent(3,1));
+                    s.expectRichPixel("palette tint after rich"+label,1.45f,-4,
+                            new Vector4f(part).mul(patched ? 1 : shade*.5f).setComponent(3,1));
+                    if (patched) {
+                        s.expectRichPixel("rich left light and material"+label,-.5f,4,new Vector4f(12/15f,3/15f,10032,1));
+                        s.expectRichPixel("rich right light and fallback material"+label,.5f,4,new Vector4f(4/15f,13/15f,10000,1));
+                        s.expectRichPixel("legacy light and material after rich"+label,-2,4,new Vector4f(.4f,.8f,5007,1));
+                        s.expectRichPixel("palette light and material after rich"+label,1.45f,4,new Vector4f(.5f,.2f,7009,1));
+                    }
+                    if (flags == 8) {
+                        s.reset(Float.POSITIVE_INFINITY,Float.POSITIVE_INFINITY,false);
+                        colour.w = .3f;
+                        s.draw(new DistantObjectRenderer.Instance(patchMesh,0,0,-5,new Matrix4f(),colour,0,1,1,10000));
+                        s.expectRichPixel("combined alpha cuts out left half",-.5f,-4,new Vector4f(0));
+                        s.expectRichPixel("combined alpha keeps right half opaque",.5f,-4,right);
+                    }
+                }
+            }
+        } finally { normalMesh.free(); patchMesh.free(); }
+    }
+
+    public static void main(String[] args) throws ReflectiveOperationException {
         if (RenderProperties.getRenderProperties().isZero2One()) throw new AssertionError("No context must use default clip depth");
         if(!glfwInit()) throw new AssertionError("GLFW");
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE); glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,6);
@@ -401,8 +528,10 @@ public class ObjectDepthCheck {
             s.expectPalettePixel("palette UV change preserves first geometric motion",-.5f,RED,-s.view.projection.m00()*.1f/10,1);
             s.expectPalettePixel("palette UV change preserves second geometric motion",.4f,GREEN,s.view.projection.m00()*.2f/10,1);
             glDeleteTextures(colours);
+            checkRichDraws(colourRig);
         } finally { colourRig.free(); }
+        checkInvalidRichBuffers();
         error("complete"); glfwDestroyWindow(window); glfwTerminate();
-        System.out.println("OBJECT_DEPTH_GPU_PASS checks="+checks+" clip conventions=2 reverse Z=2, source UV scale, NEAR replacement, LOD, beyond far, mutual occlusion, cutout, frame clear, resize/free, material patch, stencil preserved");
+        System.out.println("OBJECT_DEPTH_GPU_PASS checks="+checks+" clip conventions=2 reverse Z=2, source UV scale, NEAR replacement, LOD, beyond far, mutual occlusion, cutout, frame clear, resize/free, material patch, stencil preserved, rich vertex shader combinations=16");
     }
 }
