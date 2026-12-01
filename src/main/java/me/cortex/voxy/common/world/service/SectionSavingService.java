@@ -169,5 +169,7 @@ public class SectionSavingService {
         return this.outstanding.get();
     }
 
+    public boolean hasStorageFailure() { return this.storageFailure != null; }
+
     public boolean canAcceptIngest() { return this.storageFailure == null && this.getTaskCount() < 1200; }
 }

@@ -33,6 +33,7 @@ public final class IngestSnapshotCheck {
         var light=new DataLayer(15);var manager=new ServiceManager(i->{});var service=new VoxelIngestService(manager);var storage=new Storage();var world=new WorldEngine(storage);
         world.setSaveCallback((w,s,n,a)->{s.setNotDirty();return false;});
         var enqueue=VoxelIngestService.class.getDeclaredMethod("enqueue",WorldEngine.class,LevelChunkSection.class,int.class,int.class,int.class,DataLayer.class,DataLayer.class,boolean.class);enqueue.setAccessible(true);
+        var enqueueFiltered=VoxelIngestService.class.getDeclaredMethod("enqueue",WorldEngine.class,LevelChunkSection.class,int.class,int.class,int.class,DataLayer.class,DataLayer.class,boolean.class,boolean.class);enqueueFiltered.setAccessible(true);
         // Paletted data must remain owned even after the original palette expands.
         enqueue.invoke(service,world,section,0,0,0,light,null,false);
         int i=0;for(var block:net.minecraft.core.registries.BuiltInRegistries.BLOCK){if(i==256)break;blocks.set(i&15,0,i>>4,block.defaultBlockState());i++;}light.set(0,0,0,0);
@@ -50,7 +51,13 @@ public final class IngestSnapshotCheck {
         check(!(boolean)enqueue.invoke(service,world,section,2000,0,0,null,null,false),"unbounded queue");
         var accepted=new java.util.concurrent.atomic.AtomicBoolean();var unload=new Thread(()->{try{accepted.set((boolean)enqueue.invoke(service,world,section,2000,0,0,null,null,true));}catch(Exception e){throw new RuntimeException(e);}});unload.start();
         Thread.sleep(30);check(!accepted.get(),"final unload escaped budget");manager.tryRunAJob();unload.join(5000);check(accepted.get(),"final unload not retained");
-        service.shutdown();check(service.getTaskCount()==0&&!world.isWorldUsed(),"shutdown snapshot/reference leak");manager.shutdown();world.free();
-        System.out.println("INGEST_SNAPSHOT_PASS palette expansion, owned light, 32-to-1 coalescing, serial same-key apply, bounded 512 keys, final unload backpressure, shutdown drain");
+        // Under save-queue throttling (existingOnly), final unloads still refresh already-pending keys without blocking on new keys.
+        blocks.set(0,0,0,Blocks.DIAMOND_BLOCK.defaultBlockState());
+        check(!(boolean)enqueueFiltered.invoke(service,world,section,3000,0,0,null,null,true,true),"throttled final unload admitted new key");
+        check((boolean)enqueueFiltered.invoke(service,world,section,2000,0,0,null,null,true,true),"throttled final unload dropped existing pending key");
+        service.shutdown();check(service.getTaskCount()==0&&!world.isWorldUsed(),"shutdown snapshot/reference leak");
+        result=world.acquire(0,1000,0,0);check(world.getMapper().getBlockStateFromBlockId(Mapper.getBlockId(result._unsafeGetRawDataArray()[0])).is(Blocks.DIAMOND_BLOCK),"throttled final unload overwrite lost");result.release();
+        manager.shutdown();world.free();
+        System.out.println("INGEST_SNAPSHOT_PASS palette expansion, owned light, 32-to-1 coalescing, serial same-key apply, bounded 512 keys, final unload backpressure, throttled existing-key refresh, shutdown drain");
     }
 }

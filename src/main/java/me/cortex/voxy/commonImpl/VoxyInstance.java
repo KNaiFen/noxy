@@ -80,6 +80,7 @@ public abstract class VoxyInstance {
         return this.ingestService;
     }
     public int getSavingTaskCount(){return this.savingService.getTaskCount();}
+    public boolean hasStorageFailure(){return this.savingService.hasStorageFailure();}
     public ImportManager getImportManager() {
         return this.importManager;
     }
