@@ -14,6 +14,7 @@ import java.nio.IntBuffer;
 import me.cortex.voxy.client.config.VoxyConfig;
 import me.cortex.voxy.client.core.RenderProperties;
 import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.core.gl.GlStateGuard;
 import me.cortex.voxy.client.core.gl.GlVertexArray;
 import me.cortex.voxy.client.core.gl.shader.Shader;
 import me.cortex.voxy.client.core.gl.shader.ShaderType;
@@ -100,6 +101,7 @@ public final class LodShadowRenderer {
         }
     }
     private final ShadowViewport viewport;
+    private final GlStateGuard accurateState = new GlStateGuard();
     private final Cascade[] cascades;
     private final Cascade supplemental;
     private GlBuffer builtMask;
@@ -178,7 +180,7 @@ public final class LodShadowRenderer {
             this.cascades = new Cascade[]{new Cascade(options.lodShadowResolution, rollback),
                     new Cascade(options.nearResolution(), rollback)};
             this.supplemental = new Cascade(options.nearResolution(), rollback);
-            this.timerQueries = new int[NoxyRenderConfig.CONFIG.shadowGpuTiming ? 4 : 0];
+            this.timerQueries = new int[NoxyRenderConfig.CONFIG.shadowGpuTiming ? this.timerPending.length * 2 : 0];
             for (int i = 0; i < this.timerQueries.length; i++) {
                 int query = this.timerQueries[i] = glGenQueries();
                 rollback.push(() -> glDeleteQueries(query));
@@ -282,26 +284,14 @@ public final class LodShadowRenderer {
     }
     /** Reference capture: produce every map from this frame's camera/light before Iris uniforms. */
     public void renderAccurate(Viewport<?> camera,HierarchicalOcclusionTraverser traversal,BasicSectionGeometryData geometry,ModelStore models,Matrix4f lightView) {
-        int program=glGetInteger(GL_CURRENT_PROGRAM),vao=glGetInteger(GL_VERTEX_ARRAY_BINDING),array=glGetInteger(GL_ARRAY_BUFFER_BINDING);
-        int indirect=glGetInteger(GL_DRAW_INDIRECT_BUFFER_BINDING),dispatch=glGetInteger(GL_DISPATCH_INDIRECT_BUFFER_BINDING),parameter=glGetInteger(GL_PARAMETER_BUFFER_BINDING_ARB);
-        boolean depth=glIsEnabled(GL_DEPTH_TEST),stencil=glIsEnabled(GL_STENCIL_TEST),cull=glIsEnabled(GL_CULL_FACE);
-        int depthFunction=glGetInteger(GL_DEPTH_FUNC),active=glGetInteger(GL_ACTIVE_TEXTURE);boolean depthWrite=glGetBoolean(GL_DEPTH_WRITEMASK);
-        int readFramebuffer=glGetInteger(GL_READ_FRAMEBUFFER_BINDING),genericSsbo=glGetInteger(GL_SHADER_STORAGE_BUFFER_BINDING),genericUbo=glGetInteger(GL_UNIFORM_BUFFER_BINDING);
-        int[] ssbo=new int[16],ubo=new int[8];
-        long[] ssboStart=new long[16],ssboSize=new long[16],uboStart=new long[8],uboSize=new long[8];
-        for(int i=0;i<ssbo.length;i++){ssbo[i]=glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING,i);ssboStart[i]=glGetInteger64i(GL_SHADER_STORAGE_BUFFER_START,i);ssboSize[i]=glGetInteger64i(GL_SHADER_STORAGE_BUFFER_SIZE,i);}
-        for(int i=0;i<ubo.length;i++){ubo[i]=glGetIntegeri(GL_UNIFORM_BUFFER_BINDING,i);uboStart[i]=glGetInteger64i(GL_UNIFORM_BUFFER_START,i);uboSize[i]=glGetInteger64i(GL_UNIFORM_BUFFER_SIZE,i);}
-        glActiveTexture(GL_TEXTURE0);int texture=glGetInteger(GL_TEXTURE_BINDING_2D),sampler=glGetIntegeri(GL_SAMPLER_BINDING,0);
-        try {
-            this.cancelRefresh();this.previousCameraMatrix.set(this.cameraMatrix);this.previousCameraOrigin.set(this.cameraOrigin);this.previousCameraValid=this.cameraValid;this.historyReset=false;
-            this.render(camera,traversal,geometry,models,lightView);this.publishMaps();
-        } finally {
-        glUseProgram(program);glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,array);glBindBuffer(GL_DRAW_INDIRECT_BUFFER,indirect);glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER,dispatch);glBindBuffer(GL_PARAMETER_BUFFER_ARB,parameter);
-        for(int i=0;i<ssbo.length;i++){if(ssbo[i]!=0&&ssboSize[i]>0)glBindBufferRange(GL_SHADER_STORAGE_BUFFER,i,ssbo[i],ssboStart[i],ssboSize[i]);else glBindBufferBase(GL_SHADER_STORAGE_BUFFER,i,ssbo[i]);}
-        for(int i=0;i<ubo.length;i++){if(ubo[i]!=0&&uboSize[i]>0)glBindBufferRange(GL_UNIFORM_BUFFER,i,ubo[i],uboStart[i],uboSize[i]);else glBindBufferBase(GL_UNIFORM_BUFFER,i,ubo[i]);}
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER,genericSsbo);glBindBuffer(GL_UNIFORM_BUFFER,genericUbo);glBindFramebuffer(GL_READ_FRAMEBUFFER,readFramebuffer);
-        glBindTexture(GL_TEXTURE_2D,texture);glBindSampler(0,sampler);glActiveTexture(active);glDepthFunc(depthFunction);glDepthMask(depthWrite);
-        if(depth)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);if(stencil)glEnable(GL_STENCIL_TEST);else glDisable(GL_STENCIL_TEST);if(cull)glEnable(GL_CULL_FACE);else glDisable(GL_CULL_FACE);
+        try (var state = this.accurateState.capture()) {
+            this.cancelRefresh();
+            this.previousCameraMatrix.set(this.cameraMatrix);
+            this.previousCameraOrigin.set(this.cameraOrigin);
+            this.previousCameraValid = this.cameraValid;
+            this.historyReset = false;
+            this.render(camera, traversal, geometry, models, lightView);
+            this.publishMaps();
         }
     }
     private void render(Viewport<?> camera,HierarchicalOcclusionTraverser traversal,BasicSectionGeometryData geometry,ModelStore models,Matrix4f accurateLight) {
@@ -356,7 +346,9 @@ public final class LodShadowRenderer {
         int oldFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
         int[] oldViewport = new int[4];
         glGetIntegerv(GL_VIEWPORT, oldViewport);
-        boolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+        boolean scissor = glIsEnabledi(GL_SCISSOR_TEST, 0);
+        boolean stencil = glIsEnabled(GL_STENCIL_TEST);
+        boolean cull = glIsEnabled(GL_CULL_FACE);
         int indirect = glGetInteger(GL_DRAW_INDIRECT_BUFFER_BINDING);
         int parameter = glGetInteger(GL_PARAMETER_BUFFER_BINDING_ARB);
         int depthFunction = glGetInteger(GL_DEPTH_FUNC);
@@ -368,7 +360,7 @@ public final class LodShadowRenderer {
             uboStart[i] = glGetInteger64i(GL_UNIFORM_BUFFER_START, i);
             uboSize[i] = glGetInteger64i(GL_UNIFORM_BUFFER_SIZE, i);
         }
-        glDisable(GL_SCISSOR_TEST);
+        glDisablei(GL_SCISSOR_TEST, 0);
         glDisable(GL_STENCIL_TEST);
         glDisable(GL_CULL_FACE);
 
@@ -378,24 +370,7 @@ public final class LodShadowRenderer {
             // The near mask tracks live ordinary meshes, but uses this generation's fixed origin.
             this.viewport.setCamera(this.refreshOrigin.x, this.refreshOrigin.y, this.refreshOrigin.z);
             this.uploadBuiltSections(this.viewport, this.refreshNativeRadius, this.refreshOrdinaryRadius);
-            int slot = stage * 2 + this.timerIndex[stage];
-            int query = this.timerQueries.length == 0 ? 0 : this.timerQueries[slot];
-            if (query != 0 && this.timerPending[slot] && glGetQueryObjecti(query, GL_QUERY_RESULT_AVAILABLE) != 0) {
-                this.stageMillis[stage] = glGetQueryObjectui64(query, GL_QUERY_RESULT) * 1e-6;
-                this.timerPending[slot] = false;
-            }
-            boolean measure = query != 0 && !this.timerPending[slot];
-            if (measure) glBeginQuery(GL_TIME_ELAPSED, query);
-            try {
-                this.renderCascade(stage, this.refreshDistance, stage == 0 ? this.refreshDistance : this.refreshNearRadius,
-                        this.refreshLightView, this.viewport, traversal, geometry, models);
-            } finally {
-                if (measure) glEndQuery(GL_TIME_ELAPSED);
-            }
-            if (measure) {
-                this.timerPending[slot] = true;
-                this.timerIndex[stage] ^= 1;
-            }
+            this.renderStage(stage, traversal, geometry, models);
             if (this.diagnosticRefresh) {
                 Logger.info("[rebuild] shadow reason=" + this.refreshReason + " stage=" + (stage == 0 ? "far" : "near") +
                         " reset=" + this.pendingHistoryReset + " spread=" + NoxyRenderConfig.CONFIG.spreadShadowUpdates);
@@ -404,10 +379,11 @@ public final class LodShadowRenderer {
         }
         } finally {
             glBindVertexArray(0);
-            glBindFramebuffer(GL_FRAMEBUFFER, oldFramebuffer);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
             glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
-            glEnable(GL_CULL_FACE);
-            if (scissor) glEnable(GL_SCISSOR_TEST);
+            if (cull) glEnable(GL_CULL_FACE);
+            if (stencil) glEnable(GL_STENCIL_TEST);
+            if (scissor) glEnablei(GL_SCISSOR_TEST, 0);
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER, indirect);
             glBindBuffer(GL_PARAMETER_BUFFER_ARB, parameter);
             glDepthFunc(depthFunction);
@@ -416,6 +392,30 @@ public final class LodShadowRenderer {
                 else glBindBufferBase(GL_UNIFORM_BUFFER, i, ubo[i]);
             }
             glBindBuffer(GL_UNIFORM_BUFFER, genericUbo);
+        }
+    }
+
+    private void renderStage(int stage, HierarchicalOcclusionTraverser traversal, BasicSectionGeometryData geometry, ModelStore models) {
+        int slot = stage * 2 + this.timerIndex[stage];
+        int startQuery = this.timerQueries.length == 0 ? 0 : this.timerQueries[slot * 2];
+        int endQuery = this.timerQueries.length == 0 ? 0 : this.timerQueries[slot * 2 + 1];
+        if (endQuery != 0 && this.timerPending[slot] && glGetQueryObjecti(endQuery, GL_QUERY_RESULT_AVAILABLE) != 0) {
+            long elapsed = glGetQueryObjectui64(endQuery, GL_QUERY_RESULT) - glGetQueryObjectui64(startQuery, GL_QUERY_RESULT);
+            this.stageMillis[stage] = Math.max(0L, elapsed) * 1e-6;
+            this.timerPending[slot] = false;
+        }
+        boolean measure = startQuery != 0 && !this.timerPending[slot];
+        // Minecraft can already have a GL_TIME_ELAPSED query active around this pass.
+        if (measure) glQueryCounter(startQuery, GL_TIMESTAMP);
+        try {
+            this.renderCascade(stage, this.refreshDistance, stage == 0 ? this.refreshDistance : this.refreshNearRadius,
+                    this.refreshLightView, this.viewport, traversal, geometry, models);
+        } finally {
+            if (measure) {
+                glQueryCounter(endQuery, GL_TIMESTAMP);
+                this.timerPending[slot] = true;
+                this.timerIndex[stage] ^= 1;
+            }
         }
     }
 
@@ -437,15 +437,6 @@ public final class LodShadowRenderer {
         float depthExtent = (float)Math.hypot(distance, halfHeight) + 32;
         float extentX = index == 0 ? depthExtent : (float)Math.hypot(radius, halfHeight) + 16;
         float extentY = extentX;
-        float centerX = lightView.m10() * centerY;
-        float centerLightY = lightView.m11() * centerY;
-        float texelX = 2 * extentX / resolution;
-        float texelY = 2 * extentY / resolution;
-        Vector3d lightOrigin = new Matrix4d(lightView).transformPosition(new Vector3d(camera.cameraX, camera.cameraY, camera.cameraZ));
-        var view = new Matrix4f(lightView);
-        view.m30((float)(lightOrigin.x - Math.rint((lightOrigin.x + centerX) / texelX) * texelX));
-        view.m31((float)(lightOrigin.y - Math.rint((lightOrigin.y + centerLightY) / texelY) * texelY));
-        view.m32(-lightView.m12() * centerY);
         if(this.worldCurvatureEnabled) {
             // XY encloses the receiver cylinder; upstream casters only need the full depth reach.
             float receiverDrop=Math.max(radius-this.curvature.protectedRadiusBlocks(),0);
@@ -455,8 +446,16 @@ public final class LodShadowRenderer {
             extentX+=receiverDrop*Math.abs(lightView.m10());
             extentY+=receiverDrop*Math.abs(lightView.m11());
             depthExtent+=casterDrop*Math.abs(lightView.m12());
-            texelX=2*extentX/resolution;texelY=2*extentY/resolution;
         }
+        float centerX = lightView.m10() * centerY;
+        float centerLightY = lightView.m11() * centerY;
+        float texelX = 2 * extentX / resolution;
+        float texelY = 2 * extentY / resolution;
+        Vector3d lightOrigin = new Matrix4d(lightView).transformPosition(new Vector3d(camera.cameraX, camera.cameraY, camera.cameraZ));
+        var view = new Matrix4f(lightView);
+        view.m30((float)(lightOrigin.x - Math.rint((lightOrigin.x + centerX) / texelX) * texelX));
+        view.m31((float)(lightOrigin.y - Math.rint((lightOrigin.y + centerLightY) / texelY) * texelY));
+        view.m32(-lightView.m12() * centerY);
         this.viewport.shadowLod = index;
         this.viewport.shadowMaxLod = Integer.numberOfTrailingZeros((int)(index == 0 ? this.voxelSizes.x : this.voxelSizes.y));
         this.viewport.shadowDistance = distance;
@@ -498,7 +497,7 @@ public final class LodShadowRenderer {
         // Framebuffer clears honor the inherited write mask.
         glDepthMask(true);
         target.clear(1);
-        target.bind();
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target.framebuffer.id);
         glViewport(0, 0, resolution, resolution);
         glEnable(GL_DEPTH_TEST);
         glDepthMask(true);
@@ -521,7 +520,7 @@ public final class LodShadowRenderer {
             var full = cascade.maps[cascade.readIndex ^ 1];
             glCopyImageSubData(target.getDepthTex().id, GL_TEXTURE_2D, 0, 0, 0, 0,
                     full.getDepthTex().id, GL_TEXTURE_2D, 0, 0, 0, 0, resolution, resolution, 1);
-            full.bind();
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, full.framebuffer.id);
             glUniform1i(0, 2);
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER, this.ordinaryCommands.id);
             glBindBuffer(GL_PARAMETER_BUFFER_ARB, this.ordinaryCount.id);

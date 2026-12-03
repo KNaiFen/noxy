@@ -158,6 +158,13 @@ public final class DistantObjectRenderer extends TrackedObject {
 
     public boolean hasInstances() { return !this.instances.isEmpty(); }
 
+    static Matrix3f safeNormalMatrix(Matrix4fc transform, Matrix3f dest) {
+        float det = transform.determinant3x3();
+        if (det == 0.0f || !Float.isFinite(det)) return dest.identity();
+        transform.normal(dest);
+        return dest.isFinite() ? dest : dest.identity();
+    }
+
     /** Source UV scale is the pipeline's terrain-mask mapping, independent of backing texture size. */
     public void render(Viewport<?> viewport, int sourceFramebuffer, int targetFramebuffer,
                        int terrainDepth, int[] colourTargets, Matrix4fc sourceProjection,
@@ -274,7 +281,7 @@ public final class DistantObjectRenderer extends TrackedObject {
                 if (partCount == 0) {
                     if (this.motionEnabled) glUniformMatrix4fv(24, false, (valid ? previous.mvp : this.mvp).get(matrix));
                     glUniformMatrix4fv(0, false, this.mvp.get(matrix));
-                    instance.local.normal(this.normal);
+                    safeNormalMatrix(instance.local, this.normal);
                     glUniformMatrix3fv(4, false, this.normal.get(normalMatrix));
                 } else {
                     partMatrices.clear().limit(partCount * 16); partNormals.clear().limit(partCount * 9);
@@ -282,7 +289,8 @@ public final class DistantObjectRenderer extends TrackedObject {
                     for (int part = 0; part < partCount; part++) {
                         // Curved palettes remain camera-relative until the vertex shader bends each part.
                         (curved?this.relative:this.mvp).mul(instance.parts[part], this.partTransform).get(part * 16, partMatrices);
-                        this.partTransform.set(instance.local).mul(instance.parts[part]).normal(this.normal).get(part * 9, partNormals);
+                        this.partTransform.set(instance.local).mul(instance.parts[part]);
+                        safeNormalMatrix(this.partTransform, this.normal).get(part * 9, partNormals);
                         if (this.motionEnabled) {
                             if (valid) previous.parts[part].get(part * 16, previousMatrices);
                             else (curved?this.relative:this.mvp).mul(instance.parts[part], this.partTransform).get(part * 16, previousMatrices);

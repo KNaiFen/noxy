@@ -27,8 +27,10 @@ public final class GlStateRestoreCheck {
             GL_STENCIL_BACK_FUNC, GL_STENCIL_BACK_REF, GL_STENCIL_BACK_VALUE_MASK, GL_STENCIL_BACK_WRITEMASK,
             GL_STENCIL_BACK_FAIL, GL_STENCIL_BACK_PASS_DEPTH_FAIL, GL_STENCIL_BACK_PASS_DEPTH_PASS,
             GL_CULL_FACE_MODE, GL_FRONT_FACE, GL_DRAW_INDIRECT_BUFFER_BINDING, GL_DISPATCH_INDIRECT_BUFFER_BINDING,
-            GL_PARAMETER_BUFFER_BINDING, GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH};
-    private static final int[] SWITCHES = {GL_DEPTH_TEST, GL_STENCIL_TEST, GL_CULL_FACE, GL_SCISSOR_TEST};
+            GL_PARAMETER_BUFFER_BINDING};
+    private static final int[] UNPACK = {GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_IMAGE_HEIGHT,
+            GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_IMAGES};
+    private static final int[] SWITCHES = {GL_DEPTH_TEST, GL_STENCIL_TEST, GL_CULL_FACE};
     private static final int[] BLENDING = {GL_BLEND_SRC_RGB, GL_BLEND_DST_RGB, GL_BLEND_SRC_ALPHA, GL_BLEND_DST_ALPHA,
             GL_BLEND_EQUATION_RGB, GL_BLEND_EQUATION_ALPHA};
     private static final int[] IMAGE = {GL_IMAGE_BINDING_NAME, GL_IMAGE_BINDING_LEVEL, GL_IMAGE_BINDING_LAYERED,
@@ -54,11 +56,12 @@ public final class GlStateRestoreCheck {
             });
             IrisRenderSystem.initRenderer();
             checkRestoration();
+            checkDefaultVao();
         } finally {
             GLFW.glfwDestroyWindow(window);
             GLFW.glfwTerminate();
         }
-        System.out.println("GL_STATE_RESTORE_PASS pixels=00ff00ff, textures=0..13 + 3D, SSBO=0..16, UBO=0..7, normal + exceptional exits");
+        System.out.println("GL_STATE_RESTORE_PASS pixels=00ff00ff, textures=0..13 + 3D, SSBO=0..16, UBO=0..7, split FBOs, indexed scissor, unpack, VAO 0 EBO, normal + exceptional exits");
     }
 
     private static void checkRestoration() {
@@ -77,6 +80,7 @@ public final class GlStateRestoreCheck {
         GlStateManager._activeTexture(GL_TEXTURE0);
         GlStateManager._bindTexture(texA);
         for (int i = 1; i < 14; i++) glBindTextureUnit(i, texA);
+        glBindTextureUnit(0, volume);
         glBindTextureUnit(1, volume);
         glBindTextureUnit(13, volume);
         for (int i = 0; i < 14; i++) IrisRenderSystem.bindSamplerToUnit(i, i == 1 ? samplerB : samplerA);
@@ -127,6 +131,7 @@ public final class GlStateRestoreCheck {
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         glEnablei(GL_SCISSOR_TEST, 0);
         glScissorIndexed(0, 2, 3, 5, 4);
+        glScissorIndexed(1, 3, 2, 4, 5);
         for (int i = 0; i < glGetInteger(GL_MAX_DRAW_BUFFERS); i++) {
             if (i % 2 == 0) glEnablei(GL_BLEND, i);
             glBlendFuncSeparatei(i, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_DST_ALPHA);
@@ -134,13 +139,17 @@ public final class GlStateRestoreCheck {
             glColorMaski(i, i % 2 == 0, true, false, false);
         }
         glBindImageTexture(0, volume, 1, true, 1, GL_READ_WRITE, GL_RGBA8);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, 20);
+        int[] unpack = {8, 20, 18, 3, 4, 5};
+        for (int i = 0; i < UNPACK.length; i++) glPixelStorei(UNPACK[i], unpack[i]);
         assertNoError("preparing external GL state");
 
         var guard = new GlStateGuard();
         for (boolean exceptional : new boolean[]{false, true}) {
-            if (exceptional) glActiveTexture(GL_TEXTURE14); // Raw selector outside both the snapshot and Mojang's table.
+            if (exceptional) {
+                glActiveTexture(GL_TEXTURE14); // Raw selector outside both the snapshot and Mojang's table.
+                glDisablei(GL_SCISSOR_TEST, 0);
+                glEnablei(GL_SCISSOR_TEST, 1);
+            }
             var before = snapshot();
             try (var ignored = guard.capture(IRIS_TARGETS, 7)) {
                 for (int i = 0; i < 14; i++) {
@@ -169,15 +178,14 @@ public final class GlStateRestoreCheck {
                 glCullFace(GL_BACK);
                 glFrontFace(GL_CCW);
                 glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-                glDisablei(GL_SCISSOR_TEST, 0);
+                if (exceptional) glEnablei(GL_SCISSOR_TEST, 0); else glDisablei(GL_SCISSOR_TEST, 0);
                 glScissorIndexed(0, 0, 0, 1, 1);
                 glDisable(GL_BLEND);
                 glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ZERO, GL_ONE);
                 glBlendEquation(GL_FUNC_ADD);
                 glColorMask(true, true, true, true);
                 glBindImageTexture(0, texB, 0, false, 0, GL_WRITE_ONLY, GL_RGBA8);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                for (int name : UNPACK) glPixelStorei(name, name == GL_UNPACK_ALIGNMENT ? 4 : 0);
                 glActiveTexture(GL_TEXTURE1);
                 assertNoError("overwriting GL state");
                 if (exceptional) throw new PassFailure();
@@ -214,12 +222,42 @@ public final class GlStateRestoreCheck {
         assertNoError("pixel readback");
     }
 
+    private static void checkDefaultVao() {
+        // A compatibility context permits an element buffer on the default VAO.
+        GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_COMPAT_PROFILE);
+        long window = GLFW.glfwCreateWindow(32, 32, "Noxy default VAO regression", 0, 0);
+        require(window != 0, "OpenGL 4.6 compatibility window");
+        try {
+            GLFW.glfwMakeContextCurrent(window);
+            GL.createCapabilities();
+            int element = glCreateBuffers();
+            glBindVertexArray(0);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, element);
+            assertNoError("binding default VAO element buffer");
+            try (var ignored = new GlStateGuard().capture()) {
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+                glBindVertexArray(glCreateVertexArrays());
+            }
+            require(glGetInteger(GL_VERTEX_ARRAY_BINDING) == 0 && glGetInteger(GL_ELEMENT_ARRAY_BUFFER_BINDING) == element,
+                    "default VAO element buffer was not restored");
+            assertNoError("restoring default VAO element buffer");
+        } finally {
+            GLFW.glfwDestroyWindow(window);
+        }
+    }
+
     private static Map<String, Object> snapshot() {
         var state = new LinkedHashMap<String, Object>();
         for (int name : INTEGERS) state.put("GL 0x" + Integer.toHexString(name), glGetInteger(name));
         for (int name : SWITCHES) state.put("enabled 0x" + Integer.toHexString(name), glIsEnabled(name));
+        for (int name : UNPACK) state.put("unpack 0x" + Integer.toHexString(name), glGetInteger(name));
+        for (int i = 0; i < 2; i++) {
+            int[] box = new int[4];
+            glGetIntegeri_v(GL_SCISSOR_BOX, i, box);
+            state.put("scissor " + i, List.of(glIsEnabledi(GL_SCISSOR_TEST, i), Arrays.toString(box)));
+        }
         state.put("Mojang active texture", GlStateManager._getActiveTexture());
-        for (int name : new int[]{GL_VIEWPORT, GL_SCISSOR_BOX, GL_POLYGON_MODE}) {
+        for (int name : new int[]{GL_VIEWPORT, GL_POLYGON_MODE}) {
             int[] data = new int[name == GL_POLYGON_MODE ? 2 : 4];
             glGetIntegerv(name, data);
             state.put("GL 0x" + Integer.toHexString(name), Arrays.toString(data));
