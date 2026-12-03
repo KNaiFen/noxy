@@ -11,6 +11,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public class MixinDepthState {
     @Inject(method = "getState", at = @At("RETURN"))
     private void voxy$srDepthState(CallbackInfoReturnable<SRWorkModeState> cir) {
-        if (FullDepth.active()) cir.getReturnValue().initializationDescription().setDepthInverted(true);
+        try {
+            var state = cir.getReturnValue();
+            if (state == null || !FullDepth.active()) return;
+            var description = state.initializationDescription();
+            if (description != null) description.setDepthInverted(true);
+        } catch (RuntimeException | LinkageError e) {
+            FullDepth.disableAfterFailure(e);
+        }
     }
 }

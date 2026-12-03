@@ -1,5 +1,8 @@
 package me.cortex.voxy.client.compat;
 
+//? if forge {
+import me.cortex.voxy.common.Logger;
+//? }
 import me.cortex.voxy.common.world.other.Mapper;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import net.minecraft.client.Minecraft;
@@ -16,6 +19,9 @@ import java.util.Map;
 /** Immutable captured climate; never reads the distant ClientLevel while meshing. */
 public final class SeasonalSnow {
     private static boolean seasonRefresh;
+    //? if forge {
+    private static boolean captureWarning;
+    //? }
 
     public static boolean isSeasonRefresh() { return seasonRefresh; }
 
@@ -47,10 +53,20 @@ public final class SeasonalSnow {
 
     public static SeasonalSnow capture(Mapper mapper) {
         //? if forge {
-        if (VoxyCommon.getPlatformUtil().isModLoaded("sereneseasons")) {
-            var snapshot = SereneSeasonsAccess.capture(Minecraft.getInstance().level);
-            for (var biome : mapper.getBiomeEntries()) snapshot.addBiome(biome);
-            return snapshot;
+        var platform = VoxyCommon.getPlatformUtil();
+        if (platform != null && platform.isModLoaded("sereneseasons")) {
+            var client = Minecraft.getInstance();
+            if (client == null || client.level == null) return null;
+            try {
+                var snapshot = SereneSeasonsAccess.capture(client.level);
+                for (var biome : mapper.getBiomeEntries()) snapshot.addBiome(biome);
+                return snapshot;
+            } catch (RuntimeException | LinkageError e) {
+                if (!captureWarning) {
+                    captureWarning = true;
+                    Logger.warn("Failed to capture Serene Seasons appearance", e);
+                }
+            }
         }
         //? }
         return null;

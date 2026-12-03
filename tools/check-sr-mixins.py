@@ -51,7 +51,8 @@ run([JAVA / 'javac.exe', '-encoding', 'UTF-8', '-proc:none', '-cp', cp, '-d', OU
      ROOT / 'tools/render-checks/RunRegression.java',
      ROOT / 'tools/render-checks/ShadowMixinCheck.java', ROOT / 'tools/render-checks/RemapDependency.java',
      ROOT / 'tools/render-checks/SrIntegrationCheck.java'], 'compile')
-for mode in ['default', 'missing-sr', 'missing-iris', 'incompatible', 'duplicate', 'migration', 'named']:
+for mode in ['default', 'missing-sr', 'missing-iris', 'incompatible', 'bad-dispatch-constructor',
+             'bad-constants-constructor', 'duplicate', 'migration', 'named']:
     classpath = os.pathsep.join([str(OUT), *paths]) if mode == 'missing-sr' else cp
     if mode == 'missing-iris':
         classpath = os.pathsep.join([str(OUT), *[p for p in paths if not Path(p).name.startswith('oculus-')], str(sr)])

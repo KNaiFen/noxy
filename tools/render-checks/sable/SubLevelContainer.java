@@ -8,6 +8,9 @@ public final class SubLevelContainer {
     public static Level plotLevel;
     public static int plotX, plotZ, lookups;
     public static int loadedCount, listLookups;
+    public static boolean nullList;
+    public static RuntimeException depthFailure;
+    public static Error plotFailure;
 
     public static SubLevelContainer getContainer(Level level) {
         lookups++;
@@ -15,6 +18,7 @@ public final class SubLevelContainer {
     }
 
     public boolean inBounds(int x, int z) {
+        if (plotFailure != null) throw plotFailure;
         return x == plotX && z == plotZ;
     }
 
@@ -22,6 +26,8 @@ public final class SubLevelContainer {
 
     public List<Object> getAllSubLevels() {
         listLookups++;
+        if (depthFailure != null) throw depthFailure;
+        if (nullList) return null;
         return loadedCount == 0 ? List.of() : List.of(new Object());
     }
 }

@@ -11,16 +11,25 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public class MixinDepthDispatch {
     @Inject(method = "getDispatchResource", at = @At("RETURN"), cancellable = true)
     private static void voxy$srDepthDispatch(CallbackInfoReturnable<DispatchResource> cir) {
-        if (!FullDepth.active()) return;
-        var d = cir.getReturnValue();
-        var projection = FullDepth.projection(d.projectionMatrix());
-        var previous = FullDepth.projection(d.lastProjectionMatrix());
-        cir.setReturnValue(new DispatchResource(d.renderWidth(), d.renderHeight(), d.renderSize(),
-                d.screenWidth(), d.screenHeight(), d.screenSize(), d.frameCount(), d.frameTimeDelta(),
-                d.verticalFov(), d.horizontalFov(), d.cameraNear(), Float.POSITIVE_INFINITY,
-                d.jitterOffset(), d.jitterSequenceLength(), d.modelViewMatrix(), projection,
-                new org.joml.Matrix4f(projection).mul(d.modelViewMatrix()), d.viewMatrix(),
-                d.lastModelViewMatrix(), previous, new org.joml.Matrix4f(previous).mul(d.lastModelViewMatrix()),
-                d.lastViewMatrix(), d.preExposure(), d.resources()));
+        try {
+            var d = cir.getReturnValue();
+            if (d == null || !FullDepth.active()) return;
+            var original = d.projectionMatrix();
+            var lastOriginal = d.lastProjectionMatrix();
+            var modelView = d.modelViewMatrix();
+            var lastModelView = d.lastModelViewMatrix();
+            if (original == null || lastOriginal == null || modelView == null || lastModelView == null) return;
+            var projection = FullDepth.projection(original);
+            var previous = FullDepth.projection(lastOriginal);
+            cir.setReturnValue(new DispatchResource(d.renderWidth(), d.renderHeight(), d.renderSize(),
+                    d.screenWidth(), d.screenHeight(), d.screenSize(), d.frameCount(), d.frameTimeDelta(),
+                    d.verticalFov(), d.horizontalFov(), d.cameraNear(), Float.POSITIVE_INFINITY,
+                    d.jitterOffset(), d.jitterSequenceLength(), modelView, projection,
+                    new org.joml.Matrix4f(projection).mul(modelView), d.viewMatrix(),
+                    lastModelView, previous, new org.joml.Matrix4f(previous).mul(lastModelView),
+                    d.lastViewMatrix(), d.preExposure(), d.resources()));
+        } catch (RuntimeException | LinkageError e) {
+            FullDepth.disableAfterFailure(e);
+        }
     }
 }

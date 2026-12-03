@@ -7,6 +7,7 @@ import me.cortex.voxy.client.iris.IGetIrisVoxyPipelineData;
 import me.cortex.voxy.client.iris.IGetVoxyPatchData;
 import me.cortex.voxy.client.iris.IrisShaderPatch;
 import me.cortex.voxy.client.iris.IrisVoxyRenderPipelineData;
+import me.cortex.voxy.common.Logger;
 import net.irisshaders.iris.gl.buffer.ShaderStorageBufferHolder;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
@@ -78,8 +79,14 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
 
     @Inject(method = "createSetupComputes", at = @At("HEAD"))
     private void voxy$injectPipeline(ComputeSource[] sources, ProgramSet programSet, TextureStage stage, CallbackInfoReturnable<ComputeProgram[]> cir) {
-        if (this.patchData != null) {
-            this.pipeline = IrisVoxyRenderPipelineData.buildPipeline((IrisRenderingPipeline)(Object)this, this.patchData, this.customUniforms, this.shaderStorageBufferHolder);
+        if (this.patchData != null && this.pipeline == null) {
+            try {
+                this.pipeline = IrisVoxyRenderPipelineData.buildPipeline((IrisRenderingPipeline)(Object)this, this.patchData, this.customUniforms, this.shaderStorageBufferHolder);
+            } catch (RuntimeException | LinkageError e) {
+                this.pipeline = null;
+                this.patchData = null;
+                Logger.error("Disabled the Voxy patch for this shader pack: failed to build the voxy.json pipeline", e);
+            }
         }
     }
 

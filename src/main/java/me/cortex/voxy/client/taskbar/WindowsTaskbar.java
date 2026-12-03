@@ -9,6 +9,7 @@ import org.lwjgl.glfw.GLFWNativeWin32;
 public class WindowsTaskbar extends COMInvoker implements Taskbar.ITaskbar {
     private final WinDef.HWND hwnd;
     WindowsTaskbar(long windowId) {
+        this.hwnd = new WinDef.HWND(new Pointer(GLFWNativeWin32.glfwGetWin32Window(windowId)));
         var itaskbar3res = new PointerByReference();
 
         if (W32Errors.FAILED(Ole32.INSTANCE.CoCreateInstance(new Guid.GUID("56FDF344-FD6D-11d0-958A-006097C9A090"),
@@ -20,9 +21,16 @@ public class WindowsTaskbar extends COMInvoker implements Taskbar.ITaskbar {
         }
 
         this.setPointer(itaskbar3res.getValue());
-        this.hwnd = new WinDef.HWND(new Pointer(GLFWNativeWin32.glfwGetWin32Window(windowId)));
-
-        this.invokeNative(3); // HrInit
+        try {
+            this.invokeNative(3); // HrInit
+        } catch (RuntimeException | LinkageError e) {
+            try {
+                this.release();
+            } catch (RuntimeException | LinkageError cleanup) {
+                e.addSuppressed(cleanup);
+            }
+            throw e;
+        }
     }
 
     private void invokeNative(int ventry, Object... objects) {
@@ -35,9 +43,21 @@ public class WindowsTaskbar extends COMInvoker implements Taskbar.ITaskbar {
     }
 
     public void close() {
-        this.invokeNative(10, this.hwnd, 0); // SetProgressState TBPF_NOPROGRESS (0x00000000)
-        this.invokeNative(2); // Release
-        this.setPointer(null);
+        if (this.getPointer() == null) return;
+        try {
+            this.setIsNone();
+        } finally {
+            this.release();
+        }
+    }
+
+    private void release() {
+        var ptr = this.getPointer();
+        try {
+            this._invokeNativeInt(2, new Object[]{ptr}); // IUnknown::Release returns a reference count.
+        } finally {
+            this.setPointer(null);
+        }
     }
 
     @Override
@@ -62,6 +82,6 @@ public class WindowsTaskbar extends COMInvoker implements Taskbar.ITaskbar {
 
     @Override
     public void setIsError() {
-        this.invokeNative(10, this.hwnd, 2); // SetProgressState TBPF_ERROR (0x00000004)
+        this.invokeNative(10, this.hwnd, 4); // SetProgressState TBPF_ERROR (0x00000004)
     }
 }

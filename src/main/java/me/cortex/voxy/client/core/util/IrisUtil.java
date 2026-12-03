@@ -25,6 +25,7 @@ public class IrisUtil {
     public static final boolean IRIS_INSTALLED = VoxyCommon.getPlatformUtil() != null
             && (VoxyCommon.getPlatformUtil().isModLoaded("iris") || VoxyCommon.getPlatformUtil().isModLoaded("oculus"));
     public static final boolean SHADER_SUPPORT = true;//System.getProperty("voxy.enableExperimentalIrisPipeline", "false").equalsIgnoreCase("true");
+    private static boolean disablingIrisShaders;
 
 
     private static boolean irisShadowActive0() {
@@ -68,7 +69,10 @@ public class IrisUtil {
         return IRIS_INSTALLED && irisShaderPackEnabled0();
     }
     public static boolean awaitingBlockIds() {
-        return IRIS_INSTALLED && Iris.getPipelineManager().getPipelineNullable() instanceof IGetIrisVoxyPipelineData data
+        return IRIS_INSTALLED && awaitingBlockIds0();
+    }
+    private static boolean awaitingBlockIds0() {
+        return Iris.getPipelineManager().getPipelineNullable() instanceof IGetIrisVoxyPipelineData data
                 && data.voxy$awaitingBlockIds();
     }
     private static boolean irisShadersEnabledInConfig0() {
@@ -77,8 +81,15 @@ public class IrisUtil {
     public static boolean irisShadersEnabledInConfig() {
         return IRIS_INSTALLED && irisShadersEnabledInConfig0();
     }
-    public static void disableIrisShaders() {
-        if(IRIS_INSTALLED) disableIrisShaders0();
+    public static boolean disableIrisShaders() {
+        if (!IRIS_INSTALLED || disablingIrisShaders) return false;
+        disablingIrisShaders = true;
+        try {
+            disableIrisShaders0();
+            return true;
+        } finally {
+            disablingIrisShaders = false;
+        }
     }
     private static void disableIrisShaders0() {
         IrisApi.getInstance().getConfig().setShadersEnabledAndApply(false);//Disable shaders

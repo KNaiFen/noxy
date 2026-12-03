@@ -32,6 +32,11 @@ public class SrIntegrationCheck {
                 for (var method : node.methods) for (var instruction : method.instructions)
                     if (instruction instanceof MethodInsnNode call && call.name.equals("isDepthInverted")) call.name = "unsupportedDepth";
             }
+            if ((mode.equals("bad-dispatch-constructor") && node.name.endsWith("/DispatchResource"))
+                    || (mode.equals("bad-constants-constructor") && node.name.endsWith("/FrameGenerationConstants"))) {
+                var constructor = node.methods.stream().filter(m -> m.name.equals("<init>")).findFirst().orElseThrow();
+                constructor.desc = constructor.desc.replace(")V", "I)V");
+            }
             return node;
         }
     }
@@ -162,12 +167,14 @@ public class SrIntegrationCheck {
                     if (instruction instanceof LdcInsnNode ldc && ldc.cst instanceof String value) defines.add(value);
                 if (!defines.containsAll(Set.of("NOXY_SR_FULL_DEPTH","VOXYSR_FULL_DEPTH"))) throw new AssertionError("SR capability macros missing");
             }
-            for (var method : node.methods) if (method.name.contains("voxy$srDepthDispatch") || method.name.contains("voxy$srDepthState")) {
+            for (var method : node.methods) if (method.name.contains("voxy$srDepthDispatch") || method.name.contains("voxy$srDepthState")
+                    || method.name.contains("voxy$srDepthConstants") || method.name.contains("voxy$registerSrDepth")) {
                 method.access = (method.access & ~Opcodes.ACC_PRIVATE) | Opcodes.ACC_PUBLIC;
                 handlers.methods.add(method);
             }
         }
-        var writer = new ClassWriter(0); handlers.accept(writer); transformed.put("TransformedDepthHooks", writer.toByteArray());
+        checkRejectedPatch(transformed, service);
+        var writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES); handlers.accept(writer); transformed.put("TransformedDepthHooks", writer.toByteArray());
         var loader = new Loader(transformed); var hooks = loader.loadClass("TransformedDepthHooks");
         var instanceHooks = unsafe().allocateInstance(hooks);
         var stateType = Class.forName("io.homo.superresolution.common.workmode.SRWorkModeState");
@@ -245,6 +252,59 @@ public class SrIntegrationCheck {
         if (unchanged.getReturnValue() != dispatch) throw new AssertionError("Cleared adoption changed base dispatch");
         var cleared = (io.homo.superresolution.common.framegeneration.constants.FrameGenerationConstants) build.invoke(null,current,null,true,true,false,0,0,1,1);
         if (cleared.depthInverted()!=0 || cleared.cameraFar()!=1024 || cleared.reset()!=1) throw new AssertionError("Clear did not restore base FG contract");
+        // Exercise the applied handlers with active depth, including failures from the optional API.
+        FullDepth.trackCompilation(() -> { FullDepth.adopt(); return pipeline; });
+        var nullResult = new org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<>("null", true, (Object) null);
+        stateHook.invoke(instanceHooks, nullResult);
+        var emptyState = stateType.getConstructors()[0].newInstance(null, null, null, false, false, false, List.of());
+        stateHook.invoke(instanceHooks, new org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<>("state", true, emptyState));
+        dispatchHook.invoke(null, nullResult);
+        Method constantsHook = Arrays.stream(hooks.getDeclaredMethods()).filter(m -> m.getName().contains("voxy$srDepthConstants")).findFirst().orElseThrow();
+        if (constantsHook.invoke(null, (Object) null) != null) throw new AssertionError("Null FG constants changed");
+        Method uniformHook = Arrays.stream(hooks.getDeclaredMethods()).filter(m -> m.getName().contains("voxy$registerSrDepth")).findFirst().orElseThrow();
+        uniformHook.invoke(instanceHooks, nullResult);
+        var emptyDispatch = new io.homo.superresolution.common.upscale.DispatchResource(0,0,null,0,0,null,0,0,0,0,0,0,null,0,null,null,null,null,null,null,null,null,0,null);
+        var emptyCallback = new org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<>("dispatch", true, emptyDispatch);
+        dispatchHook.invoke(null, emptyCallback);
+        if (emptyCallback.getReturnValue() != emptyDispatch || !FullDepth.available()) throw new AssertionError("Null SR result tripped the circuit");
+        var unsupported = new Matrix4f() {
+            @Override public int properties() { throw new NoSuchMethodError("injected SR matrix failure"); }
+        };
+        var brokenDispatch = new io.homo.superresolution.common.upscale.DispatchResource(0,0,null,0,0,null,0,0,0,0,0,0,null,0,new Matrix4f(),unsupported,null,null,new Matrix4f(),new Matrix4f(),null,null,0,null);
+        var brokenCallback = new org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<>("dispatch", true, brokenDispatch);
+        dispatchHook.invoke(null, brokenCallback);
+        if (brokenCallback.getReturnValue() != brokenDispatch || FullDepth.available() || FullDepth.active()) throw new AssertionError("Runtime SR failure was not isolated");
+        System.out.println("SR_RUNTIME_GUARD_PASS null state/description/dispatch/matrices/constants/program; linkage fallback");
         System.out.println("SR_INTEGRATION_PASS " + mode + " Mixin " + env.getVersion() + " targets=" + targets.size() + ", initialization, current/previous inverse clip-W, dispatch resources, real FG builder matrices/history/flags, clear");
+    }
+
+    private static void checkRejectedPatch(Map<String, byte[]> transformed, Service service) throws Exception {
+        // Keep the transformed Iris type and Noxy's method signature in the same class loader.
+        String iris = IrisRenderingPipeline.class.getName();
+        String noxy = "me.cortex.voxy.client.iris.";
+        var classes = new HashMap<>(Map.of(iris, transformed.get(iris)));
+        for (String name : List.of(noxy + "IrisVoxyRenderPipelineData", noxy + "IGetIrisVoxyPipelineData")) {
+            try (var in = service.getResourceAsStream(name.replace('.', '/') + ".class")) { classes.put(name, in.readAllBytes()); }
+        }
+        var type = new Loader(classes).loadClass(iris);
+        var pipeline = unsafe().allocateInstance(type);
+        var hook = Arrays.stream(type.getDeclaredMethods()).filter(m -> m.getName().contains("voxy$injectPipeline")).findFirst().orElseThrow();
+        hook.setAccessible(true);
+        var patch = unsafe().allocateInstance(me.cortex.voxy.client.iris.IrisShaderPatch.class);
+        var slots = new it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<String>() {
+            int reads;
+            @Override public int size() { reads++; return super.size(); }
+        };
+        slots.put(3, "{ float x; }");
+        var source = patch.getClass().getDeclaredField("ssbos"); source.setAccessible(true); source.set(patch, slots);
+        var patchField = type.getDeclaredField("patchData"); patchField.setAccessible(true); patchField.set(pipeline, patch);
+        var dataField = type.getDeclaredField("pipeline"); dataField.setAccessible(true);
+        hook.invoke(pipeline, null, null, null, null);
+        if (slots.reads == 0 || dataField.get(pipeline) != null || patchField.get(pipeline) != null)
+            throw new AssertionError("Applied Iris hook did not isolate invalid voxy.json");
+        int reads = slots.reads;
+        hook.invoke(pipeline, null, null, null, null);
+        if (slots.reads != reads || dataField.get(pipeline) != null) throw new AssertionError("Disabled patch was rebuilt");
+        System.out.println("IRIS_PATCH_FAILURE_PASS real build reached, invalid SSBO rejected, patch cleared and no retry");
     }
 }

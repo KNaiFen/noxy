@@ -37,13 +37,13 @@ public abstract class Taskbar {
     private static ITaskbar createInterface() {
         if (SystemUtils.IS_OS_WINDOWS) {
             try {
-                return new WindowsTaskbar(Minecraft.getInstance().getWindow().getWindow());
-            } catch (Exception e) {
+                var client = Minecraft.getInstance();
+                var window = client == null ? null : client.getWindow();
+                if (window != null) return new WindowsTaskbar(window.getWindow());
+            } catch (RuntimeException | LinkageError e) {
                 Logger.error("Unable to create windows taskbar interface", e);
-                return new NoopTaskbar();
             }
-        } else {
-            return new NoopTaskbar();
         }
+        return new NoopTaskbar();
     }
 }

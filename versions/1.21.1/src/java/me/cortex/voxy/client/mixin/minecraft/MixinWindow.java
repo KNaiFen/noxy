@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.ScreenManager;
 import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.platform.WindowEventHandler;
 import me.cortex.voxy.client.GPUSelectorWindows2;
+import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.util.ThreadUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.main.GameConfig;
@@ -20,7 +21,11 @@ public class MixinWindow {
         //System.load("C:\\Program Files\\RenderDoc\\renderdoc.dll");
         var prop = System.getProperty("voxy.forceGpuSelectionIndex", "NO");
         if (!prop.equals("NO")) {
-            GPUSelectorWindows2.doSelector(Integer.parseInt(prop));
+            try {
+                GPUSelectorWindows2.doSelector(Integer.parseInt(prop));
+            } catch (NumberFormatException e) {
+                Logger.warn("Ignoring invalid voxy.forceGpuSelectionIndex: " + prop);
+            }
         }
 
         //Force the current thread priority to be realtime

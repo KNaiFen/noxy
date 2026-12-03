@@ -71,6 +71,7 @@ public class VoxyRenderSystem {
     private final GlStateGuard glState = new GlStateGuard();
     private final int[] sourceViewport = new int[4];
     private boolean inLevelFrame, opaquePrepared;
+    private boolean warnedDefaultFramebuffer;
     private DeferredFrame deferredFrame;
 
     private record DeferredFrame(Viewport<?> viewport, int sourceFb, int sourceDepth, int width, int height,
@@ -356,17 +357,21 @@ public class VoxyRenderSystem {
 
         try (var state = this.pipeline instanceof IrisVoxyRenderPipeline iris
                 ? iris.captureState(this.glState) : this.glState.capture()) {
+            int boundFB = pending == null ? state.drawFramebuffer() : pending.sourceFb();
+            if (boundFB == 0) {
+                if (!this.warnedDefaultFramebuffer) {
+                    this.warnedDefaultFramebuffer = true;
+                    Logger.warn("Skipping Noxy opaque render: cannot source depth from the default framebuffer");
+                }
+                return;
+            }
             if (pending == null && (!this.inLevelFrame || !this.opaquePrepared)) this.prepareOpaque(viewport);
             TimingStatistics.resetSamplers();
             TimingStatistics.all.start();
             GPUTiming.INSTANCE.marker();//Start marker
             TimingStatistics.main.start();
 
-            int boundFB = pending == null ? state.drawFramebuffer() : pending.sourceFb();
             glViewport(0, 0, viewport.width, viewport.height);
-            if (boundFB == 0) {
-                throw new IllegalStateException("Cannot use the default framebuffer as cannot source from it");
-            }
 
             this.pipeline.preSetup(viewport);
             TimingStatistics.E.start();
@@ -599,7 +604,9 @@ public class VoxyRenderSystem {
     }
 
     public void refreshSeason() {
-        this.modelService.refreshSeason(me.cortex.voxy.client.compat.SeasonalSnow.capture(this.worldIn.getMapper()));
+        var snapshot = me.cortex.voxy.client.compat.SeasonalSnow.capture(this.worldIn.getMapper());
+        if (snapshot == null) return;
+        this.modelService.refreshSeason(snapshot);
         this.nodeManager.refreshAppearance();
         if (me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.rebuildDiagnostics) {
             Logger.info("Noxy seasonal refresh queued; preserving active meshes");

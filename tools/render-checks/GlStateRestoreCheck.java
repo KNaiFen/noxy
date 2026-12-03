@@ -56,12 +56,26 @@ public final class GlStateRestoreCheck {
             });
             IrisRenderSystem.initRenderer();
             checkRestoration();
+            checkSplitTextureSelectors();
             checkDefaultVao();
         } finally {
             GLFW.glfwDestroyWindow(window);
             GLFW.glfwTerminate();
         }
         System.out.println("GL_STATE_RESTORE_PASS pixels=00ff00ff, textures=0..13 + 3D, SSBO=0..16, UBO=0..7, split FBOs, indexed scissor, unpack, VAO 0 EBO, normal + exceptional exits");
+    }
+
+    private static void checkSplitTextureSelectors() {
+        GlStateManager._activeTexture(GL_TEXTURE3);
+        glActiveTexture(GL_TEXTURE1);
+        try (var ignored = new GlStateGuard().capture()) {
+            GlStateManager._activeTexture(GL_TEXTURE2);
+            glActiveTexture(GL_TEXTURE0);
+        }
+        require(GlStateManager._getActiveTexture() == GL_TEXTURE3, "Mojang selector lost while restoring raw unit 1");
+        require(glGetInteger(GL_ACTIVE_TEXTURE) == GL_TEXTURE1, "raw texture selector lost");
+        GlStateManager._activeTexture(GL_TEXTURE0);
+        assertNoError("restoring split texture selectors");
     }
 
     private static void checkRestoration() {

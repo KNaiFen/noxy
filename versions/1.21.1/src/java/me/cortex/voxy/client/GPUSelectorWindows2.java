@@ -296,6 +296,10 @@ public class GPUSelectorWindows2 {
 
 
     public static void doSelector(int index) {
+        if (index < 0) {
+            Logger.warn("Ignoring negative GPU selection index: " + index);
+            return;
+        }
         List<AdapterInfo> adapters = new ArrayList<>();
         //Must support rendering and must not be software renderer
         if (enumAdapters(adapter->{if ((adapter.type&5)==1) adapters.add(adapter); }) < 0) {
@@ -303,6 +307,10 @@ public class GPUSelectorWindows2 {
         }
         for (var adapter : adapters) {
             Logger.error(adapter.toString());
+        }
+        if (index >= adapters.size()) {
+            Logger.warn("Ignoring GPU selection index " + index + "; found " + adapters.size() + " adapters");
+            return;
         }
         var adapter = adapters.get(index);
 

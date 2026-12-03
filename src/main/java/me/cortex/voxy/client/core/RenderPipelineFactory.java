@@ -7,7 +7,6 @@ import me.cortex.voxy.client.core.util.IrisUtil;
 import me.cortex.voxy.client.iris.IGetIrisVoxyPipelineData;
 import me.cortex.voxy.common.Logger;
 import net.irisshaders.iris.Iris;
-import net.irisshaders.iris.api.v0.IrisApi;
 
 import java.util.function.BooleanSupplier;
 
@@ -37,10 +36,12 @@ public class RenderPipelineFactory {
             Logger.info("Creating voxy iris render pipeline");
             try {
                 return new IrisVoxyRenderPipeline(properties, pipeData, nodeManager, nodeCleaner, traversal, frexSupplier);
+            } catch (RuntimeException | LinkageError e) {
+                Logger.error("Failed to create iris render pipeline", e);
+                throw e;
             } catch (Exception e) {
                 Logger.error("Failed to create iris render pipeline", e);
-                IrisUtil.disableIrisShaders();
-                return null;
+                throw new RuntimeException(e);
             }
         }
         return null;

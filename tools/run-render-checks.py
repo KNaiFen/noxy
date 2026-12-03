@@ -22,7 +22,7 @@ paths = runtime_paths(BUILD, OUT, neoforge)
 cp = os.pathsep.join([str(OUT), *dict.fromkeys(paths)])
 checks = args.checks or ['StorageBackendCheck', 'NoxyConfigCheck', 'SettingsCheck', 'ServiceBudgetCheck', 'ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
                          'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck',
-                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'LodSeamCheck', 'MeshPassCheck', 'LayeredMeshCheck', 'SeasonalSnowCheck', 'SeasonRefreshCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'CoveredSaveCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'ObjectDepthCheck', 'SamplerLifecycleCheck', 'GlStateRestoreCheck', 'SablePlotGuardCheck', 'SableDepthOcclusionCheck', 'UploadStreamCheck', 'AsyncUploadCheck', 'CoverageCheckpointCheck']
+                         'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'LodSeamCheck', 'MeshPassCheck', 'LayeredMeshCheck', 'SeasonalSnowCheck', 'SeasonRefreshCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'CoveredSaveCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'ObjectDepthCheck', 'SamplerLifecycleCheck', 'GlStateRestoreCheck', 'SablePlotGuardCheck', 'SableDepthOcclusionCheck', 'UploadStreamCheck', 'AsyncUploadCheck', 'CoverageCheckpointCheck', 'RenderInitFailureCheck', 'CompatHardeningCheck']
 if neoforge and not args.checks:
     checks = ['NeoForgeSettingsCheck' if name == 'SettingsCheck' else name for name in checks]
 client_extra, = (Path(p) for p in paths if 'client-extra' in Path(p).name)
@@ -37,9 +37,13 @@ def run(args, name):
         print((OUT / (name + '.log')).read_text(encoding='utf-8', errors='replace'))
         raise SystemExit(result.returncode)
     print('PASS ' + name, flush=True)
+    if name == 'CompatHardeningCheck' or name.startswith('RenderInitFailureCheck'):
+        for line in (OUT / (name + '.log')).read_text(encoding='utf-8', errors='replace').splitlines():
+            if '_PASS ' in line:
+                print(line, flush=True)
 
 section_fixture = [ROOT / 'tools/render-checks' / args.variant / 'SodiumSection.java'] if 'ChunkBoundsReloadCheck' in checks else []
-sable_fixture = [ROOT / 'tools/render-checks/sable/SubLevelContainer.java'] if {'SablePlotGuardCheck', 'SableDepthOcclusionCheck'}.intersection(checks) else []
+sable_fixture = [ROOT / 'tools/render-checks/sable/SubLevelContainer.java'] if {'SablePlotGuardCheck', 'SableDepthOcclusionCheck', 'CompatHardeningCheck'}.intersection(checks) else []
 run([JAVA / 'javac.exe', '-encoding', 'UTF-8', '-proc:none', '-cp', cp, '-d', OUT,
      ROOT / 'tools/render-checks/RunRegression.java',
      *section_fixture, *sable_fixture,
@@ -55,5 +59,14 @@ for name in checks:
     elif name == 'SablePlotGuardCheck':
         for mode in ('absent', 'no-platform', 'present'):
             run([*launch, name, mode], name+'-'+mode)
+    elif name == 'CompatHardeningCheck':
+        version = next(line.split('=', 1)[1].strip() for line in (ROOT / 'gradle.properties').read_text().splitlines() if line.startswith('mod_version'))
+        artifact = args.variant if neoforge else '1.20.1-legacyforge'
+        release = BUILD / 'libs' / f'noxy-{version}+{artifact}-{os.getenv("NATIVE_PLATFORM", "windows")}.jar'
+        run([*launch, name, release], name)
+    elif name == 'RenderInitFailureCheck':
+        tracked = [launch[0], '-Dorg.lwjgl.util.DebugAllocator=true', *launch[1:]]
+        for mode in ('normal', 'iris-fallback'):
+            run([*tracked, name, mode], name + '-' + mode)
     else:
         run([*launch, name, BUILD / 'classes/java/main'], name)

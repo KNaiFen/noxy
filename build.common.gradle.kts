@@ -172,6 +172,8 @@ extensions.configure<JavaPluginExtension> {
 
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(21)
+    options.encoding = "UTF-8"
+    options.compilerArgs.addAll(listOf("-Xlint:unchecked,varargs,rawtypes,cast"))
 }
 
 tasks.withType<AbstractArchiveTask>().matching { it.name == "jar" || it.name == "remapJar" }.configureEach {

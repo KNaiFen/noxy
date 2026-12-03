@@ -207,9 +207,7 @@ public final class GlStateGuard implements AutoCloseable {
             }
             glBindSampler(unit, this.samplers[unit]);
         }
-        // Outside the Mojang table only the raw selector can follow the external renderer.
-        GlStateManager._activeTexture(this.activeTexture - GL_TEXTURE0 < MOJANG_TEXTURE_UNITS
-                ? this.activeTexture : this.mojangActiveTexture);
+        GlStateManager._activeTexture(this.mojangActiveTexture);
         glActiveTexture(this.activeTexture);
         if (this.activeTexture - GL_TEXTURE0 >= this.textureCount) glBindTexture(GL_TEXTURE_2D, this.extraActiveBinding);
         IrisUtil.syncSamplerCache(this.samplers, this.textureCount);

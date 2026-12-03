@@ -75,6 +75,7 @@ public class ModelFactory {
     public Appearance appearance() { return this.appearance; }
 
     public synchronized void refreshSeason(SeasonalSnow snapshot) {
+        if (snapshot == null) return;
         for (var biome : this.mapper.getBiomeEntries()) snapshot.addBiome(biome);
         this.appearance = new Appearance(this.appearance.generation() + 1, snapshot);
     }
@@ -96,7 +97,7 @@ public class ModelFactory {
     private final float[] directionShade = new float[12];
 
     public final SoftwareModelTextureBakery bakery2;
-    private final long bakeScratchBuffer = MemoryUtil.nmemAlloc(MODEL_TEXTURE_SIZE*MODEL_TEXTURE_SIZE*8*6);
+    private final long bakeScratchBuffer;
 
 
     //Model data might also contain a constant colour if the colour resolver produces a constant colour, this saves space in the
@@ -182,10 +183,6 @@ public class ModelFactory {
         this.appearance = new Appearance(0, this.seasonalSnow);
         boolean snow = this.seasonalSnow != null;
         this.snowCapable = snow ? new boolean[1 << 20] : null;
-        this.bakery2 = new SoftwareModelTextureBakery();
-        try {this.bakery2.setupTexture();}
-        catch(RuntimeException | Error failure){this.bakery2.free();MemoryUtil.nmemFree(this.bakeScratchBuffer);throw failure;}
-
         this.metadataCache = new long[1<<16];
         this.fluidStateLUT = new int[1<<16];
         this.idMappings = new int[snow ? 2 << 20 : 1 << 20];
@@ -194,7 +191,21 @@ public class ModelFactory {
         Arrays.fill(this.fluidStateLUT, -1);
 
         this.modelTexture2id.defaultReturnValue(-1);
-        this.addEntry(0);//Add air as the first entry
+        this.bakery2 = new SoftwareModelTextureBakery();
+        long scratch = 0;
+        try {
+            this.bakery2.setupTexture();
+            this.bakeScratchBuffer = scratch = MemoryUtil.nmemAllocChecked(MODEL_TEXTURE_SIZE * MODEL_TEXTURE_SIZE * 8 * 6);
+            this.addEntry(0);//Add air as the first entry
+        } catch (RuntimeException | Error failure) {
+            MemoryUtil.nmemFree(scratch);
+            try {
+                this.bakery2.free();
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
     }
 
     public void setCustomBlockStateMapping(Object2IntMap<BlockState> mapping) {

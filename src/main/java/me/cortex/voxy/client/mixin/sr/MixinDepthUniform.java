@@ -15,12 +15,18 @@ import static org.lwjgl.opengl.GL41C.*;
 public class MixinDepthUniform {
     @Inject(method = "build", at = @At("RETURN"))
     private void voxy$registerSrDepth(CallbackInfoReturnable<Program> cir) {
-        if (!NoxyRenderConfig.CONFIG.fullDistanceDepth) return;
-        int program = cir.getReturnValue().getProgramId();
-        int location = glGetUniformLocation(program, "vxSrDepthNear");
-        if (location >= 0) {
-            FullDepth.adopt();
-            glProgramUniform1f(program, location, FullDepth.near());
+        try {
+            if (!FullDepth.available() || !NoxyRenderConfig.CONFIG.fullDistanceDepth) return;
+            var result = cir.getReturnValue();
+            if (result == null) return;
+            int program = result.getProgramId();
+            int location = glGetUniformLocation(program, "vxSrDepthNear");
+            if (location >= 0) {
+                glProgramUniform1f(program, location, FullDepth.near());
+                FullDepth.adopt();
+            }
+        } catch (RuntimeException | LinkageError e) {
+            FullDepth.disableAfterFailure(e);
         }
     }
 }

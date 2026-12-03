@@ -24,6 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MixinLevelRenderer implements IGetVoxyRenderSystem {
     @Shadow private @Nullable ClientLevel level;
     @Unique private VoxyRenderSystem renderer;
+    @Unique private boolean voxy$creatingRenderer;
 
     @Override
     public VoxyRenderSystem voxy$getRenderSystem() {
@@ -88,6 +89,7 @@ public abstract class MixinLevelRenderer implements IGetVoxyRenderSystem {
 
     @Override
     public void voxy$createRenderer() {
+        if (this.voxy$creatingRenderer) return;
         if (this.renderer != null) throw new IllegalStateException("Cannot have multiple renderers");
         //? if neoforge {
         /*if (IrisUtil.awaitingBlockIds()) return;
@@ -115,14 +117,23 @@ public abstract class MixinLevelRenderer implements IGetVoxyRenderSystem {
             Logger.error("Null world selected");
             return;
         }
+        Throwable failure = null;
+        this.voxy$creatingRenderer = true;
         try {
             this.renderer = new VoxyRenderSystem(world, instance.getServiceManager());
-        } catch (RuntimeException e) {
-            if (IrisUtil.irisShaderPackEnabled()) {
-                IrisUtil.disableIrisShaders();
-            } else {
-                throw e;
+        } catch (RuntimeException | LinkageError e) {
+            if (!IrisUtil.irisShaderPackEnabled()) throw e;
+            Logger.error("Noxy renderer initialization failed; disabling Iris shaders after rollback", e);
+            failure = e;
+        } finally {
+            this.voxy$creatingRenderer = false;
+        }
+        if (failure != null) {
+            if (!IrisUtil.disableIrisShaders()) {
+                if (failure instanceof RuntimeException e) throw e;
+                throw (LinkageError) failure;
             }
+            return;
         }
         instance.updateDedicatedThreads();
     }

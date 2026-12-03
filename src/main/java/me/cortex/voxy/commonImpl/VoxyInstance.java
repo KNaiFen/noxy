@@ -169,7 +169,18 @@ public abstract class VoxyInstance {
         var world = new WorldEngine(this.createStorage(identifier), this);
         world.setSaveCallback(this.savingService::enqueueSave);
         var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
-        if(remote!=null)remote.worldCreated(world,identifier);
+        if (remote != null) {
+            try {
+                remote.worldCreated(world, identifier);
+            } catch (RuntimeException | Error failure) {
+                try {
+                    world.free();
+                } catch (RuntimeException | Error cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+        }
         this.activeWorlds.put(identifier, world);
         return world;
     }
@@ -217,7 +228,13 @@ public abstract class VoxyInstance {
 
     public void shutdown() {
         var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
-        if(remote!=null)remote.beforeShutdown();
+        if (remote != null) {
+            try {
+                remote.beforeShutdown();
+            } catch (RuntimeException | LinkageError e) {
+                Logger.error("Remote LOD shutdown hook failed; continuing Noxy shutdown", e);
+            }
+        }
         Logger.info("Shutting down voxy instance");
         this.isRunning = false;
         java.util.concurrent.locks.LockSupport.unpark(this.worldCleaner);

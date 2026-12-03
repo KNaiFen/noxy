@@ -1,6 +1,7 @@
 """Transform the built Noxy JAR against real NeoForge, Sodium, Iris, Chunky and SR classes."""
 from pathlib import Path
 from zipfile import ZipFile
+from hashlib import file_digest
 import json
 import os
 import subprocess
@@ -16,6 +17,8 @@ JAVA = Path(os.environ.get('JAVA_HOME', 'C:/Program Files/Java/jdk-21')) / 'bin'
 SR = Path(os.environ.get('SR_JAR', ROOT.parent / '.upstream/superresolution-api/superresolution-1.21.1-neoforge.jar'))
 version = next(line.split('=', 1)[1].strip() for line in (ROOT / 'gradle.properties').read_text().splitlines() if line.startswith('mod_version'))
 release = BUILD / 'libs' / f'noxy-{version}+1.21.1-neoforge-{os.getenv("NATIVE_PLATFORM", "windows")}.jar'
+with release.open('rb') as binary:
+    print(f'{release} SHA-256={file_digest(binary, "sha256").hexdigest()}', flush=True)
 paths = [str(release), *[p for p in runtime_paths(BUILD, OUT, True)
                         if Path(p) not in (BUILD / 'classes/java/main', BUILD / 'resources/main')]]
 with ZipFile(release) as jar:
@@ -54,7 +57,8 @@ run(java('NeoForgeMixinCheck', [*paths, SR], 'standard', *configs), 'all-mixins'
 run(java('NeoForgeMixinCheck', [*paths, SR], 'valkyrienskies', *configs), 'valkyrienskies-mixins')
 run(java('NeoForgeMixinCheck', [*[p for p in paths if not Path(p).name.lower().startswith('chunky')], SR],
          'missing-chunky', *configs), 'missing-chunky-mixins')
-for mode in ('default', 'missing-sr', 'missing-iris', 'incompatible', 'duplicate', 'named'):
+for mode in ('default', 'missing-sr', 'missing-iris', 'incompatible', 'bad-dispatch-constructor',
+             'bad-constants-constructor', 'duplicate', 'named'):
     entries = paths if mode == 'missing-sr' else [*paths, SR]
     if mode == 'missing-iris':
         entries = [p for p in entries if not Path(p).name.startswith('iris-')]
