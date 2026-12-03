@@ -149,8 +149,10 @@ public class NodeCleaner {
     }
 
     private boolean shouldCleanGeometry() {
-        long remaining = this.nodeManager.getGeometryCapacity() - this.nodeManager.getUsedGeometryCapacity();
-        return remaining < 256_000_000L
+        long capacity = this.nodeManager.getGeometryCapacity();
+        long remaining = capacity - this.nodeManager.getUsedGeometryCapacity();
+        long headroom = Math.min(256_000_000L, Math.max(1L << 20, capacity / 4));
+        return remaining < headroom
                 || this.nodeManager.isGeometryAllocationBlocked()
                 || this.nodeManager.isNodeAllocationBlocked()
                 || this.nodeManager.getSectionCount() > this.nodeManager.getMaxSectionCount() * 7 / 8
