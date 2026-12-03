@@ -1,10 +1,14 @@
+import com.google.common.collect.ImmutableSet;
 import com.google.gson.Gson;
 import java.lang.reflect.*;
 import java.util.*;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 import me.cortex.voxy.client.iris.*;
+import net.irisshaders.iris.gl.image.ImageHolder;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.gl.sampler.*;
+import net.irisshaders.iris.gl.texture.TextureType;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import static org.lwjgl.opengl.GL46C.*;
@@ -21,6 +25,18 @@ public class SamplerLifecycleCheck {
         public IrisShaderPatch voxy$getPatchData(){return patch;}
         public IrisVoxyRenderPipelineData voxy$getPipelineData(){return null;}
         public VoxySamplers voxy$getSamplers(){return samplers;}
+    }
+    public static class ImageSetPipeline extends Pipeline {
+        int realTex;
+        @Override
+        public void addGbufferOrShadowSamplers(SamplerHolder samplers, ImageHolder images,
+                                               Supplier<ImmutableSet<Integer>> flipped,
+                                               boolean isShadowPass, boolean hasTexture,
+                                               boolean hasLightmap, boolean hasOverlay) {
+            samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> this.realTex, null, "colortex4");
+            samplers.addExternalSampler(0, "tex", "texture", "gtexture");
+            samplers.addExternalSampler(1, "iris_overlay");
+        }
     }
     public static void main(String[] args)throws Exception {
         if(!GLFW.glfwInit())throw new AssertionError("GLFW");GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
@@ -76,8 +92,60 @@ public class SamplerLifecycleCheck {
             if(glIsTexture(objectFallback[0]))throw new AssertionError("Object fallback leaked on destroy");
             if(glIsTexture(depthFallback[0]))throw new AssertionError("Depth fallback leaked on destroy");
         }
+        checkImageSetExternalAndDefaultSamplers();
         if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
-        System.out.println("SAMPLER_LIFECYCLE_PASS unused=0, 20 programs share 3 states, PCF modes, depth fallback samples 1.0, accepted/rejected resources released");
+        System.out.println("SAMPLER_LIFECYCLE_PASS unused=0, 20 programs share 3 states, PCF modes, depth fallback samples 1.0, external/default samplers safe, accepted/rejected resources released");
+    }
+
+    private static void checkImageSetExternalAndDefaultSamplers() throws Exception {
+        int realTex = glCreateTextures(GL_TEXTURE_2D);
+        glTextureStorage2D(realTex, 1, GL_RGBA8, 1, 1);
+        int staleSampler = glCreateSamplers();
+        try {
+            var createImageSet = IrisVoxyRenderPipelineData.class.getDeclaredMethod("createImageSet", IrisRenderingPipeline.class, IrisShaderPatch.class);
+            createImageSet.setAccessible(true);
+            var optionsType = Class.forName(IrisShaderPatch.class.getName() + "$PatchGson");
+            var deserializerCtor = Class.forName(IrisShaderPatch.class.getName() + "$SamplerDeserializer").getDeclaredConstructor();
+            deserializerCtor.setAccessible(true);
+            var gson = new com.google.gson.GsonBuilder()
+                    .registerTypeAdapter(it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap.class, deserializerCtor.newInstance())
+                    .create();
+
+            // 1. Verify mapped external sampler ("tex") is accepted while unmapped ("iris_overlay") is rejected without binding unit 1 as a texture ID.
+            var layoutPatch = (IrisShaderPatch) U.allocateInstance(IrisShaderPatch.class);
+            field(IrisShaderPatch.class, "patchData").set(layoutPatch,
+                    gson.fromJson("{\"samplers\":[\"colortex4\",\"tex\",\"iris_overlay\"]}", optionsType));
+            var layoutPipe = (ImageSetPipeline) U.allocateInstance(ImageSetPipeline.class);
+            layoutPipe.realTex = realTex;
+            var layoutSet = (IrisVoxyRenderPipelineData.ImageSet) createImageSet.invoke(null, layoutPipe, layoutPatch);
+            if (layoutSet == null || layoutSet.count() != 2
+                    || !layoutSet.layout().contains(" colortex4;")
+                    || !layoutSet.layout().contains(" tex;")
+                    || layoutSet.layout().contains(" iris_overlay;")) {
+                throw new AssertionError("Unexpected external sampler layout: " + (layoutSet == null ? null : layoutSet.layout()));
+            }
+
+            // 2. Verify null dynamic sampler unbinds stale sampler object on unit 6 and unmapped external unit is never bound.
+            var bindPatch = (IrisShaderPatch) U.allocateInstance(IrisShaderPatch.class);
+            field(IrisShaderPatch.class, "patchData").set(bindPatch,
+                    gson.fromJson("{\"samplers\":[\"colortex4\",\"iris_overlay\"]}", optionsType));
+            var bindSet = (IrisVoxyRenderPipelineData.ImageSet) createImageSet.invoke(null, layoutPipe, bindPatch);
+            if (bindSet == null || bindSet.count() != 1 || bindSet.layout().contains(" iris_overlay;")) {
+                throw new AssertionError("Unmapped external sampler should not enter ImageSet");
+            }
+            glBindSampler(6, staleSampler);
+            glBindTextureUnit(7, 0);
+            bindSet.bindingFunction().accept(6);
+            glActiveTexture(GL_TEXTURE6);
+            if (glGetInteger(GL_TEXTURE_BINDING_2D) != realTex) throw new AssertionError("Dynamic texture was not bound to unit 6");
+            if (glGetIntegeri(GL_SAMPLER_BINDING, 6) != 0) throw new AssertionError("Null sampler did not unbind stale sampler on unit 6");
+            glActiveTexture(GL_TEXTURE7);
+            if (glGetInteger(GL_TEXTURE_BINDING_2D) != 0) throw new AssertionError("Unmapped external sampler touched unit 7");
+            glActiveTexture(GL_TEXTURE0);
+        } finally {
+            glDeleteSamplers(staleSampler);
+            glDeleteTextures(realTex);
+        }
     }
 
     private static void checkDepthSample(int texture, int sampler) {

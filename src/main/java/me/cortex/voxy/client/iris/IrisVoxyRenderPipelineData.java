@@ -28,6 +28,8 @@ import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.CommonUniforms;
 import net.irisshaders.iris.uniforms.custom.CustomUniforms;
 import net.irisshaders.iris.uniforms.custom.cached.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import org.joml.*;
 import org.lwjgl.system.MemoryUtil;
 
@@ -455,6 +457,13 @@ public class IrisVoxyRenderPipelineData {
         //Built up the external samplers list
         Map<String, IntSupplier> externalTextures = new HashMap<>();
         externalTextures.put("lightmap", LightMapHelper::getLightmapTextureId);
+        IntSupplier blockAtlas = () -> {
+            var atlas = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+            return atlas == null ? 0 : atlas.getId();
+        };
+        externalTextures.put("tex", blockAtlas);
+        externalTextures.put("texture", blockAtlas);
+        externalTextures.put("gtexture", blockAtlas);
 
 
         SamplerHolder samplerBuilder = new SamplerHolder() {
@@ -496,14 +505,14 @@ public class IrisVoxyRenderPipelineData {
             }
 
             @Override
-            public void addExternalSampler(int texture, String... names) {
+            public void addExternalSampler(int textureUnit, String... names) {
                 if (!this.hasSampler(names)) return;
                 var name = this.name(names);
                 var ex = externalTextures.get(name);
                 if (ex != null) {
                     samplerSet.add(new TextureWSampler(name, ex, 0, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D));//unbind any sampler and use the externalTextureSupplier
                 } else {
-                    samplerSet.add(new TextureWSampler(name, () -> texture, -1, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D));
+                    Logger.error("Unsupported external sampler: " + name + " (texture unit " + textureUnit + ")");
                 }
             }
         };
@@ -568,27 +577,32 @@ public class IrisVoxyRenderPipelineData {
     public record SSBOSet(String layout, IntConsumer bindingFunction, int count) {
         public SSBOSet(String layout, IntConsumer bindingFunction) { this(layout, bindingFunction, 0); }
     }
-    private record SSBOBinding(int irisIndex, int bindingOffset) {}
     private static SSBOSet createSSBOLayouts(Int2ObjectMap<String> ssbos, ShaderStorageBufferHolder ssboStore) {
-        if (ssboStore == null) return null;//If there is no store, there cannot be any ssbos
-        if (ssbos.isEmpty()) return null;
-        String header = "";
-        if (ssbos.containsKey(-1)) header = ssbos.remove(-1);
-        StringBuilder builder = new StringBuilder(header);
-        builder.append("\n");
-        SSBOBinding[] bindings = new SSBOBinding[ssbos.size()];
+        int count = ssbos.size() - (ssbos.containsKey(-1) ? 1 : 0);
+        if (count == 0) return null;
+        if (ssboStore == null) throw new IllegalArgumentException("voxy.json declares SSBO slots but the shader pack has no SSBO holder");
+        StringBuilder builder = new StringBuilder(ssbos.getOrDefault(-1, "")).append('\n');
+        int[] bindings = new int[count];
         int i = 0;
         for (var entry : ssbos.int2ObjectEntrySet()) {
-            var val = entry.getValue();
-            bindings[i] = new SSBOBinding(entry.getIntKey(), i);
+            int irisIndex = entry.getIntKey();
+            if (irisIndex == -1) continue;
+            if (irisIndex < 0) throw new IllegalArgumentException("Invalid SSBO slot in voxy.json: " + irisIndex);
+            int buffer;
+            try {
+                buffer = ssboStore.getBufferIndex(irisIndex);
+            } catch (RuntimeException e) {
+                throw new IllegalArgumentException("Unavailable shader pack SSBO slot declared in voxy.json: " + irisIndex, e);
+            }
+            if (buffer <= 0) throw new IllegalArgumentException("Unallocated shader pack SSBO slot declared in voxy.json: " + irisIndex);
+            bindings[i] = irisIndex;
             builder.append("layout(binding = (BUFFER_BINDING_INDEX_BASE+").append(i).append(")) restrict buffer IrisBufferBinding").append(i);
-            builder.append(" ").append(val).append(";\n");
+            builder.append(" ").append(entry.getValue()).append(";\n");
             i++;
         }
-        //ssboStore.getBufferIndex()
         IntConsumer bindingFunction = base->{
-            for (var binding : bindings) {
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, base+binding.bindingOffset, ssboStore.getBufferIndex(binding.irisIndex));
+            for (int j = 0; j < bindings.length; j++) {
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, base + j, ssboStore.getBufferIndex(bindings[j]));
             }
         };
         return new SSBOSet(builder.toString(), bindingFunction, bindings.length);
