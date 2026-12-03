@@ -42,7 +42,7 @@ layout(location = 0) out vec4 outColour;
 
 void main() {
 #ifdef OBJECT_CURVATURE
-    vec3 curvedNormal=normalize(cross(dFdx(objectDisplayPosition),dFdy(objectDisplayPosition)));
+    vec3 curvedNormal = cross(dFdx(objectDisplayPosition), dFdy(objectDisplayPosition));
 #endif
     vec2 uv = gl_FragCoord.xy / objectSize;
     float nearDepth = texture(sourceDepth, uv * sourceUvScale).r;
@@ -50,7 +50,10 @@ void main() {
         vec2 ndc = uv * 2.0 - 1.0 - objectJitter;
         vec4 scene = inverseSourceProjection * vec4(ndc, nearDepth * depthToNdc.x + depthToNdc.y, 1.0);
         vec4 object = inverseObjectProjection * vec4(ndc, gl_FragCoord.z * depthToNdc.x + depthToNdc.y, 1.0);
-        if (object.z / object.w < scene.z / scene.w) discard;
+        if (abs(object.w) > 1e-6 && abs(scene.w) > 1e-6) {
+            vec2 depth = vec2(object.z, scene.z) / vec2(object.w, scene.w);
+            if (!any(isnan(depth)) && !any(isinf(depth)) && depth.x < depth.y) discard;
+        }
     }
     float farDepth = texelFetch(terrainDepth, ivec2(gl_FragCoord.xy), 0).r;
     if (farDepth != NEAR && farDepth != FAR && !DEPTH_SCALAR_COMPARE_EQUAL(gl_FragCoord.z, farDepth)) discard;
@@ -63,11 +66,20 @@ void main() {
 #ifdef OBJECT_MOTION
     bool valid = historyValid != 0 && previousObjectClip.w > 0.0;
     vec2 motion = valid ? previousObjectClip.xy / previousObjectClip.w * 0.5 + 0.5 - (uv - objectJitter * 0.5) : vec2(0.0);
+    if (any(isnan(motion)) || any(isinf(motion))) {
+        valid = false;
+        motion = vec2(0.0);
+    }
     objectMotion = vec4(motion, 0.0, valid ? 1.0 : -1.0);
 #endif
-    vec3 normal = normalize(worldNormal);
+    float normalLengthSquared = dot(worldNormal, worldNormal);
+    vec3 normal = normalLengthSquared > 1e-12 && !isinf(normalLengthSquared)
+                ? worldNormal * inversesqrt(normalLengthSquared) : vec3(0.0, 1.0, 0.0);
 #ifdef OBJECT_CURVATURE
-    normal=curvedNormal;
+    float curvedLengthSquared = dot(curvedNormal, curvedNormal);
+    if (curvedLengthSquared > 1e-12 && !isinf(curvedLengthSquared)) {
+        normal = curvedNormal * inversesqrt(curvedLengthSquared);
+    }
 #endif
     if (!gl_FrontFacing) normal = -normal;
 #ifdef OBJECT_PATCH

@@ -15,8 +15,9 @@ void main() {
     if (depth == FAR) discard;
     vec4 view = inverseObjectProjection * vec4(uv * 2.0 - 1.0 - objectTaaShift(), depth * depthToNdc.x + depthToNdc.y, 1.0);
     vec4 clip = sourceProjection * view;
+    if (!(clip.w > 0.0) || isinf(clip.w)) discard;
     float projected = (clip.z / clip.w - depthToNdc.y) / depthToNdc.x;
     // Never clamp far-away objects into vanilla depth. Only protect following near-entity draws.
-    if (clip.w <= 0.0 || projected <= 0.0 || projected >= 1.0) discard;
+    if (!(projected > 0.0 && projected < 1.0)) discard;
     gl_FragDepth = projected;
 }

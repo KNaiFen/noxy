@@ -49,6 +49,7 @@ public class MixinLevelRenderer {
         //? if 1.20.1 {
         Matrix4f positionMatrix = matrices.last().pose();
         //?}
+        IrisUtil.CAPTURED_VIEWPORT_PARAMETERS = null;
         if (IrisUtil.irisShaderPackEnabled()) {
             var renderer = ((IGetVoxyRenderSystem) this).voxy$getRenderSystem();
             if (renderer != null || IrisUtil.awaitingBlockIds()) {

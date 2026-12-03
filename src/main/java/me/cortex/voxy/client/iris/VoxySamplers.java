@@ -1,5 +1,6 @@
 package me.cortex.voxy.client.iris;
 
+import me.cortex.voxy.client.core.gl.GlTexture;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
 
 import net.irisshaders.iris.gl.sampler.GlSampler;
@@ -7,11 +8,14 @@ import net.irisshaders.iris.gl.sampler.SamplerHolder;
 import net.irisshaders.iris.gl.texture.TextureType;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 
+import static org.lwjgl.opengl.GL45C.*;
+
 /** Lazy shared samplers owned and destroyed by one Iris pipeline. */
 public class VoxySamplers {
     private GlSampler shadowSampler;
     private GlSampler shadowCompareSampler;
     private GlSampler depthSampler;
+    private GlTexture emptyDepth;
     private me.cortex.voxy.client.core.gl.GlTexture emptyObject;
 
     public void addSamplers(IrisRenderingPipeline pipeline, SamplerHolder samplers) {
@@ -42,12 +46,16 @@ public class VoxySamplers {
             for (String name : new String[]{"vxDepthTexOpaque", "vxDepthTexTrans"}) {
                 if (!samplers.hasSampler(name)) continue;
                 if (this.depthSampler == null) this.depthSampler = new GlSampler(false, true, false, false);
+                if (this.emptyDepth == null) {
+                    this.emptyDepth = new GlTexture().store(GL_DEPTH_COMPONENT32F, 1, 1, 1);
+                    glClearTexImage(this.emptyDepth.id, 0, GL_DEPTH_COMPONENT, GL_FLOAT, new float[]{1.0f});
+                }
                 samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> {
                     var data = ((IGetIrisVoxyPipelineData) pipeline).voxy$getPipelineData();
-                    if (data == null || data.thePipeline == null) return 0;
+                    if (data == null || data.thePipeline == null) return this.emptyDepth.id;
                     var framebuffer = name.equals("vxDepthTexOpaque") ? data.thePipeline.fb : data.thePipeline.fbTranslucent;
                     var depth = framebuffer.getDepthTex(); // May not be allocated on the first frame.
-                    return depth == null ? 0 : depth.id;
+                    return depth == null ? this.emptyDepth.id : depth.id;
                 }, this.depthSampler, name);
             }
             for (String name : new String[]{"vxObjectDepthTex", "vxObjectMotionTex"}) {
@@ -72,6 +80,7 @@ public class VoxySamplers {
         if (this.shadowSampler != null) this.shadowSampler.destroy();
         if (this.shadowCompareSampler != null) this.shadowCompareSampler.destroy();
         if (this.depthSampler != null) this.depthSampler.destroy();
+        if (this.emptyDepth != null) this.emptyDepth.free();
         if (this.emptyObject != null) this.emptyObject.free();
     }
 }

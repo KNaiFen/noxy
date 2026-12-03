@@ -129,15 +129,16 @@ vec2 r2(int n, vec2 seed) {
 vec2 r2(int n) { return r2(n, vec2(0.5)); }
 
 mat3 get_tbn_matrix(vec3 normal) {
-    vec3 tangent = normal.y == 1.0
-    ? vec3(1.0, 0.0, 0.0)
-    : normalize(cross(vec3(0.0, 1.0, 0.0), normal));
+    vec3 axis = abs(normal.y) > 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+    vec3 tangent = normalize(cross(axis, normal));
     vec3 bitangent = normalize(cross(tangent, normal));
     return mat3(tangent, bitangent, normal);
 }
 
 vec2 clamp_length(vec2 a, float min, float max) {
-    return normalize(a)*clamp(length(a), min, max);
+    float len = length(a);
+    if (!(len > 1e-6) || isinf(len)) return vec2(0.0);
+    return a * (clamp(len, min, max) / len);
 }
 vec3 projProj(vec3 point) {
     vec4 aa = Proj*vec4(point,1);
@@ -150,7 +151,10 @@ const vec2 SAMPLE_POINTS[SSAO_STEPS] = vec2[SSAO_STEPS](%%CONST_ARRAY%%);
 float computeAO(vec3 uvDepth, vec3 worldNorm)
 {
     vec3 position_view = rev3d(invProj, uvDepth);
-    vec3 viewNormal = normalize(mat3(MV)*worldNorm);
+    vec3 viewNormal = mat3(MV) * worldNorm;
+    float normalLengthSquared = dot(viewNormal, viewNormal);
+    if (!(normalLengthSquared > 1e-12) || isinf(normalLengthSquared)) return 1.0;
+    viewNormal *= inversesqrt(normalLengthSquared);
 
     mat3 tbn_matrix = get_tbn_matrix(viewNormal);
 
@@ -215,6 +219,7 @@ float computeAO(vec3 uvDepth, vec3 worldNorm)
         if (slen>9.0f) {
             continue;
         }*/
+        if (!(slen > 1e-12) || isinf(slen)) continue;
         float rlen = inversesqrt(slen);
         float angle = dot(offset_view, viewNormal)*rlen;
         float cos_theta = clamp(angle, 0, 1);

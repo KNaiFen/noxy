@@ -137,7 +137,17 @@ vec4 computeColour(vec2 texturePos, vec4 colour) {
 
 void main() {
 #if defined CURVATURE_WORLD && defined PATCHED_SHADER
-    curvatureTriangleNormal=normalize(cross(dFdx(curvatureDisplayPosition),dFdy(curvatureDisplayPosition)));
+    vec3 triangleNormal = cross(dFdx(curvatureDisplayPosition), dFdy(curvatureDisplayPosition));
+    float normalLengthSquared = dot(triangleNormal, triangleNormal);
+    if (normalLengthSquared > 1e-12 && !isinf(normalLengthSquared)) {
+        curvatureTriangleNormal = triangleNormal * inversesqrt(normalLengthSquared);
+    } else {
+        uint face = getFace();
+        uint axis = face >> 1;
+        vec3 faceNormal = axis == 0u ? vec3(0.0, 1.0, 0.0)
+                        : axis == 1u ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        curvatureTriangleNormal = (face & 1u) != 0u ? faceNormal : -faceNormal;
+    }
 #endif
     //vec2 uv = vec2(0);
     //Tile is the tile we are in

@@ -32,7 +32,7 @@ public class SamplerLifecycleCheck {
         field(IrisShaderPatch.class,"patchData").set(patch,new Gson().fromJson("{\"lodShadowResolution\":1024}",optionsType));
         var pipeline=(Pipeline)U.allocateInstance(Pipeline.class);pipeline.patch=patch;
         for(boolean accepts:new boolean[]{false,true}) {
-            pipeline.samplers=new VoxySamplers();var captured=new HashMap<String,GlSampler>();boolean[] uniforms={false};int[] objectFallback={0};
+            pipeline.samplers=new VoxySamplers();var captured=new HashMap<String,GlSampler>();boolean[] uniforms={false};int[] objectFallback={0},depthFallback={0};
             var holder=(SamplerHolder)Proxy.newProxyInstance(SamplerHolder.class.getClassLoader(),new Class[]{SamplerHolder.class},(proxy,method,values)->{
                 if(method.getName().equals("hasSampler"))return uniforms[0];
                 if(method.getName().equals("addDynamicSampler")) {
@@ -45,13 +45,24 @@ public class SamplerLifecycleCheck {
                         objectFallback[0]=texture;
                         float[] pixel=new float[4];glGetTextureImage(texture,0,GL_RGBA,GL_FLOAT,pixel);
                         for(float component:pixel)if(component!=0)throw new AssertionError("Object fallback contains coverage");
-                    } else if(texture!=0)throw new AssertionError("Pre-render texture");
+                    } else if (name.startsWith("vxDepthTex")) {
+                        if (!glIsTexture(texture) || glGetTextureLevelParameteri(texture, 0, GL_TEXTURE_WIDTH) != 1
+                                || glGetTextureLevelParameteri(texture, 0, GL_TEXTURE_HEIGHT) != 1
+                                || glGetTextureLevelParameteri(texture, 0, GL_TEXTURE_INTERNAL_FORMAT) != GL_DEPTH_COMPONENT32F)
+                            throw new AssertionError("Expected 1x1 depth fallback");
+                        if (depthFallback[0] != 0 && depthFallback[0] != texture) throw new AssertionError("Depth fallback is not shared");
+                        depthFallback[0] = texture;
+                        float[] pixel = new float[1];
+                        glGetTextureImage(texture, 0, GL_DEPTH_COMPONENT, GL_FLOAT, pixel);
+                        if (pixel[0] != 1.0f) throw new AssertionError("Depth fallback was not cleared to far");
+                    } else if(texture!=0)throw new AssertionError("Pre-render shadow texture");
                     return accepts;
                 }
                 throw new AssertionError(method);
             });
             pipeline.samplers.addSamplers(pipeline,holder);
             if(!captured.isEmpty()||field(VoxySamplers.class,"shadowSampler").get(pipeline.samplers)!=null||field(VoxySamplers.class,"shadowCompareSampler").get(pipeline.samplers)!=null||field(VoxySamplers.class,"depthSampler").get(pipeline.samplers)!=null)throw new AssertionError("Unused uniforms allocated samplers");
+            if (field(VoxySamplers.class, "emptyDepth").get(pipeline.samplers) != null) throw new AssertionError("Unused depth fallback allocated");
             uniforms[0]=true;for(int program=0;program<20;program++)pipeline.samplers.addSamplers(pipeline,holder);
             var unique=new HashSet<>(captured.values());if(captured.size()!=10||unique.size()!=3)throw new AssertionError("Expected three shared sampler states");
             for(var entry:captured.entrySet()) {
@@ -60,10 +71,43 @@ public class SamplerLifecycleCheck {
                 if(compare&&(glGetSamplerParameteri(id,GL_TEXTURE_COMPARE_FUNC)!=GL_LEQUAL||glGetSamplerParameteri(id,GL_TEXTURE_MIN_FILTER)!=GL_LINEAR||glGetSamplerParameteri(id,GL_TEXTURE_WRAP_S)!=GL_CLAMP_TO_EDGE))throw new AssertionError("PCF state");
             }
             int[] ids=unique.stream().mapToInt(GlSampler::getId).toArray();for(int id:ids)if(!glIsSampler(id))throw new AssertionError("Missing sampler");
+            checkDepthSample(depthFallback[0], captured.get("vxDepthTexOpaque").getId());
             pipeline.samplers.free();for(int id:ids)if(glIsSampler(id))throw new AssertionError("Sampler leaked on destroy");
             if(glIsTexture(objectFallback[0]))throw new AssertionError("Object fallback leaked on destroy");
+            if(glIsTexture(depthFallback[0]))throw new AssertionError("Depth fallback leaked on destroy");
         }
         if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");GLFW.glfwDestroyWindow(window);GLFW.glfwTerminate();
-        System.out.println("SAMPLER_LIFECYCLE_PASS unused=0, 20 programs share 3 states, PCF modes, accepted/rejected samplers released, rebuilt owner independent");
+        System.out.println("SAMPLER_LIFECYCLE_PASS unused=0, 20 programs share 3 states, PCF modes, depth fallback samples 1.0, accepted/rejected resources released");
+    }
+
+    private static void checkDepthSample(int texture, int sampler) {
+        int shader = glCreateShader(GL_COMPUTE_SHADER);
+        glShaderSource(shader, """
+                #version 460 core
+                layout(local_size_x=1) in;
+                layout(binding=0) uniform sampler2D depth;
+                layout(std430, binding=0) buffer Result { float value; };
+                void main() { value = textureLod(depth, vec2(0.5), 0.0).r; }
+                """);
+        glCompileShader(shader);
+        if (glGetShaderi(shader, GL_COMPILE_STATUS) != GL_TRUE) throw new AssertionError(glGetShaderInfoLog(shader));
+        int program = glCreateProgram(), buffer = glCreateBuffers();
+        glAttachShader(program, shader);
+        glLinkProgram(program);
+        glDeleteShader(shader);
+        if (glGetProgrami(program, GL_LINK_STATUS) != GL_TRUE) throw new AssertionError(glGetProgramInfoLog(program));
+        glNamedBufferData(buffer, new float[]{0}, GL_DYNAMIC_READ);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, buffer);
+        glBindTextureUnit(0, texture);
+        glBindSampler(0, sampler);
+        glUseProgram(program);
+        glDispatchCompute(1, 1, 1);
+        glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+        float[] sample = new float[1];
+        glGetNamedBufferSubData(buffer, 0, sample);
+        if (sample[0] != 1.0f) throw new AssertionError("Ordinary depth sample was " + sample[0]);
+        glUseProgram(0);
+        glDeleteProgram(program);
+        glDeleteBuffers(buffer);
     }
 }

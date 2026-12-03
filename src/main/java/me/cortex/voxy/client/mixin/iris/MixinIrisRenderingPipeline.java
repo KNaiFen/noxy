@@ -89,11 +89,14 @@ public class MixinIrisRenderingPipeline implements IGetVoxyPatchData, IGetIrisVo
             var shadows = this.pipeline.thePipeline.getShadows();
             if (shadows != null) shadows.publish();
         }
-        if (IrisUtil.CAPTURED_VIEWPORT_PARAMETERS != null) {
+        var captured = IrisUtil.CAPTURED_VIEWPORT_PARAMETERS;
+        IrisUtil.CAPTURED_VIEWPORT_PARAMETERS = null;
+        if (captured != null) {
             var renderer = ((IGetVoxyRenderSystem) Minecraft.getInstance().levelRenderer).voxy$getRenderSystem();
             if (renderer != null) {
-                var viewport=IrisUtil.CAPTURED_VIEWPORT_PARAMETERS.apply(renderer);
-                if(this.pipeline!=null&&this.pipeline.thePipeline!=null&&this.pipeline.thePipeline.needsAccurateCurvatureShadows(viewport))
+                var viewport = captured.apply(renderer);
+                if (viewport != null && this.pipeline != null && this.pipeline.thePipeline != null
+                        && this.pipeline.thePipeline.needsAccurateCurvatureShadows(viewport))
                     this.pipeline.thePipeline.prepareAccurateCurvatureShadows(viewport,
                             //? if 1.20.1 {
                             net.irisshaders.iris.shadows.ShadowRenderer.createShadowModelView(((IrisRenderingPipeline)(Object)this).getSunPathRotation(),0).last().pose());

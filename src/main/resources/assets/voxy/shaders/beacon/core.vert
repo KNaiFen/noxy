@@ -33,16 +33,25 @@ void main(){
     uv=vec2(float(corner&1),(position.y-heights.x)*2.5+animation.y);
     gl_Position=beamClip(position);
     vec4 axis=beamClip(vec3(0,position.y,0));
+    bool allInFront = axis.w > 0.0 && gl_Position.w > 0.0;
     float left=1e30,right=-1e30;
     for(int i=0;i<4;i++){
         float a=-animation.x+float(i)*1.57079632679;
         vec4 clip=beamClip(vec3(cos(a)*.2,position.y,sin(a)*.2));
+        if (!(clip.w > 0.0)) {
+            allInFront = false;
+            break;
+        }
         float x=clip.x/clip.w;left=min(left,x);right=max(right,x);
     }
-    float width=(right-left)*screenSize.x*.5;coverage=clamp(width,0.,1.);
-    if(width<1.&&axis.w>0.){
-        float center=(left+right)*.5;
-        gl_Position.x=(center+(gl_Position.x/gl_Position.w-center)/width)*gl_Position.w;
+    coverage = 1.0;
+    if (allInFront) {
+        float width = (right-left)*screenSize.x*.5;
+        coverage = clamp(width, 0.0, 1.0);
+        if (width > 1e-6 && width < 1.0) {
+            float center=(left+right)*.5;
+            gl_Position.x=(center+(gl_Position.x/gl_Position.w-center)/width)*gl_Position.w;
+        }
     }
     beamNormal=vec3(cos(-animation.x+(float(side)+.5)*1.57079632679),0,sin(-animation.x+(float(side)+.5)*1.57079632679));
     beamJitter=objectTaaShift();gl_Position.xy+=beamJitter*gl_Position.w;
