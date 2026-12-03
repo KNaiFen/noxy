@@ -5,7 +5,9 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.34`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.34+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.34+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.35`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.35+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.35+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+
+`0.1.35` 全面修复高速跑图、高视距与低显存负载下的崩溃及并发隐患：为遍历与间接绘制计算着色器补齐队列/命令容量护栏；修复 `NodeCleaner`（`sort_visibility.comp`）越界与位掩码并将小容量几何缓冲清理余量改为按容量比例封顶；按真实驱动稀疏页对齐几何缓冲并加安全提交回退；补齐节点/几何分配上界校验、满载退避、原生内存空指针防护与 `UploadStream` 提交隔离/单事务预算；加固 RocksDB 关闭顺序与 LZ4/Zstd 损坏记录自愈、多生物群系并发与颜色表动态扩容、子更新去重与覆盖索引单遍淘汰、节点塌缩与建网异常自愈，以及 `WorldEngine` 空闲回收竞态；建议配套 Voxy Distant `0.2.68`。
 
 `0.1.34` 新增 Sable 2.0 兼容（拦截 Plot 区块摄入避免伪地形污染、采用延迟深度遮挡与 R32F 深度快照兼容近景子世界遮挡关系，以及向后兼容的 44 字节远景对象富顶点格式与 Iris 方块材质 ID 查询接口），并修复渲染出口 GL 状态恢复；建议配套 Voxy Distant `0.2.66`。
 
