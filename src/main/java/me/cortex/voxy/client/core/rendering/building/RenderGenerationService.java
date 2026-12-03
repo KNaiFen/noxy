@@ -156,33 +156,28 @@ public class RenderGenerationService {
         task.running=true;
         this.taskMapLock.unlockWrite(runningStamp);
         var appearance = this.modelBakery.factory.appearance();
-        factory.setSeasonalSnow(appearance.snow());
-
-        // A null lookup is a snapshot too: never stamp it with a later write's generation.
-        var coverage = task.section == null ? this.world.getCoverage() : null;
-        if (coverage != null) coverage.prepareMesh(task.position);
-        long lookupGeneration = coverage == null ? 0 : coverage.meshGeneration(task.position);
-        WorldSection section;
-        if (task.section == null) {
-            section = this.acquireSection(task.position);
-        } else {
-            section = task.section;
-        }
-
-
-        if (section == null) {
-            var empty=BuiltSection.empty(task.position);
-            empty.stamp(coverage, lookupGeneration);
-            empty.stampAppearance(this.modelBakery.factory, appearance.generation());
-            this.publishResult(task, empty);
-            return;
-        }
-        section.assertNotFree();
-        BuiltSection mesh;
-
+        WorldSection section = task.section;
+        var sectionWorld = section == null ? this.world : section.getWorldEngine();
+        var coverage = sectionWorld == null ? null : sectionWorld.getCoverage();
+        long lookupGeneration = 0;
+        BuiltSection mesh = null;
+        RuntimeException buildFailure = null;
 
         try {
-            mesh = factory.generateMesh(section);
+            factory.setSeasonalSnow(appearance.snow());
+            // Capture the lookup generation even when a failed attempt has no geometry.
+            if (coverage != null) {
+                lookupGeneration = coverage.meshGeneration(task.position);
+                if (section == null) {
+                    coverage.prepareMesh(task.position);
+                    lookupGeneration = coverage.meshGeneration(task.position);
+                }
+            }
+            if (section == null) section = this.acquireSection(task.position);
+            if (section != null) {
+                section.assertNotFree();
+                mesh = factory.generateMesh(section);
+            }
         } catch (IdNotYetComputedException e) {
             if (NoxyRenderConfig.CONFIG.rebuildDiagnostics) {
                 long now = System.nanoTime();
@@ -259,16 +254,32 @@ public class RenderGenerationService {
                 }
             }
             return;
+        } catch (RuntimeException e) {
+            buildFailure = e;
+        } catch (Error e) {
+            this.releaseJobSection(task, section);
+            this.finishTask(task);
+            throw e;
         }
 
-        if (task.section != null) {
-            this.holdingSectionCount.decrementAndGet();
-            task.section=null;
+        this.releaseJobSection(task, section);
+        if (buildFailure != null) {
+            me.cortex.voxy.common.Logger.error("Unable to build mesh at " + WorldEngine.pprintPos(task.position), buildFailure);
         }
-        section.release();
-
+        if (mesh == null) {
+            mesh = BuiltSection.empty(task.position);
+            mesh.stamp(coverage, lookupGeneration);
+        }
         mesh.stampAppearance(this.modelBakery.factory, appearance.generation());
         this.publishResult(task, mesh);
+    }
+
+    private void releaseJobSection(BuildTask task, WorldSection section) {
+        if (task.section != null) {
+            this.holdingSectionCount.decrementAndGet();
+            task.section = null;
+        }
+        if (section != null) section.release();
     }
 
     private void publishResult(BuildTask task, BuiltSection mesh) {

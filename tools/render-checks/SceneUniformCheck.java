@@ -23,7 +23,7 @@ public class SceneUniformCheck {
         field(c,"MVP").set(v,new Matrix4f().rotateY(.3f));field(c,"section").set(v,new Vector3i(3,-2,7));
         field(c,"innerTranslation").set(v,new Vector3f(1.25f,3.5f,8));v.frameId=12;return v;
     }
-    static int uploads()throws Exception {return ((Collection<?>)field(UploadStream.class,"thisFrameAllocations").get(UploadStream.INSTANCE)).size();}
+    static int uploads()throws Exception {return ((Collection<?>)field(UploadStream.class,"committedAllocations").get(UploadStream.INSTANCE)).size();}
     public static void main(String[] args)throws Exception {
         if(!GLFW.glfwInit())throw new AssertionError("GLFW");GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR,4);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR,6);

@@ -4,11 +4,14 @@ import me.cortex.voxy.common.world.other.Mapper;
 import me.cortex.voxy.commonImpl.VoxyCommon;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.FoliageColor;
 import net.minecraft.world.level.biome.Biome;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /** Immutable captured climate; never reads the distant ClientLevel while meshing. */
 public final class SeasonalSnow {
@@ -32,7 +35,8 @@ public final class SeasonalSnow {
 
     private final Map<String, Climate> byName;
     private final Map<Biome, Climate> byBiome = new IdentityHashMap<>();
-    private final AtomicReferenceArray<Climate> byId = new AtomicReferenceArray<>(512);
+    private static final VarHandle CLIMATE_ELEMENT = MethodHandles.arrayElementVarHandle(Climate[].class);
+    private volatile Climate[] byId = new Climate[Mapper.MAX_BIOME_COUNT];
     public final boolean snowEnabled;
 
     public SeasonalSnow(Map<String, Climate> climates, boolean snowEnabled) {
@@ -52,22 +56,32 @@ public final class SeasonalSnow {
         return null;
     }
 
-    public void addBiome(Mapper.BiomeEntry biome) {
-        this.byId.set(biome.id, this.byName.get(biome.biome));
+    public synchronized void addBiome(Mapper.BiomeEntry biome) {
+        if (biome.id < 0) return;
+        var climates = this.byId;
+        if (biome.id >= climates.length) {
+            climates = Arrays.copyOf(climates, Math.max(climates.length * 2, biome.id + 1));
+        }
+        CLIMATE_ELEMENT.setRelease(climates, biome.id, this.byName.get(biome.biome));
+        if (climates != this.byId) this.byId = climates;
     }
 
     public Climate climate(int biomeId) {
-        return this.byId.get(biomeId);
+        var climates = this.byId;
+        return biomeId >= 0 && biomeId < climates.length ? (Climate) CLIMATE_ELEMENT.getAcquire(climates, biomeId) : null;
     }
 
     public int birchColour(Biome biome) {
-        return this.byBiome.get(biome).birchColour;
+        var climate = this.byBiome.get(biome);
+        return climate == null ? FoliageColor.getBirchColor() : climate.birchColour;
     }
 
     public int colour(Biome biome, net.minecraft.world.level.ColorResolver resolver) {
         var climate = this.byBiome.get(biome);
-        if (resolver == net.minecraft.client.renderer.BiomeColors.GRASS_COLOR_RESOLVER) return climate.grassColour;
-        if (resolver == net.minecraft.client.renderer.BiomeColors.FOLIAGE_COLOR_RESOLVER) return climate.foliageColour;
+        if (climate != null) {
+            if (resolver == net.minecraft.client.renderer.BiomeColors.GRASS_COLOR_RESOLVER) return climate.grassColour;
+            if (resolver == net.minecraft.client.renderer.BiomeColors.FOLIAGE_COLOR_RESOLVER) return climate.foliageColour;
+        }
         return resolver.getColor(biome, 0, 0);
     }
 }

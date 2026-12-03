@@ -1,5 +1,9 @@
 #version 450
 
+#ifndef MAX_RENDER_SECTIONS
+#define MAX_RENDER_SECTIONS 200000u
+#endif
+
 layout(local_size_x = 1) in;
 
 #define DRAW_COUNT_BUFFER_BINDING 1
@@ -8,7 +12,8 @@ layout(local_size_x = 1) in;
 #import <voxy:lod/gl46/bindings.glsl>
 
 void main() {
-    cmdGenDispatchX = ((sectionCount+127)/128);
+    uint clampedCount = min(sectionCount, MAX_RENDER_SECTIONS);
+    cmdGenDispatchX = (clampedCount + 127u) / 128u;
     cmdGenDispatchY = 1;
     cmdGenDispatchZ = 1;
 
@@ -17,7 +22,7 @@ void main() {
     temporalOpaqueDrawCount = 0;
 
     cullDrawIndirectCommand.count = 6*2*3;
-    cullDrawIndirectCommand.instanceCount = sectionCount;
+    cullDrawIndirectCommand.instanceCount = clampedCount;
     cullDrawIndirectCommand.firstIndex = (1<<16)*6*2;
     cullDrawIndirectCommand.baseVertex = 0;
     cullDrawIndirectCommand.baseInstance = 0;

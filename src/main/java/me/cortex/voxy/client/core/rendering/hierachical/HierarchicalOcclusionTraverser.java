@@ -113,6 +113,7 @@ public class HierarchicalOcclusionTraverser {
             .apply(pipeline.properties::apply)
             .defineIf("DEBUG", HIERARCHICAL_SHADER_DEBUG)
             .define("MAX_ITERATIONS", MAX_ITERATIONS)
+            .define("MAX_QUEUE_SIZE", MAX_QUEUE_SIZE + "u")
             .define("LOCAL_SIZE_BITS", LOCAL_WORK_SIZE_BITS)
             .define("MAX_REQUEST_QUEUE_SIZE", MAX_REQUEST_QUEUE_SIZE)
 

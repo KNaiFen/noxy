@@ -48,7 +48,7 @@ public final class NodeStore {
         if (id < 0) {
             throw new IllegalStateException("Failed to allocate " + count + " consecutive nodes!!");
         }
-        this.ensureSized(id + count);
+        this.ensureSized(id + count - 1);
         for (int i = 0; i < count; i++) {
             this.clear(id + i);
         }
@@ -56,6 +56,14 @@ public final class NodeStore {
     }
 
     //Ensures that index is within the array, if not, resizes to contain it + buffer zone
+    public boolean canAllocate(int count) {
+        return this.allocationSet.canAllocateConsecutive(count);
+    }
+
+    public int getMaxNodeCount() {
+        return this.allocationSet.getLimit();
+    }
+
     private void ensureSized(int index) {
         if (index*LONGS_PER_NODE >= this.localNodeData.length) {
             int newSize = Math.min((index+INCREMENT_SIZE), this.allocationSet.getLimit());

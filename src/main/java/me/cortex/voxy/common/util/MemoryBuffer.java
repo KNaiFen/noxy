@@ -20,7 +20,14 @@ public class MemoryBuffer extends TrackedObject {
 
 
     public MemoryBuffer(long size) {
-        this(true, MemoryUtil.nmemAlloc(size), size, true);
+        this(true, allocChecked(size), size, true);
+    }
+
+    private static long allocChecked(long size) {
+        if (size < 0) throw new IllegalArgumentException("Negative buffer size: " + size);
+        long address = MemoryUtil.nmemAlloc(size);
+        if (size > 0 && address == 0L) throw new OutOfMemoryError("Could not allocate " + size + " bytes");
+        return address;
     }
 
     private MemoryBuffer(boolean track, long address, long size, boolean freeable) {
@@ -71,7 +78,7 @@ public class MemoryBuffer extends TrackedObject {
 
     //Creates a new MemoryBuffer, defunking this buffer and sets the size to be a subsize of the current size
     public MemoryBuffer subSize(long size) {
-        if (size > this.size || size <= 0) {
+        if (size > this.size || size < 0) {
             throw new IllegalArgumentException("Requested size larger than current size, or less than 0, requested: "+size+" capacity: " + this.size);
         }
 

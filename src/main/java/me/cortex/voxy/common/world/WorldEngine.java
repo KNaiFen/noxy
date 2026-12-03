@@ -46,6 +46,7 @@ public class WorldEngine {
     public boolean isLive() {return this.isLive;}
 
     public final @Nullable VoxyInstance instanceIn;
+    private static final int CLOSED_REF = Integer.MIN_VALUE;
     private final AtomicInteger refCount = new AtomicInteger();
     volatile long lastActiveTime = System.currentTimeMillis();//Time in millis the world was last "active" i.e. had a total ref count or active section count of != 0
 
@@ -143,6 +144,24 @@ public class WorldEngine {
 
     public void free() {
         if (!this.isLive) throw new IllegalStateException();
+        if (this.refCount.getAndSet(CLOSED_REF) < 0) throw new IllegalStateException();
+        this.freeLocked();
+    }
+
+    public boolean tryFreeIfIdle() {
+        if (!this.isLive || !this.isWorldIdle()) return false;
+        // Claim the idle world before another caller can take its first reference.
+        if (!this.refCount.compareAndSet(0, CLOSED_REF)) return false;
+        if (this.sectionTracker.getLoadedCacheCount() != 0 ||
+                TIMEOUT_MILLIS >= System.currentTimeMillis() - this.lastActiveTime) {
+            this.refCount.set(0);
+            return false;
+        }
+        this.freeLocked();
+        return true;
+    }
+
+    private void freeLocked() {
         this.isLive = false;
         VarHandle.fullFence();
         //Cannot free while there are loaded sections
@@ -165,7 +184,7 @@ public class WorldEngine {
     private static final long TIMEOUT_MILLIS = 10_000;//10 second timeout (is to long? or to short??)
     public boolean isWorldUsed() {
         if (!this.isLive) throw new IllegalStateException();
-        return this.refCount.get() != 0 || this.sectionTracker.getLoadedCacheCount() != 0;
+        return this.refCount.get() > 0 || this.sectionTracker.getLoadedCacheCount() != 0;
     }
 
     public boolean isWorldIdle() {
@@ -182,19 +201,36 @@ public class WorldEngine {
         this.lastActiveTime = System.currentTimeMillis();
     }
 
-    public void acquireRef() {
-        if (!this.isLive) throw new IllegalStateException();
-        this.refCount.incrementAndGet();
+    public boolean tryMarkActive() {
+        if (!this.isLive || this.refCount.get() < 0) return false;
         this.lastActiveTime = System.currentTimeMillis();
+        return this.isLive && this.refCount.get() >= 0;
+    }
+
+    public void acquireRef() {
+        if (!this.tryAcquireRef()) throw new IllegalStateException();
+    }
+
+    public boolean tryAcquireRef() {
+        while (true) {
+            int current = this.refCount.get();
+            if (current < 0 || !this.isLive) return false;
+            if (this.refCount.compareAndSet(current, current + 1)) {
+                this.lastActiveTime = System.currentTimeMillis();
+                return true;
+            }
+        }
     }
 
     public void releaseRef() {
         if (!this.isLive) throw new IllegalStateException();
-        if (this.refCount.decrementAndGet()<0) {
-            throw new IllegalStateException("ref count less than 0");
+        while (true) {
+            int current = this.refCount.get();
+            if (current <= 0) throw new IllegalStateException("ref count less than 0");
+            // Publish activity before making the last reference available for idle cleanup.
+            this.lastActiveTime = System.currentTimeMillis();
+            if (this.refCount.compareAndSet(current, current - 1)) return;
         }
-        //TODO: maybe dont need to tick the last active time?
-        this.lastActiveTime = System.currentTimeMillis();
     }
 
     public boolean saveSection(WorldSection section) {

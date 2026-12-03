@@ -3,6 +3,10 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic: require
 
+#ifndef TRANSLUCENT_DRAW_COUNT
+#define TRANSLUCENT_DRAW_COUNT 100000u
+#endif
+
 #define WORK_SIZE 256
 
 //Does inital parralel prefix sum on batches of WORK_SIZE
@@ -130,7 +134,7 @@ void main() {
     }
     #ifdef NOXY_COMPACT_TRANSLUCENT
     if (gl_LocalInvocationIndex == 0u) {
-        translucentDispatch = uvec3((drawCounts[4] + 127u) / 128u, 1u, 1u);
+        translucentDispatch = uvec3((min(drawCounts[4], TRANSLUCENT_DRAW_COUNT) + 127u) / 128u, 1u, 1u);
     }
     #endif
 }

@@ -78,6 +78,11 @@ public class SaveLoadSystem3 {
     }
 
     public static boolean deserialize(WorldSection section, MemoryBuffer data) {
+        long lutOffset = 16L + WorldSection.SECTION_VOLUME * 2L;
+        if (data == null || data.size < lutOffset) {
+            Logger.error("Truncated serialized section: " + section.key);
+            return false;
+        }
         long ptr = data.address;
         long key = MemoryUtil.memGetLong(ptr); ptr += 8;
 
@@ -88,12 +93,23 @@ public class SaveLoadSystem3 {
         }
 
         final long metadata = MemoryUtil.memGetLong(ptr); ptr += 8;
+        int lutSize = (int) (metadata & 0xFFFFL);
+        if (lutSize == 0 || lutOffset + lutSize * 8L > data.size) {
+            Logger.error("Invalid serialized section LUT size: " + lutSize + " for " + section.key);
+            return false;
+        }
         section.nonEmptyChildren = (byte) ((metadata>>>16)&0xFF);
-        final long lutBasePtr = ptr + WorldSection.SECTION_VOLUME * 2;
+        final long lutBasePtr = data.address + lutOffset;
 
         final var blockData = section.data;
         for (int i = 0; i < WorldSection.SECTION_VOLUME; i++) {
-            blockData[i] = MemoryUtil.memGetLong(lutBasePtr + Short.toUnsignedLong(MemoryUtil.memGetShort(ptr)) * 8L);ptr += 2;
+            int lutIdx = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr)); ptr += 2;
+            if (lutIdx >= lutSize) {
+                Logger.error("Invalid serialized section LUT index: " + lutIdx + " at voxel " + i + " for " + section.key);
+                section.nonEmptyChildren = 0;
+                return false;
+            }
+            blockData[i] = MemoryUtil.memGetLong(lutBasePtr + lutIdx * 8L);
         }
 
         if (section.lvl == 0) {
@@ -104,7 +120,6 @@ public class SaveLoadSystem3 {
             section.nonEmptyBlockCount = WorldSection.SECTION_VOLUME-emptyBlockCount;
         }
 
-        ptr = lutBasePtr + (metadata & 0xFFFF) * 8L;
         return true;
     }
 }

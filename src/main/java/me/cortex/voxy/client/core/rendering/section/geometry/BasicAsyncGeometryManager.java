@@ -105,6 +105,16 @@ public class BasicAsyncGeometryManager implements IGeometryManager {
         this.invalidatedIds.add(id);
     }
 
+    public int getMaxSectionCount() {
+        return this.allocationSet.getLimit();
+    }
+
+    public boolean canAllocate(BuiltSection section) {
+        if (section.isEmpty()) return true;
+        int size = (int) (section.geometryBuffer.size / GEOMETRY_ELEMENT_SIZE);
+        return this.getSectionCount() < this.getMaxSectionCount() && this.allocationHeap.canAlloc((size + 127) & ~127);
+    }
+
     private SectionMeta createMeta(BuiltSection section) {
         if ((section.geometryBuffer.size%GEOMETRY_ELEMENT_SIZE)!=0) throw new IllegalStateException();
         int size = (int) (section.geometryBuffer.size/GEOMETRY_ELEMENT_SIZE);

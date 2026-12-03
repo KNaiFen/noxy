@@ -2,7 +2,9 @@
 //Uses intrinsics and other operations to perform very fast sorting
 // we dont need a propper sort, only a fuzzy sort, as in we only need to top 128 entries, but those can be unsorted
 
-//#define OUTPUT_SIZE 128
+#ifndef MAX_NODE_COUNT
+#define MAX_NODE_COUNT 2097152u
+#endif
 
 layout(local_size_x=WORK_SIZE, local_size_y=1) in;
 #define OPS_PER_THREAD (OUTPUT_SIZE/WORK_SIZE)
@@ -19,14 +21,14 @@ layout(binding = OUTPUT_BUFFER_BINDING, std430) restrict volatile buffer Minimum
 
 //Returns the id of the max value
 uint atomicDerefMaxExchangeGlobal(uint atId, uint id) {
-    const uint value = visibility[id];
+    const uint value = visibility[id & 0x7fffffffu];
     while (true) {
         const uint existingId = minVisIds[atId];//TODO: check that this does what we want, and that it obtains the value of atValue, at this point
-        if (existingId == id) {//If we are trying to insert self, return -1
+        if ((existingId & 0x7fffffffu) == (id & 0x7fffffffu)) {
             return uint(-1);
         }
         //Check if the value is less than the dereferenced value, if its not, return our own id
-        if (visibility[existingId&((1u<<31)-1)] <= value) {//Remove the flag bit
+        if (visibility[existingId&((1u<<31)-1) & 0x7fffffffu] <= value) {//Remove the flag bit
             return id;
         }
         //Attempt to swap, since we know we are less than the existingId
@@ -58,14 +60,14 @@ shared uint initalSort[OUTPUT_SIZE];
 
 //Returns the id of the max value
 uint atomicDerefMaxExchangeLocal(uint atId, uint id) {
-    const uint value = visibility[id];
+    const uint value = visibility[id & 0x7fffffffu];
     while (true) {
         const uint existingId = initalSort[atId];//TODO: check that this does what we want, and that it obtains the value of atValue, at this point
-        if (existingId == id) {//If we are trying to insert self, return -1
+        if ((existingId & 0x7fffffffu) == (id & 0x7fffffffu)) {
             return uint(-1);
         }
         //Check if the value is less than the dereferenced value, if its not, return our own id
-        if (visibility[existingId&((1u<<31)-1)] <= value) {//Remove the flag bit
+        if (visibility[existingId&((1u<<31)-1) & 0x7fffffffu] <= value) {//Remove the flag bit
             return id;
         }
         //Attempt to swap, since we know we are less than the existingId
@@ -82,12 +84,15 @@ uint atomicDerefMaxExchangeLocal(uint atId, uint id) {
 void bubbleSortInital(uint vis, uint id) {
     uint start = 0;
     //Fast path cut out half the ops
-    if (visibility[initalSort[(OUTPUT_SIZE-1)>>1]] <= vis) {//Check if we are more than half way
+    if (visibility[initalSort[(OUTPUT_SIZE-1)>>1] & 0x7fffffffu] <= vis) {//Check if we are more than half way
         start = (OUTPUT_SIZE-1)>>1;
     }
 
     for (uint i = start; i < OUTPUT_SIZE; i++) {
         id = atomicDerefMaxExchangeLocal(i, id);
+        if (id == uint(-1)) {
+            break;
+        }
     }
 }
 
@@ -139,12 +144,15 @@ void main() {
     //Do insertion and sort into local shared buffer
     for (uint i = 0; i < ELEMS_PER_THREAD; i++) {
         uint id = gl_GlobalInvocationID.x*ELEMS_PER_THREAD+i;
-        uint vis = visibility[id];
+        if (id >= MAX_NODE_COUNT) {
+            break;
+        }
+        uint vis = visibility[id & 0x7fffffffu];
         if (vis == uint(-1)) {
             continue;
         }
         //Quick exit if this element is already bigger than global output
-        if (visibility[minVisIds[OUTPUT_SIZE-1]] <= vis) {
+        if (visibility[minVisIds[OUTPUT_SIZE-1] & 0x7fffffffu] <= vis) {
             continue;
         }
         if (!shouldSortId(id)) {
@@ -166,13 +174,13 @@ void main() {
             //The flag being external was set, meaning we should NOT insert this element
             continue;
         }
-        uint vis = visibility[sid];
+        uint vis = visibility[sid & 0x7fffffffu];
         //If output is already smaller than self
-        if (visibility[minVisIds[OUTPUT_SIZE-1]] <= vis) {
+        if (visibility[minVisIds[OUTPUT_SIZE-1] & 0x7fffffffu] <= vis) {
             continue;
         }
         uint start = id;
-        if (visibility[minVisIds[(id+OUTPUT_SIZE)>>1]] <= vis) {//Try to skip
+        if (visibility[minVisIds[(id+OUTPUT_SIZE)>>1] & 0x7fffffffu] <= vis) {//Try to skip
             start = (id+OUTPUT_SIZE)>>1;
         }
         bubbleSortGlobal(start, sid);//Insert into global

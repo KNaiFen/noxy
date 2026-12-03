@@ -423,16 +423,23 @@ public final class CoverageStore {
         }
     }
     private void trimTo(int limit){
-        while(lru.size()>limit){
-            var it=lru.entrySet().iterator();boolean removed=false;
-            while(it.hasNext()){
-                var e=it.next();int px=nx(e.getKey())*32,pz=nz(e.getKey())*32;
-                long dx=Math.max(Math.max(px-centerX,centerX-(px+31)),0),dz=Math.max(Math.max(pz-centerZ,centerZ-(pz+31)),0);
-                if(remote&&radius>=0&&dx*dx+dz*dz<=(long)radius*radius||changedPages.contains(e.getKey()))continue;
-                var next=new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>(pages);next.remove(e.getKey().longValue());pages=next;it.remove();removed=true;break;
+        if (lru.size() <= limit) return;
+        it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Page> next = null;
+        var iterator = lru.entrySet().iterator();
+        while (lru.size() > limit && iterator.hasNext()) {
+            long id = iterator.next().getKey();
+            if (changedPages.contains(id)) continue;
+            if (remote && radius >= 0) {
+                int px = nx(id) * 32, pz = nz(id) * 32;
+                long dx = Math.max(Math.max(px - centerX, centerX - (px + 31)), 0);
+                long dz = Math.max(Math.max(pz - centerZ, centerZ - (pz + 31)), 0);
+                if (dx * dx + dz * dz <= (long) radius * radius) continue;
             }
-            if(!removed)break;
+            if (next == null) next = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>(pages);
+            next.remove(id);
+            iterator.remove();
         }
+        if (next != null) pages = next;
     }
     public record Stamp(long version,int level){}
     public synchronized Stamp column(int x,int z,int min,int max) {

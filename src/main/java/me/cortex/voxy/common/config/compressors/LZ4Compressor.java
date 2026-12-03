@@ -1,9 +1,11 @@
 package me.cortex.voxy.common.config.compressors;
 
+import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.config.ConfigBuildCtx;
 import me.cortex.voxy.common.config.section.SectionSerializationStorage;
 import me.cortex.voxy.common.util.MemoryBuffer;
 import me.cortex.voxy.common.util.ResizingThreadLocalMemoryBuffer;
+import net.jpountz.lz4.LZ4Exception;
 import net.jpountz.lz4.LZ4Factory;
 import org.lwjgl.system.MemoryUtil;
 
@@ -11,9 +13,9 @@ public class LZ4Compressor implements StorageCompressor {
     private static final ResizingThreadLocalMemoryBuffer SCRATCH = new ResizingThreadLocalMemoryBuffer(SectionSerializationStorage.BIGGEST_SERIALIZED_SECTION_SIZE + 1024);
 
     private final net.jpountz.lz4.LZ4Compressor compressor;
-    private final net.jpountz.lz4.LZ4FastDecompressor decompressor;
+    private final net.jpountz.lz4.LZ4SafeDecompressor decompressor;
     public LZ4Compressor() {
-        this.decompressor = LZ4Factory.nativeInstance().fastDecompressor();
+        this.decompressor = LZ4Factory.nativeInstance().safeDecompressor();
         this.compressor = LZ4Factory.nativeInstance().fastCompressor();
     }
 
@@ -27,11 +29,27 @@ public class LZ4Compressor implements StorageCompressor {
 
     @Override
     public MemoryBuffer decompress(MemoryBuffer saveData) {
-        if (saveData.size < Integer.BYTES) throw new IllegalArgumentException("Missing LZ4 output length");
-        int destLen = MemoryUtil.memGetInt(saveData.address);
         var res = SCRATCH.get().createUntrackedUnfreeableReference();
-        if (destLen <= 0 || destLen > res.size) throw new IllegalArgumentException("Invalid LZ4 output length: " + destLen);
-        this.decompressor.decompress(saveData.asByteBuffer(), Integer.BYTES, res.asByteBuffer(), 0, destLen);
+        if (saveData.size <= Integer.BYTES) {
+            Logger.error("Missing LZ4 output length or payload");
+            return res.subSize(0);
+        }
+        int destLen = MemoryUtil.memGetInt(saveData.address);
+        if (destLen <= 0 || destLen > res.size) {
+            Logger.error("Invalid LZ4 output length: " + destLen);
+            return res.subSize(0);
+        }
+        try {
+            int size = this.decompressor.decompress(saveData.asByteBuffer(), Integer.BYTES,
+                    (int) saveData.size - Integer.BYTES, res.asByteBuffer(), 0, destLen);
+            if (size != destLen) {
+                Logger.error("Unexpected LZ4 output length: " + size + " expected: " + destLen);
+                return res.subSize(0);
+            }
+        } catch (LZ4Exception e) {
+            Logger.error("LZ4 decompression failed", e);
+            return res.subSize(0);
+        }
         return res.subSize(destLen);
     }
 

@@ -85,48 +85,32 @@ public abstract class VoxyInstance {
         return this.importManager;
     }
 
-    //TODO: reference count the world object
-    // have automatic world cleanup after ~1 minute of inactivity and the reference count equaling zero possibly
-    // note, the reference count should be separate from the number of active chunks to prevent many issues
-    // a world is no longer active once it has no reference counts and no active chunks associated with it
     public WorldEngine getNullable(WorldIdentifier identifier) {
         if (!this.isRunning) return null;
         var cache = identifier.cachedEngineObject;
-        WorldEngine world;
-        if (cache == null) {
-            world = null;
-        } else {
-            world = cache.get();
-            if (world == null) {
-                identifier.cachedEngineObject = null;
-            } else {
-                if (world.isLive()) {
-                    if (world.instanceIn != this) {
-                        throw new IllegalStateException("World cannot be in identifier cache, alive and not part of this instance");
-                    }
-                    //Successful cache hit
-                } else {
-                    identifier.cachedEngineObject = null;
-                    world = null;
+        if (cache != null) {
+            var world = cache.get();
+            if (world != null && world.isLive()) {
+                if (world.instanceIn != this) {
+                    throw new IllegalStateException("World cannot be in identifier cache, alive and not part of this instance");
                 }
+                if (world.tryMarkActive()) return world;
             }
+            identifier.cachedEngineObject = null;
         }
-        if (world == null) {//If the cached world is null, try get from the active worlds
-            long stamp = this.activeWorldLock.readLock();
-            try {
-                world = this.activeWorlds.get(identifier);
-            } finally {
-                this.activeWorldLock.unlockRead(stamp);
-            }
-            if (world != null) {//Setup cache
+
+        long stamp = this.activeWorldLock.readLock();
+        try {
+            var world = this.activeWorlds.get(identifier);
+            if (world != null && world.tryMarkActive()) {
                 identifier.cachedEngineObject = new WeakReference<>(world);
+                return world;
             }
+            identifier.cachedEngineObject = null;
+            return null;
+        } finally {
+            this.activeWorldLock.unlockRead(stamp);
         }
-        if (world != null) {
-            //Mark the world as active
-            world.markActive();
-        }
-        return world;
     }
 
     public WorldEngine getOrCreate(WorldIdentifier identifier) {
@@ -140,9 +124,8 @@ public abstract class VoxyInstance {
         }
         var world = this.getNullable(identifier);
         if (world != null) {
-            world.markActive();
-            if (incrementRef) world.acquireRef();
-            return world;
+            if (incrementRef ? world.tryAcquireRef() : world.tryMarkActive()) return world;
+            identifier.cachedEngineObject = null;
         }
         long stamp = this.activeWorldLock.writeLock();
         try {
@@ -152,18 +135,24 @@ public abstract class VoxyInstance {
             }
 
             world = this.activeWorlds.get(identifier);
-            if (world == null) {
-                //Create world here
+            if (world == null || !world.isLive()) {
+                this.activeWorlds.remove(identifier);
                 world = this.createWorld(identifier);
             }
-            world.markActive();
-
-            if (incrementRef) world.acquireRef();
+            if (incrementRef) {
+                if (!world.tryAcquireRef()) {
+                    this.activeWorlds.remove(identifier);
+                    world = this.createWorld(identifier);
+                    world.acquireRef();
+                }
+            } else {
+                world.markActive();
+            }
+            identifier.cachedEngineObject = new WeakReference<>(world);
+            return world;
         } finally {
             this.activeWorldLock.unlockWrite(stamp);
         }
-        identifier.cachedEngineObject = new WeakReference<>(world);
-        return world;
     }
 
 
@@ -191,7 +180,8 @@ public abstract class VoxyInstance {
             long stamp = this.activeWorldLock.readLock();
             try {
                 for (var pair : this.activeWorlds.entrySet()) {
-                    if (pair.getValue().isWorldIdle()) {
+                    var world = pair.getValue();
+                    if (world.isLive() && world.isWorldIdle()) {
                         if (idleWorlds == null) idleWorlds = new ArrayList<>();
                         idleWorlds.add(pair.getKey());
                     }
@@ -206,12 +196,12 @@ public abstract class VoxyInstance {
             long stamp = this.activeWorldLock.writeLock();
             try {
                 for (var id : idleWorlds) {
-                    var world = this.activeWorlds.remove(id);
-                    if (world == null) continue;//Race condition between unlock read and acquire write
-                    if (!world.isWorldIdle()) {this.activeWorlds.put(id, world); continue;}//No longer idle
-                    Logger.info("Shutting down idle world: " + id.getLongHash());
-                    //If is here close and free the world
-                    world.free();
+                    var world = this.activeWorlds.get(id);
+                    if (world != null && world.tryFreeIfIdle()) {
+                        this.activeWorlds.remove(id);
+                        id.cachedEngineObject = null;
+                        Logger.info("Shutting down idle world: " + id.getLongHash());
+                    }
                 }
             } finally {
                 this.activeWorldLock.unlockWrite(stamp);

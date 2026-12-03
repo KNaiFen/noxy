@@ -125,9 +125,15 @@ public class RenderResourceReuse {
         //geometryCapacity = 1<<28;
         //geometryCapacity = 1<<30;//1GB test
         var override = System.getProperty("voxy.geometryBufferSizeOverrideMB", "");
+        long pageSize = Math.max(65536L, Capabilities.INSTANCE.sparseBufferPageSize);
+        long minCapacity;
         if (!override.isEmpty()) {
-            geometryCapacity = Long.parseLong(override)*1024L*1024L;
+            geometryCapacity = Math.clamp(Long.parseLong(override), 1, 4096) << 20;
+            minCapacity = pageSize;
+        } else {
+            minCapacity = ((512L << 20) + pageSize - 1) / pageSize * pageSize;
         }
-        return geometryCapacity;
+        geometryCapacity = Math.max(minCapacity, Math.min(geometryCapacity, (1L << 32) - pageSize));
+        return geometryCapacity / pageSize * pageSize;
     }
 }

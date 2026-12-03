@@ -59,6 +59,11 @@ public class AllocationArena {
 
     }*/
 
+    public boolean canAlloc(int size) {
+        return size > 0 && (size <= this.sizeLimit - this.totalSize
+                || this.FREE.iterator(((long) size << ADDR_BITS) - 1).hasNext());
+    }
+
     public long alloc(int size) {//TODO: add alignment support
         if (size == 0) throw new IllegalArgumentException();
         //This is stupid, iterator is not inclusive

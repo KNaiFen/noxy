@@ -1,6 +1,7 @@
 package me.cortex.voxy.common.config.storage.rocksdb;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.config.ConfigBuildCtx;
 import me.cortex.voxy.common.config.storage.StorageBackend;
 import me.cortex.voxy.common.config.storage.StorageConfig;
@@ -26,8 +27,8 @@ public class RocksDBStorageBackend extends StorageBackend {
     private final ReadOptions sectionReadOps;
     private final WriteOptions sectionWriteOps;
 
-    //NOTE: closes in order
-    private final List<AbstractImmutableNativeReference> closeList = new ArrayList<>();
+    private final List<ColumnFamilyHandle> handles = new ArrayList<>();
+    private final List<AbstractImmutableNativeReference> optionsToClose;
 
     public RocksDBStorageBackend(String path) {
         /*
@@ -90,32 +91,25 @@ public class RocksDBStorageBackend extends StorageBackend {
                 .setCreateMissingColumnFamilies(true)
                 .setMaxTotalWalSize(1024*1024*128);//128 mb max WAL size
 
-        List<ColumnFamilyHandle> handles = new ArrayList<>();
-
+        this.optionsToClose = List.of(options, cfOpts, cfWorldSecOpts, filter, bCache);
+        var sectionOptions = new ArrayList<AbstractImmutableNativeReference>(2);
+        RocksDB opened = null;
         try {
-
-            this.db = RocksDB.open(options,
-                    path, cfDescriptors,
-                    handles);
-
+            opened = RocksDB.open(options, path, cfDescriptors, this.handles);
             this.sectionReadOps = new ReadOptions();
+            sectionOptions.add(this.sectionReadOps);
             this.sectionWriteOps = new WriteOptions();
-
-            this.closeList.add(options);
-            this.closeList.add(cfOpts);
-            this.closeList.add(cfWorldSecOpts);
-            this.closeList.add(this.sectionReadOps);
-            this.closeList.add(this.sectionWriteOps);
-            this.closeList.add(filter);
-            this.closeList.add(bCache);
-            this.closeList.addAll(handles);
-
-            this.worldSections = handles.get(1);
-            this.idMappings = handles.get(2);
-
-            this.db.flushWal(true);
+            sectionOptions.add(this.sectionWriteOps);
+            this.worldSections = this.handles.get(1);
+            this.idMappings = this.handles.get(2);
+            opened.flushWal(true);
+            this.db = opened;
         } catch (RocksDBException e) {
+            this.closeNativeResources(opened, sectionOptions, e);
             throw new RuntimeException(e);
+        } catch (RuntimeException | Error e) {
+            this.closeNativeResources(opened, sectionOptions, e);
+            throw e;
         }
     }
 
@@ -162,8 +156,12 @@ public class RocksDBStorageBackend extends StorageBackend {
                     buffer,
                     MemoryUtil.memByteBuffer(scratch.address, (int) (scratch.size)));
 
-            if (result == RocksDB.NOT_FOUND) {
+            if (result < 0) {
                 return null;
+            }
+            if (result > scratch.size) {
+                Logger.error("RocksDB section exceeds read capacity: " + key + " (" + result + " > " + scratch.size + ")");
+                return scratch.subSize(0);
             }
 
             return scratch.subSize(result);
@@ -233,23 +231,36 @@ public class RocksDBStorageBackend extends StorageBackend {
         } catch (RuntimeException | Error e) {
             failure = e;
         }
-        for (var handle : this.closeList) {
+        failure = this.closeNativeResources(this.db, List.of(this.sectionReadOps, this.sectionWriteOps), failure);
+        if (failure instanceof RuntimeException e) throw e;
+        if (failure instanceof Error e) throw e;
+        if (failure != null) throw new RuntimeException(failure);
+    }
+
+    private Throwable closeNativeResources(RocksDB database, List<AbstractImmutableNativeReference> sectionOptions, Throwable failure) {
+        failure = closeAll(sectionOptions, failure);
+        failure = closeAll(this.handles, failure);
+        if (database != null) {
             try {
-                handle.close();
+                database.closeE();
+            } catch (RocksDBException | RuntimeException | Error e) {
+                if (failure == null) failure = e;
+                else if (failure != e) failure.addSuppressed(e);
+            }
+        }
+        return closeAll(this.optionsToClose, failure);
+    }
+
+    private static Throwable closeAll(List<? extends AbstractImmutableNativeReference> resources, Throwable failure) {
+        for (var resource : resources) {
+            try {
+                resource.close();
             } catch (RuntimeException | Error e) {
                 if (failure == null) failure = e;
                 else if (failure != e) failure.addSuppressed(e);
             }
         }
-        try {
-            this.db.closeE();
-        } catch (RocksDBException | RuntimeException | Error e) {
-            if (failure == null) failure = e;
-            else if (failure != e) failure.addSuppressed(e);
-        }
-        if (failure instanceof RuntimeException e) throw e;
-        if (failure instanceof Error e) throw e;
-        if (failure != null) throw new RuntimeException(failure);
+        return failure;
     }
 
     private static byte[] intToBytes(int i) {

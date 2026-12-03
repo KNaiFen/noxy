@@ -1,4 +1,7 @@
 #define SENTINAL_OUT_OF_BOUNDS uint(-1)
+#ifndef MAX_QUEUE_SIZE
+#define MAX_QUEUE_SIZE 200000u
+#endif
 
 layout(location = NODE_QUEUE_INDEX_BINDING) uniform uint queueIdx;
 
@@ -15,44 +18,41 @@ layout(binding = NODE_QUEUE_SINK_BINDING, std430) restrict writeonly buffer Node
 };
 
 uint getCurrentNode() {
-    if (nodeQueueMetadata[queueIdx].w <= gl_GlobalInvocationID.x) {
+    if (min(nodeQueueMetadata[queueIdx].w, MAX_QUEUE_SIZE) <= gl_GlobalInvocationID.x) {
         return SENTINAL_OUT_OF_BOUNDS;
     }
     return nodeQueueSource[gl_GlobalInvocationID.x];
 }
 
 
-//TODO: limit the size/writing out of bounds
-uint nodePushIndex = -1;
-void pushNodesInit(uint nodeCount) {
-    //Debug
-    #ifdef DEBUG
-    if (queueIdx >= (MAX_ITERATIONS-1)) {
-        printf("LOG: Traversal tried inserting a node into next iteration, which is outside max iteration bounds. GID: %d, count: %d", gl_GlobalInvocationID.x, nodeCount);
-        nodePushIndex = -1;
-        return;
+uint nodePushIndex = uint(-1);
+bool pushNodesInit(uint nodeCount) {
+    nodePushIndex = uint(-1);
+    if (queueIdx >= MAX_ITERATIONS - 1u || nodeCount == 0u) {
+        return false;
     }
-    #endif
 
     uint index = atomicAdd(nodeQueueMetadata[queueIdx+1].w, nodeCount);
-    //Increment first metadata value if it changes threash hold
+    if (index >= MAX_QUEUE_SIZE) {
+        return false;
+    }
     #ifdef NOXY_COMPACT_TRAVERSAL
-    uint inc = ((index+nodeCount+LOCAL_SIZE-1)>>LOCAL_SIZE_BITS)-((index+LOCAL_SIZE-1)>>LOCAL_SIZE_BITS);
+    uint clampedEnd = min(index + nodeCount, MAX_QUEUE_SIZE);
+    uint inc = ((clampedEnd + LOCAL_SIZE - 1u) >> LOCAL_SIZE_BITS) - ((index + LOCAL_SIZE - 1u) >> LOCAL_SIZE_BITS);
+    atomicAdd(nodeQueueMetadata[queueIdx+1].x, inc);
     #else
-    uint inc = ((index+LOCAL_SIZE)>>LOCAL_SIZE_BITS)-(index>>LOCAL_SIZE_BITS);
+    uint inc = ((index + LOCAL_SIZE) >> LOCAL_SIZE_BITS) - (index >> LOCAL_SIZE_BITS);
+    atomicAdd(nodeQueueMetadata[queueIdx+1].x, inc);
+    atomicMin(nodeQueueMetadata[queueIdx+1].x, (MAX_QUEUE_SIZE + LOCAL_SIZE - 1u) >> LOCAL_SIZE_BITS);
     #endif
-    atomicAdd(nodeQueueMetadata[queueIdx+1].x, inc);//TODO: see if making this conditional on inc != 0 is faster
     nodePushIndex = index;
+    return true;
 }
 
 void pushNode(uint nodeId) {
-    #ifdef DEBUG
-    if (nodePushIndex == -1) {
-        printf("LOG: Tried pushing node when push node wasnt successful. GID: %d, pushing: %d", gl_GlobalInvocationID.x, nodeId);
-        return;
+    if (nodePushIndex < MAX_QUEUE_SIZE) {
+        nodeQueueSink[nodePushIndex++] = nodeId;
     }
-    #endif
-    nodeQueueSink[nodePushIndex++] = nodeId;
 }
 
 #define SIMPLE_QUEUE(type, name, bindingIndex) layout(binding = bindingIndex, std430) restrict buffer name##Struct { \

@@ -41,6 +41,7 @@ public class HierarchicalBitSet {
         idx = Long.numberOfTrailingZeros(~cp) + 64*idx;
         long dp = this.D[idx];
         idx =  Long.numberOfTrailingZeros(~dp) + 64*idx;
+        if (idx >= this.limit) return -1;
         int ret = idx;
 
         //if (this.isSet(ret)) {
@@ -64,7 +65,7 @@ public class HierarchicalBitSet {
             }
         }
         this.cnt++;
-        this.endId += ret==(this.endId+1)?1:0;
+        this.endId = Math.max(this.endId, ret);
         return ret;
     }
 
@@ -73,7 +74,7 @@ public class HierarchicalBitSet {
         //    throw new IllegalStateException();
         //}
 
-        this.endId += idx==(this.endId+1)?1:0;
+        this.endId = Math.max(this.endId, idx);
         long dp = this.D[idx>>6] |= 1L<<(idx&0x3f);
         if (dp==-1) {
             idx >>= 6;
@@ -92,61 +93,58 @@ public class HierarchicalBitSet {
 
     //Returns the next free index from idx
     private int findNextFree(int idx) {
-        int pos;
-        do {
-            pos = Long.numberOfTrailingZeros((~this.A) & -(1L << (idx >> 18)));
+        while (idx >= 0 && idx < this.limit) {
+            int pos = Long.numberOfTrailingZeros(~this.A & -(1L << (idx >> 18)));
+            if (pos == 64) return -1;
             idx = Math.max(pos << 18, idx);
+            if (idx >= this.limit) return -1;
 
-            pos = Long.numberOfTrailingZeros((~this.B[idx >> 18]) & -(1L << ((idx >> 12) & 0x3F)));
-            idx = Math.max((pos + ((idx >> 18) << 6)) << 12, idx);
-            if (pos == 64) continue;//Try again
+            pos = Long.numberOfTrailingZeros(~this.B[idx >> 18] & -(1L << ((idx >> 12) & 63)));
+            idx = Math.max(((idx >> 18) << 18) + (pos << 12), idx);
+            if (pos == 64) continue;
+            if (idx >= this.limit) return -1;
 
-            pos = Long.numberOfTrailingZeros((~this.C[idx >> 12]) & -(1L << ((idx >> 6) & 0x3F)));
-            idx = Math.max((pos + ((idx >> 12) << 6)) << 6, idx);
-            if (pos == 64) continue;//Try again
+            pos = Long.numberOfTrailingZeros(~this.C[idx >> 12] & -(1L << ((idx >> 6) & 63)));
+            idx = Math.max(((idx >> 12) << 12) + (pos << 6), idx);
+            if (pos == 64) continue;
+            if (idx >= this.limit) return -1;
 
-            pos = Long.numberOfTrailingZeros(((~this.D[idx >> 6]) & -(1L << (idx & 0x3F))));
-            idx = Math.max(pos + ((idx >> 6) << 6), idx);
-        } while (pos == 64);
-        //TODO: fixme: this is due to the fact of the acceleration structure
-        return idx;
+            pos = Long.numberOfTrailingZeros(~this.D[idx >> 6] & -(1L << (idx & 63)));
+            idx = Math.max(((idx >> 6) << 6) + pos, idx);
+            if (pos != 64) return idx < this.limit ? idx : -1;
+        }
+        return -1;
     }
 
+    private int findConsecutive(int count) {
+        if (count <= 0 || count > 64) throw new IllegalArgumentException("Invalid count: " + count);
+        if (this.cnt + count > this.limit) return -2;
+        long chkMsk = count == 64 ? -1L : (1L << count) - 1;
+        for (int i = this.findNextFree(0); i >= 0 && i + count <= this.limit;) {
+            int word = i >> 6;
+            int shift = i & 63;
+            long occupied = this.D[word] >>> shift;
+            // i + count <= limit also guarantees the next word exists here.
+            if (64 - shift < count) {
+                occupied |= this.D[word + 1] << (64 - shift);
+            }
+            occupied &= chkMsk;
+            if (occupied == 0) return i;
+            i = this.findNextFree(i + Long.numberOfTrailingZeros(occupied) + 1);
+        }
+        return -2;
+    }
 
-    //TODO: FIXME: THIS IS SLOW AS SHIT
+    public boolean canAllocateConsecutive(int count) {
+        return this.findConsecutive(count) >= 0;
+    }
+
     public int allocateNextConsecutiveCounted(int count) {
-        if (count > 64) {
-            throw new IllegalStateException("Count to large for current implementation which has fastpath");
+        int start = this.findConsecutive(count);
+        if (start >= 0) {
+            for (int i = 0; i < count; i++) this.set(start + i);
         }
-        if (this.A==-1) {
-            return -1;
-        }
-        if (this.cnt+count>=this.limit) {
-            return -2;//Limit reached
-        }
-        long chkMsk = ((1L<<count)-1);
-        int i = this.findNextFree(0);
-        while (true) {
-            long fusedValue = this.D[i>>6]>>>(i&63);
-            if (64-(i&63) < count) {
-                fusedValue |= this.D[(i>>6)+1] << (64-(i&63));
-            }
-
-            if ((fusedValue&chkMsk) != 0) {
-                //Space does not contain enough empty value
-                i += Long.numberOfTrailingZeros(fusedValue);//Skip as much as possible (i.e. skip to the next 1 bit)
-                i = this.findNextFree(i);
-
-                continue;
-            }
-
-            //TODO: optimize this laziness
-            // (can  do it by first setting/updating the lower D index and propagating, then the upper D index (if it has/needs one))
-            for (int j = 0; j < count; j++) {
-                this.set(j + i);
-            }
-            return i;
-        }
+        return start;
     }
 
 

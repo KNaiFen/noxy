@@ -23,6 +23,7 @@ import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
@@ -90,7 +91,9 @@ public class ModelFactory {
         }
     }
 
-    private final Biome DEFAULT_BIOME = Minecraft.getInstance().level.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS).value();
+    private final Biome DEFAULT_BIOME;
+    private final Registry<Biome> biomeRegistry;
+    private final float[] directionShade = new float[12];
 
     public final SoftwareModelTextureBakery bakery2;
     private final long bakeScratchBuffer = MemoryUtil.nmemAlloc(MODEL_TEXTURE_SIZE*MODEL_TEXTURE_SIZE*8*6);
@@ -129,6 +132,8 @@ public class ModelFactory {
     // Geometry-only records grow down from the unused end of the existing model buffer.
     private final long[][][] faceLayers = new long[1 << 16][][];
     private int geometryModelStart = 1 << 16;
+    private boolean warnedModelCapacity;
+    private boolean warnedFaceLayerCapacity;
     private final byte[] sourceWaterBlocks = new byte[1 << 20];
 
     //Provides a map from id -> model id as multiple ids might have the same internal model id
@@ -165,6 +170,14 @@ public class ModelFactory {
     public ModelFactory(Mapper mapper, ModelStore storage) {
         this.mapper = mapper;
         this.storage = storage;
+        var level = Minecraft.getInstance().level;
+        this.biomeRegistry = level.registryAccess().registryOrThrow(Registries.BIOME);
+        this.DEFAULT_BIOME = level.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS).value();
+        for (var direction : Direction.values()) {
+            int index = direction.ordinal() * 2;
+            this.directionShade[index] = level.getShade(direction, false);
+            this.directionShade[index + 1] = level.getShade(direction, true);
+        }
         this.seasonalSnow = SeasonalSnow.capture(mapper);
         this.appearance = new Appearance(0, this.seasonalSnow);
         boolean snow = this.seasonalSnow != null;
@@ -388,14 +401,20 @@ public class ModelFactory {
         }
         var biomeEntry = this.biomeQueue.poll();
         boolean biomesChanged = false;
+        var biomeRegistry = this.biomeRegistry;
+        if (biomeEntry != null && biomeRegistry == null) {
+            var mc = Minecraft.getInstance();
+            var level = mc == null ? null : mc.level;
+            if (level != null) biomeRegistry = level.registryAccess().registryOrThrow(Registries.BIOME);
+        }
         while (biomeEntry != null) {
-            var biomeRegistry = Minecraft.getInstance().level.registryAccess().registryOrThrow(Registries.BIOME);
             var biomeId = ResourceLocation.tryParse(biomeEntry.biome);
-            var mcbiomeEntry = biomeId == null ? Optional.<Biome>empty() : biomeRegistry.getOptional(biomeId);
-            if (mcbiomeEntry.isEmpty()) {
+            var biome = biomeRegistry == null || biomeId == null ? null : biomeRegistry.getOptional(biomeId).orElse(null);
+            if (biome == null) {
                 Logger.error("Could not find biome: " + biomeEntry.biome + " using default");
+                biome = this.DEFAULT_BIOME;
             }
-            biomesChanged |= this.addBiome0(biomeEntry.id, mcbiomeEntry.orElse(DEFAULT_BIOME));
+            if (biome != null) biomesChanged |= this.addBiome0(biomeEntry.id, biome);
             biomeEntry = this.biomeQueue.poll();
         }
         if (biomesChanged || seasonChanged) {
@@ -520,6 +539,9 @@ public class ModelFactory {
         }
 
         public void upload(ModelStore store) {//Uploads and resets for reuse
+            if (this.biomeUploadIndex != -1 && this.biomeUpload != null) {
+                store.ensureColourCapacity(this.biomeUploadIndex * 4L + this.biomeUpload.size);
+            }
             this.upload(store.modelBuffer, store.modelColourBuffer, store.textures);
         }
 
@@ -610,12 +632,21 @@ public class ModelFactory {
 
         ModelEntry entry;
         {//Deduplicate same entries
-            entry = new ModelEntry(textureData, clientFluidStateId, isBiomeColourDependent||colourProvider==null?-1:captureColourConstant(colourProvider, blockState, DEFAULT_BIOME)|0xFF000000, cullsSame);
+            entry = new ModelEntry(textureData, clientFluidStateId, isBiomeColourDependent || colourProvider == null
+                    ? -1 : this.captureBiomeColour(colourProvider, blockState, this.DEFAULT_BIOME), cullsSame);
             int possibleDuplicate = this.modelTexture2id.getInt(entry);
-            if (possibleDuplicate != -1) {//Duplicate found
-                this.idMappings[blockId] = possibleDuplicate;
-                modelId = possibleDuplicate;
-                if (blockState.is(Blocks.WATER)) this.waterModels[modelId] = true;
+            modelId = this.modelTexture2id.size();
+            if (possibleDuplicate != -1 || modelId >= this.geometryModelStart) {
+                if (possibleDuplicate != -1) {
+                    this.idMappings[blockId] = possibleDuplicate;
+                    if (blockState.is(Blocks.WATER)) this.waterModels[possibleDuplicate] = true;
+                } else {
+                    if (!this.warnedModelCapacity) {
+                        Logger.warn("Model buffer full; using model 0 for additional blocks");
+                        this.warnedModelCapacity = true;
+                    }
+                    this.idMappings[blockId] = 0;
+                }
                 //Remove from flight
                 this.blockStatesInFlightLock.lock();
                 if (!this.blockStatesInFlight.remove(blockId)) {
@@ -625,8 +656,6 @@ public class ModelFactory {
                 this.blockStatesInFlightLock.unlock();
                 return null;
             } else {//Not a duplicate so create a new entry
-                modelId = this.modelTexture2id.size();
-                if (modelId >= this.geometryModelStart) throw new IllegalStateException("Model buffer capacity exhausted");
                 //NOTE: we set the mapping at the very end so that race conditions with this and getMetadata dont occur
                 //this.idMappings[blockId] = modelId;
                 this.modelTexture2id.put(entry, modelId);
@@ -816,7 +845,8 @@ public class ModelFactory {
                 uploadResult.biomeUploadIndex = biomeIndex;
                 long clrUploadPtr = (uploadResult.biomeUpload = new MemoryBuffer(4L * this.biomes.size())).address;
                 for (var biome : this.biomes) {
-                    MemoryUtil.memPutInt(clrUploadPtr, captureColourConstant(colourProvider, blockState, biome) | 0xFF000000); clrUploadPtr += 4;
+                    MemoryUtil.memPutInt(clrUploadPtr, this.captureBiomeColour(colourProvider, blockState, biome));
+                    clrUploadPtr += 4;
                 }
             }
         }
@@ -839,9 +869,13 @@ public class ModelFactory {
                 pieces[face] = ModelFaceLayers.split(textureData[face], checkMode);
                 if (pieces[face] != null) maxPieces = Math.max(maxPieces, pieces[face].length);
             }
-            if (maxPieces != 0) {
-                int start = this.geometryModelStart - maxPieces;
-                if (start <= modelId) throw new IllegalStateException("Model buffer capacity exhausted");
+            int start = this.geometryModelStart - maxPieces;
+            if (maxPieces != 0 && start <= modelId) {
+                if (!this.warnedFaceLayerCapacity) {
+                    Logger.warn("Model buffer full; keeping unsplit faces for additional models");
+                    this.warnedFaceLayerCapacity = true;
+                }
+            } else if (maxPieces != 0) {
                 this.geometryModelStart = start;
                 uploadResult.geometryStart = start;
                 uploadResult.geometry = new MemoryBuffer((long) maxPieces * MODEL_SIZE).zero();
@@ -945,17 +979,33 @@ public class ModelFactory {
         }
 
         public void upload(ModelStore store) {
+            store.ensureColourCapacity(this.biomeColourBuffer.size);
             this.upload(store.modelBuffer, store.modelColourBuffer);
         }
 
         public void upload(GlBuffer modelBuffer, GlBuffer modelColourBuffer) {
-            this.biomeColourBuffer.cpyTo(UploadStream.INSTANCE.upload(modelColourBuffer, 0, this.biomeColourBuffer.size));
+            var stream = UploadStream.INSTANCE;
+            boolean oversized = this.uploadBytes() > stream.capacity();
+            if (oversized) {
+                // A full colour table can outgrow the staging buffer. Submit it in
+                // pieces on this render tick, before publishing the model offsets.
+                long chunkSize = stream.capacity() / 2;
+                stream.commit();
+                for (long offset = 0; offset < this.biomeColourBuffer.size; offset += chunkSize) {
+                    long bytes = Math.min(chunkSize, this.biomeColourBuffer.size - offset);
+                    MemoryUtil.memCopy(this.biomeColourBuffer.address + offset, stream.upload(modelColourBuffer, offset, bytes), bytes);
+                    stream.commit();
+                }
+            } else {
+                this.biomeColourBuffer.cpyTo(stream.upload(modelColourBuffer, 0, this.biomeColourBuffer.size));
+            }
 
             //TODO: optimize this to like a compute scatter update or something
             long ptr = this.modelBiomeIndexPairs.address;
             for (long offset = 0; offset < this.modelBiomeIndexPairs.size; offset += 8) {
+                if (oversized && !stream.canUpload(UploadStream.BASE_ALLOCATION_ALIGNEMENT)) stream.commit();
                 long v = MemoryUtil.memGetLong(ptr);ptr += 8;
-                MemoryUtil.memPutInt(UploadStream.INSTANCE.upload(modelBuffer, (MODEL_SIZE*(v&((1L<<32)-1)))+ 4*6 + 4, 4), (int) (v>>>32));
+                MemoryUtil.memPutInt(stream.upload(modelBuffer, (MODEL_SIZE*(v&((1L<<32)-1)))+ 4*6 + 4, 4), (int) (v>>>32));
             }
 
             this.biomeColourBuffer.free();
@@ -990,7 +1040,7 @@ public class ModelFactory {
     }
 
     private BiomeUploadResult buildBiomeUpload() {
-        if (this.modelsRequiringBiomeColours.isEmpty()) return null;
+        if (this.biomes.isEmpty() || this.modelsRequiringBiomeColours.isEmpty()) return null;
 
         var result = new BiomeUploadResult(this.biomes.size(), this.modelsRequiringBiomeColours.size());
 
@@ -1006,10 +1056,8 @@ public class ModelFactory {
             MemoryUtil.memPutLong(modelUpPtr, Integer.toUnsignedLong(entry.left())|(Integer.toUnsignedLong(biomeIndex)<<32));modelUpPtr+=8;
             long clrUploadPtr = result.biomeColourBuffer.address + biomeIndex * 4L;
             for (var biomeE : this.biomes) {
-                if (biomeE == null) {
-                    continue;//If null, ignore
-                }
-                MemoryUtil.memPutInt(clrUploadPtr, captureColourConstant(colourProvider, entry.right(), biomeE)|0xFF000000); clrUploadPtr += 4;
+                MemoryUtil.memPutInt(clrUploadPtr, this.captureBiomeColour(colourProvider, entry.right(), biomeE));
+                clrUploadPtr += 4;
             }
         }
 
@@ -1018,6 +1066,11 @@ public class ModelFactory {
 
     private static BlockColor getColourProvider(Block block) {
         return ModelAccess.colourProvider(block);
+    }
+
+    private int captureBiomeColour(BlockColor colourProvider, BlockState state, Biome biome) {
+        if (biome == null) biome = this.DEFAULT_BIOME;
+        return biome == null ? 0xFFFFFFFF : this.captureColourConstant(colourProvider, state, biome) | 0xFF000000;
     }
 
     //TODO: add a method to detect biome dependent colours (can do by detecting if getColor is ever called)
@@ -1072,7 +1125,10 @@ public class ModelFactory {
 
             @Override
             public float getShade(Direction direction, boolean bl) {
-                return Minecraft.getInstance().level.getShade(direction, bl);
+                if (directionShade != null) return directionShade[direction.ordinal() * 2 + (bl ? 1 : 0)];
+                var mc = Minecraft.getInstance();
+                var level = mc == null ? null : mc.level;
+                return level == null ? 1.0f : level.getShade(direction, bl);
             }
         };
         int c = colorProvider.getColor(state, getter, BlockPos.ZERO, 0);

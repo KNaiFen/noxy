@@ -5,7 +5,7 @@ import me.cortex.voxy.client.core.gl.Capabilities;
 import me.cortex.voxy.client.core.gl.GlBuffer;
 import me.cortex.voxy.client.core.gl.GlFence;
 import me.cortex.voxy.client.core.gl.GlPersistentMappedBuffer;
-import me.cortex.voxy.common.Logger;
+
 import me.cortex.voxy.common.util.AllocationArena;
 import me.cortex.voxy.common.util.MemoryBuffer;
 
@@ -29,7 +29,8 @@ public class UploadStream {
     private final GlPersistentMappedBuffer uploadBuffer;
 
     private final Deque<UploadFrame> frames = new ArrayDeque<>();
-    private final LongArrayList thisFrameAllocations = new LongArrayList();
+    private final LongArrayList uncommittedAllocations = new LongArrayList();
+    private LongArrayList committedAllocations = new LongArrayList();
     private final Deque<UploadData> uploadList = new ArrayDeque<>();
 
     private static final boolean USE_COHERENT = false;
@@ -65,10 +66,7 @@ public class UploadStream {
     public boolean canUpload(long bytes) {
         if (bytes == 0) return true;
         if (bytes > this.uploadBuffer.size()) throw new IllegalArgumentException("Upload transaction exceeds stream capacity: " + bytes);
-        long address = this.allocationArena.alloc((int) alignUp(bytes, BASE_ALLOCATION_ALIGNEMENT));
-        if (address == SIZE_LIMIT) return false;
-        this.allocationArena.free(address);
-        return true;
+        return this.allocationArena.canAlloc((int) alignUp(bytes, BASE_ALLOCATION_ALIGNEMENT));
     }
 
     public long capacity() { return this.uploadBuffer.size(); }
@@ -93,22 +91,18 @@ public class UploadStream {
                 glFlushMappedNamedBufferRange(this.uploadBuffer.id, this.caddr, this.offset);
             }
             this.caddr = this.allocationArena.alloc((int) size);//TODO: replace with allocFromLargest
-            if (this.caddr == SIZE_LIMIT) {
-                //Note! we dont commit here, we only try to flush existing memory copies, we dont commit
-                // since commit is an explicit op saying we are done any to push upload everything
-                //We dont commit since we dont want to invalidate existing upload pointers
-                Logger.error("Upload stream full, preemptively committing, this could cause bad things to happen");
-                int attempts = 10;
-                while (--attempts != 0 && this.caddr == SIZE_LIMIT) {
-                    glFinish();
-                    this.tick(false);
-                    this.caddr = this.allocationArena.alloc((int) size);
-                }
-                if (this.caddr == SIZE_LIMIT) {
-                    throw new IllegalStateException("Could not allocate memory segment big enough for upload even after force flush");
-                }
+            for (int attempts = 0; this.caddr == SIZE_LIMIT && attempts < 9; attempts++) {
+                if (this.frames.isEmpty() && this.committedAllocations.isEmpty()) break;
+                this.tick(false);
+                glFinish();
+                this.tick(false);
+                this.caddr = this.allocationArena.alloc(size);
             }
-            this.thisFrameAllocations.add(this.caddr);
+            if (this.caddr == SIZE_LIMIT) {
+                this.offset = 0;
+                throw new IllegalStateException("Upload stream has no space for " + size + " bytes");
+            }
+            this.uncommittedAllocations.add(this.caddr);
             this.offset = size;
             addr = this.caddr;
         } else {//Could expand the allocation so just update it
@@ -142,6 +136,8 @@ public class UploadStream {
         // open re-flushes old bytes and can expand an allocation after its fence.
         this.caddr = -1;
         this.offset = 0;
+        this.committedAllocations.addAll(this.uncommittedAllocations);
+        this.uncommittedAllocations.clear();
     }
 
     public void tick() {
@@ -152,9 +148,9 @@ public class UploadStream {
             this.commit();
         }
 
-        if (!this.thisFrameAllocations.isEmpty()) {
-            this.frames.add(new UploadFrame(new GlFence(), new LongArrayList(this.thisFrameAllocations)));
-            this.thisFrameAllocations.clear();
+        if (!this.committedAllocations.isEmpty()) {
+            this.frames.add(new UploadFrame(new GlFence(), this.committedAllocations));
+            this.committedAllocations = new LongArrayList();
         }
 
         while (!this.frames.isEmpty()) {

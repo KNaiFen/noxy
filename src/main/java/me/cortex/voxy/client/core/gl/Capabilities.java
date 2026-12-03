@@ -11,6 +11,7 @@ import org.lwjgl.system.MemoryUtil;
 import java.util.Locale;
 import java.util.Random;
 
+import static org.lwjgl.opengl.ARBSparseBuffer.GL_SPARSE_BUFFER_PAGE_SIZE_ARB;
 import static org.lwjgl.opengl.GL11.GL_NEAREST;
 import static org.lwjgl.opengl.GL11.GL_TEXTURE_2D;
 import static org.lwjgl.opengl.GL11.GL_TEXTURE_MAG_FILTER;
@@ -45,6 +46,7 @@ public class Capabilities {
     public final boolean isIntel;
     public final boolean subgroup;
     public final boolean sparseBuffer;
+    public final int sparseBufferPageSize;
     public final boolean isNvidia;
     public final boolean isAmd;
     public final boolean nvBarryCoords;
@@ -53,6 +55,8 @@ public class Capabilities {
     public Capabilities() {
         var cap = GL.getCapabilities();
         this.sparseBuffer = cap.GL_ARB_sparse_buffer;
+        int pageSize = this.sparseBuffer ? glGetInteger(GL_SPARSE_BUFFER_PAGE_SIZE_ARB) : 0;
+        this.sparseBufferPageSize = pageSize > 0 ? pageSize : 65536;
         this.compute = cap.glDispatchComputeIndirect != 0;
         this.indirectParameters = cap.glMultiDrawElementsIndirectCountARB != 0;
         this.repFragTest = cap.GL_NV_representative_fragment_test;

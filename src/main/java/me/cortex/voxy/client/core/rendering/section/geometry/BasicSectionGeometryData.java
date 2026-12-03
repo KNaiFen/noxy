@@ -77,20 +77,39 @@ public class BasicSectionGeometryData implements IGeometryData {
         Logger.info("Successfully allocated the geometry buffer in " + delta + "ms");
     }
 
-    private long sparseCommitment = 0;//Tracks the current range of the allocated sparse buffer
-    public void ensureAccessable(int maxElementAccess) {
-        long size = (Integer.toUnsignedLong(maxElementAccess)*8L+65535L)&~65535L;
-        //If we are a sparse buffer, ensure the memory upto the requested size is allocated
-        if (this.geometryBuffer.isSparse()) {
-            if (this.sparseCommitment < size) {//if we try to access memory outside the allocation range, allocate it
-                glBindBuffer(GL_ARRAY_BUFFER, this.geometryBuffer.id);
-                size += 65536L*1024;//increase size by 64mb to prevent driver allocation thrashing
-                glBufferPageCommitmentARB(GL_ARRAY_BUFFER, this.sparseCommitment, size-this.sparseCommitment, true);
-                glBindBuffer(GL_ARRAY_BUFFER, 0);
-                //Logger.info("Resizing sparse: " + this.sparseCommitment + ", " + (size-this.sparseCommitment));
-                this.sparseCommitment = size;
-            }
+    private long sparseCommitment;
+    private long lastSparseWarning = System.nanoTime() - 5_000_000_000L;
+
+    public boolean ensureAccessable(int maxElementAccess) {
+        long bytes = Integer.toUnsignedLong(maxElementAccess) * 8L;
+        long capacity = this.geometryBuffer.size();
+        if (bytes > capacity) return false;
+        if (!this.geometryBuffer.isSparse() || bytes <= this.sparseCommitment) return true;
+
+        long pageSize = Capabilities.INSTANCE.sparseBufferPageSize;
+        long required = Math.min((bytes + pageSize - 1) / pageSize * pageSize, capacity);
+        long headroom = (64L << 20) / pageSize * pageSize;
+        long target = Math.min(required + headroom, capacity);
+        while (glGetError() != GL_NO_ERROR) {}
+        glBindBuffer(GL_ARRAY_BUFFER, this.geometryBuffer.id);
+        glBufferPageCommitmentARB(GL_ARRAY_BUFFER, this.sparseCommitment, target - this.sparseCommitment, true);
+        int error = glGetError();
+        if (error != GL_NO_ERROR && target > required) {
+            target = required;
+            glBufferPageCommitmentARB(GL_ARRAY_BUFFER, this.sparseCommitment, target - this.sparseCommitment, true);
+            error = glGetError();
         }
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        if (error == GL_NO_ERROR) {
+            this.sparseCommitment = target;
+            return true;
+        }
+        long now = System.nanoTime();
+        if (now - this.lastSparseWarning >= 5_000_000_000L) {
+            Logger.warn("Failed to commit geometry buffer up to " + required + " bytes, GL error " + error);
+            this.lastSparseWarning = now;
+        }
+        return false;
     }
 
     public GlBuffer getGeometryBuffer() {
@@ -127,10 +146,12 @@ public class BasicSectionGeometryData implements IGeometryData {
             glFinish();
             gpuMemory = Capabilities.INSTANCE.getFreeDedicatedGpuMemory();
         }
-        if (this.geometryBuffer.isSparse()) {
+        long releasedCommitment = Math.min(this.sparseCommitment, this.geometryBuffer.size());
+        if (releasedCommitment > 0) {
             glBindBuffer(GL_ARRAY_BUFFER, this.geometryBuffer.id);
-            glBufferPageCommitmentARB(GL_ARRAY_BUFFER, 0, this.sparseCommitment, false);
+            glBufferPageCommitmentARB(GL_ARRAY_BUFFER, 0, releasedCommitment, false);
             glBindBuffer(GL_ARRAY_BUFFER, 0);
+            this.sparseCommitment = 0;
         }
 
         glFinish();
@@ -141,7 +162,7 @@ public class BasicSectionGeometryData implements IGeometryData {
             if (Capabilities.INSTANCE.canQueryGpuMemory) {
                 long releaseSize = (long) (this.geometryBuffer.size() * 0.75);//if gpu memory usage drops by 75% of the expected value assume we freed it
                 if (this.geometryBuffer.isSparse()) {//If we are using sparse buffers, use the commited size instead
-                    releaseSize = (long) (this.sparseCommitment * 0.75);
+                    releaseSize = (long) (releasedCommitment * 0.75);
                 }
                 if (Capabilities.INSTANCE.getFreeDedicatedGpuMemory() - gpuMemory <= releaseSize) {
                     Logger.info("Attempting to wait for gpu memory to release");

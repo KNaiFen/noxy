@@ -66,27 +66,32 @@ void addRequest(inout UnpackedNode node) {
     }
 }
 
-void enqueueChildren(in UnpackedNode node) {
-    if (childListIsEmpty(node)) {//Occures in a very rare case/instance so just handle it gracefully
-        return;
+bool enqueueChildren(in UnpackedNode node) {
+    if (childListIsEmpty(node)) {
+        return false;
     }
 
     uint children = getChildCount(node);
-    pushNodesInit(children);
+    if (!pushNodesInit(children)) {
+        return false;
+    }
     uint ptr = getChildPtr(node);
     for (int i = 0; i < children; i++) {
         pushNode(ptr+i);
     }
+    return true;
 }
 
 void enqueueSelfForRender(in UnpackedNode node) {
     //printf("render %d@[%d,%d,%d]", node.lodLevel, node.pos.x, node.pos.y, node.pos.z);
     if (renderQueueIndex < renderQueueMaxSize) {
-        lastRenderFrame[getId(node)] = frameId;
-        if (!isEmptyMesh(node)) {
+        if (isEmptyMesh(node)) {
+            lastRenderFrame[getId(node)] = frameId;
+        } else {
             uint renderIndex = atomicAdd(renderQueueIndex, 1);
             if (renderIndex < renderQueueMaxSize) {
                 renderQueue[renderIndex] = getMesh(node);
+                lastRenderFrame[getId(node)] = frameId;
 
                 #ifdef IS_DEBUG
                 debugRenderNodeQueue[atomicAdd(debugRenderNodeQueueIndex, 1)] = node.nodeId;
@@ -168,8 +173,9 @@ void traverse(in UnpackedNode node) {
             #endif
             shouldDecend())) {
             if (hasChildren(node)) {
-                //printf("A");
-                enqueueChildren(node);
+                if (!enqueueChildren(node) && hasMesh(node)) {
+                    enqueueSelfForRender(node);
+                }
             } else {
                 //printf("B");
                 addRequest(node);

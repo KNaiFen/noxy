@@ -16,6 +16,7 @@ import me.cortex.voxy.commonImpl.VoxyCommon;
 import org.lwjgl.system.MemoryUtil;
 
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 
 
 public class RenderDataFactory {
@@ -60,6 +61,8 @@ public class RenderDataFactory {
     private final MemoryBuffer quadBuffer = new MemoryBuffer(8*(8*(1<<16)));//6 faces + dual direction + translucents
     private final long quadBufferPtr = this.quadBuffer.address;
     private final int[] quadCounters = new int[8];
+    private static final AtomicLong LAST_QUAD_DROP_WARNING = new AtomicLong(System.nanoTime() - 5_000_000_000L);
+    private int droppedQuads;
     private final int[] layerExtraQuads = new int[6];
 
 
@@ -266,8 +269,11 @@ public class RenderDataFactory {
     }
 
     private void emitQuad(int buffer, long quad) {
+        if (this.quadCounters[buffer] >= 65535) {
+            this.droppedQuads++;
+            return;
+        }
         int index = this.quadCounters[buffer]++;
-        if (index >= 65535) throw new IllegalStateException("Section directional quad capacity exceeded");
         MemoryUtil.memPutLong(this.quadBufferPtr + ((long) buffer * 65536 + index) * 8, quad);
         this.quadCount++;
     }
@@ -2047,10 +2053,20 @@ public class RenderDataFactory {
 
     //section is already acquired and gets released by the parent
     public BuiltSection generateMesh(WorldSection section) {
+        this.droppedQuads = 0;
         var world=section.getWorldEngine();var coverage=world==null?null:world.getCoverage();
         if(coverage!=null)coverage.prepareMesh(section.key);
         long generation=coverage==null?0:coverage.meshGeneration(section.key);
-        var mesh=generateMesh0(section,coverage);mesh.stamp(coverage,generation);return mesh;
+        var mesh = this.generateMesh0(section, coverage);
+        mesh.stamp(coverage, generation);
+        if (this.droppedQuads > 0) {
+            long now = System.nanoTime();
+            long last = LAST_QUAD_DROP_WARNING.get();
+            if (now - last >= 5_000_000_000L && LAST_QUAD_DROP_WARNING.compareAndSet(last, now)) {
+                Logger.warn("Dropped " + this.droppedQuads + " quads in section " + WorldEngine.pprintPos(section.key));
+            }
+        }
+        return mesh;
     }
     private BuiltSection generateMesh0(WorldSection section, me.cortex.voxy.common.world.remote.CoverageStore coverage) {
         this.waterSection = section;

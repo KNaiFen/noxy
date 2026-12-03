@@ -11,6 +11,7 @@ import me.cortex.voxy.client.core.gl.shader.Shader;
 import me.cortex.voxy.client.core.gl.shader.ShaderLoader;
 import me.cortex.voxy.client.core.gl.shader.ShaderType;
 import me.cortex.voxy.client.core.model.ModelStore;
+import me.cortex.voxy.client.core.rendering.hierachical.HierarchicalOcclusionTraverser;
 import me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer;
 import me.cortex.voxy.client.core.rendering.section.geometry.BasicSectionGeometryData;
 import me.cortex.voxy.client.core.rendering.util.DownloadStream;
@@ -87,20 +88,29 @@ public class MDICSectionRenderer extends AbstractSectionRenderer<MDICViewport, B
     private final GlBuffer statisticsBuffer;
 
     private final AbstractRenderPipeline pipeline;
+
+    private static Shader.Builder<Shader> commandShader() {
+        return Shader.make()
+            .define("MAX_RENDER_SECTIONS", HierarchicalOcclusionTraverser.MAX_QUEUE_SIZE + "u")
+            .define("OPAQUE_DRAW_COUNT", OPAQUE_DRAW_COUNT + "u")
+            .define("TRANSLUCENT_DRAW_COUNT", TRANSLUCENT_DRAW_COUNT + "u")
+            .define("TEMPORAL_DRAW_COUNT", TEMPORAL_DRAW_COUNT + "u");
+    }
+
     public MDICSectionRenderer(AbstractRenderPipeline pipeline, ModelStore modelStore, BasicSectionGeometryData geometryData) {
         super(pipeline.properties, modelStore, geometryData);
         var rollback=new java.util.ArrayDeque<Runnable>();
         try {
-        this.prepShader=Shader.make().add(ShaderType.COMPUTE,"voxy:lod/gl46/prep.comp").compile();rollback.push(this.prepShader::free);
-        this.prefixSumShader=Shader.make().add(ShaderType.COMPUTE,Capabilities.INSTANCE.subgroup?"voxy:util/prefixsum/inital3.comp":"voxy:util/prefixsum/simple.comp").define("IO_BUFFER",0).compile();rollback.push(this.prefixSumShader::free);
-        this.translucentGenShader=Shader.make().add(ShaderType.COMPUTE,"voxy:lod/gl46/buildtranslucents.comp")
+        this.prepShader=commandShader().add(ShaderType.COMPUTE,"voxy:lod/gl46/prep.comp").compile();rollback.push(this.prepShader::free);
+        this.prefixSumShader=commandShader().add(ShaderType.COMPUTE,Capabilities.INSTANCE.subgroup?"voxy:util/prefixsum/inital3.comp":"voxy:util/prefixsum/simple.comp").define("IO_BUFFER",0).compile();rollback.push(this.prefixSumShader::free);
+        this.translucentGenShader=commandShader().add(ShaderType.COMPUTE,"voxy:lod/gl46/buildtranslucents.comp")
                 .define("TRANSLUCENT_WRITE_BASE",1024).define("TRANSLUCENT_DISTANCE_BUFFER_BINDING",5).define("TRANSLUCENT_OFFSET",TRANSLUCENT_OFFSET).compile();rollback.push(this.translucentGenShader::free);
         this.uniform=new GlBuffer(1024).zero();rollback.push(this.uniform::free);
         this.distanceCountBuffer=new GlBuffer(1024*4+TRANSLUCENT_DRAW_COUNT*4).zero();rollback.push(this.distanceCountBuffer::free);
         this.statisticsBuffer=new GlBuffer(1024).zero();rollback.push(this.statisticsBuffer::free);
         this.pipeline = pipeline;
         this.curvature=pipeline.worldCurvature();this.worldCurvatureEnabled=this.curvature.enabled();
-        this.commandGenShader = Shader.make()
+        this.commandGenShader = commandShader()
             .defineIf("CURVATURE_WORLD",this.worldCurvatureEnabled)
             .define("TRANSLUCENT_WRITE_BASE", 1024)
             .define("TEMPORAL_OFFSET", TEMPORAL_OFFSET)

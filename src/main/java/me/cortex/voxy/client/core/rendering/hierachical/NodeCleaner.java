@@ -50,6 +50,7 @@ public class NodeCleaner {
             .define("WORK_SIZE", SORTING_WORKER_SIZE)
             .define("ELEMS_PER_THREAD", WORK_PER_THREAD)
             .define("OUTPUT_SIZE", OUTPUT_COUNT)
+            .define("MAX_NODE_COUNT", nodeManager.maxNodeCount + "u")
             .define("VISIBILITY_BUFFER_BINDING", 1)
             .define("OUTPUT_BUFFER_BINDING", 2)
             .define("NODE_DATA_BINDING", 3)
@@ -117,7 +118,8 @@ public class NodeCleaner {
 
     public void tick(GlBuffer nodeDataBuffer) {
         this.visibilityId++;
-        if (this.shouldCleanGeometry()) {
+        int maxNodeId = this.nodeManager.getCurrentMaxNodeId();
+        if (maxNodeId >= 0 && this.shouldCleanGeometry()) {
             this.outputBuffer.fill(this.nodeManager.maxNodeCount - 2);//TODO: maybe dont set to zero??
 
             this.sorter.bind();
@@ -126,8 +128,8 @@ public class NodeCleaner {
             //TODO: choose whether this is in nodeSpace or section/geometryId space
             //
             glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-            //This should (IN THEORY naturally align its self to the pow2 max boarder, if not... well undefined behavior is ok right?)
-            glDispatchCompute((this.nodeManager.getCurrentMaxNodeId() + (SORTING_WORKER_SIZE*WORK_PER_THREAD) - 1) / (SORTING_WORKER_SIZE*WORK_PER_THREAD), 1, 1);
+            int nodesPerGroup = SORTING_WORKER_SIZE * WORK_PER_THREAD;
+            glDispatchCompute(maxNodeId / nodesPerGroup + 1, 1, 1);
 
             this.resultTransformer.bind();
             glBindBufferRange(GL_SHADER_STORAGE_BUFFER, 0, this.outputBuffer.id, 0, 4 * OUTPUT_COUNT);
@@ -147,14 +149,12 @@ public class NodeCleaner {
     }
 
     private boolean shouldCleanGeometry() {
-        if (false) {
-            //If used more than 75% of geometry buffer
-            long used = this.nodeManager.getUsedGeometryCapacity();
-            return 3 < ((double) used) / ((double) (this.nodeManager.getGeometryCapacity() - used));
-        } else {
-            long remaining = this.nodeManager.getGeometryCapacity() - this.nodeManager.getUsedGeometryCapacity();
-            return remaining < 256_000_000;//If less than 256 mb free memory
-        }
+        long remaining = this.nodeManager.getGeometryCapacity() - this.nodeManager.getUsedGeometryCapacity();
+        return remaining < 256_000_000L
+                || this.nodeManager.isGeometryAllocationBlocked()
+                || this.nodeManager.isNodeAllocationBlocked()
+                || this.nodeManager.getSectionCount() > this.nodeManager.getMaxSectionCount() * 7 / 8
+                || this.nodeManager.getNodeCount() > this.nodeManager.maxNodeCount * 7 / 8;
     }
 
     public void updateIds(IntOpenHashSet collection) {

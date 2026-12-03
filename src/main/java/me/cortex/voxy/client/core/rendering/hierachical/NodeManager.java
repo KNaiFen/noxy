@@ -250,7 +250,9 @@ public class NodeManager {
     }
 
     public void removeTopLevelNode(long pos) {
-        removeTopLevelNode0(pos);remote$collapse.removeIf(p->!activeSectionMap.containsKey(p));remote$rebuilding.keySet().removeIf((long p)->!activeSectionMap.containsKey(p));
+        removeTopLevelNode0(pos);
+        remote$collapse.removeIf(p -> !activeSectionMap.containsKey(p));
+        remote$rebuilding.keySet().removeIf((long p) -> !activeSectionMap.containsKey(p));
     }
     private void removeTopLevelNode0(long pos) {
         if (!this.topLevelNodes.remove(pos)) {
@@ -398,13 +400,30 @@ public class NodeManager {
     //==================================================================================================================
 
     public void processChildChange(long pos, byte childExistence) {
-        if(!remote$ready){
-            if(childExistence!=0)remote$collapse.remove(pos);
-            else {int id=activeSectionMap.get(pos);if(id!=-1&&(id&NODE_TYPE_MSK)==NODE_TYPE_INNER){
-                if(remote$collapse.add(pos)){if(RemoteLodDiagnostics.mesh())RemoteLodDiagnostics.log("CLIENT collapse_wait_parent node={}",pos);processRequest(pos);}return;
-            }}
-        }
         int nodeId = this.activeSectionMap.get(pos);
+        if (!remote$ready) {
+            if (childExistence != 0) {
+                remote$collapse.remove(pos);
+            } else if (nodeId != -1 && (nodeId & NODE_TYPE_MSK) == NODE_TYPE_INNER) {
+                if (remote$collapse.add(pos)) {
+                    if (RemoteLodDiagnostics.mesh()) RemoteLodDiagnostics.log("CLIENT collapse_wait_parent node={}", pos);
+                    int id = nodeId & NODE_ID_MSK;
+                    if (!this.nodeData.isNodeGeometryInFlight(id)) {
+                        if ((this.watcher.get(pos) & UPDATE_TYPE_BLOCK_BIT) != 0) {
+                            this.watcher.unwatch(pos, UPDATE_TYPE_BLOCK_BIT);
+                            this.watcher.watch(pos, UPDATE_TYPE_BLOCK_BIT);
+                            int geo = this.nodeData.getNodeGeometry(id);
+                            if (geo == NULL_GEOMETRY_ID || geo == EMPTY_GEOMETRY_ID) {
+                                this.nodeData.markNodeGeometryInFlight(id);
+                            }
+                        } else {
+                            this.processRequest(pos);
+                        }
+                    }
+                }
+                return;
+            }
+        }
         if (nodeId == -1) {
             Logger.warn("Got child change for pos " + WorldEngine.pprintPos(pos) + " but it was not in active map, ignoring!");
             return;
@@ -794,6 +813,8 @@ public class NodeManager {
             nodeId = this.activeSectionMap.get(pos);
         } else {
             nodeId = this.activeSectionMap.remove(pos);
+            remote$collapse.remove(pos);
+            remote$rebuilding.remove(pos);
         }
         if (nodeId == -1) {
             throw new IllegalStateException("Cannot remove pos that doesnt exist");
@@ -1550,6 +1571,14 @@ public class NodeManager {
 
     public void addDebug(List<String> debug) {
         debug.add("NC/IF: " + this.activeSectionMap.size() + "/" + (this.singleRequests.count() + this.childRequests.count()));
+    }
+
+    public boolean canAllocateNodes(int count) {
+        return this.nodeData.canAllocate(count);
+    }
+
+    public int getNodeCount() {
+        return this.nodeData.getNodeCount();
     }
 
     public int getCurrentMaxNodeId() {

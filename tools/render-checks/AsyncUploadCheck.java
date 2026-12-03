@@ -4,11 +4,13 @@ import me.cortex.voxy.client.core.gl.GlBuffer;
 import me.cortex.voxy.client.core.rendering.building.*;
 import me.cortex.voxy.client.core.rendering.hierachical.*;
 import me.cortex.voxy.client.core.rendering.section.geometry.BasicSectionGeometryData;
+import me.cortex.voxy.client.core.rendering.section.geometry.BasicAsyncGeometryManager;
 import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.common.thread.ServiceManager;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.common.world.WorldEngine;
 import me.cortex.voxy.common.util.MemoryBuffer;
+import me.cortex.voxy.common.util.HierarchicalBitSet;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryUtil;
@@ -97,6 +99,133 @@ public class AsyncUploadCheck {
         if(data[0]!=0x0101010101010101L*value)throw new AssertionError("Geometry/metadata transaction torn");
         return metadata[3];
     }
+    private static void fragmentedCapacity() {
+        var bits = new HierarchicalBitSet(4097);
+        for (int i = 0; i < 4097; i++) {
+            if (bits.allocateNext() != i) throw new AssertionError("Allocation " + i);
+        }
+        if (bits.allocateNext() != -1) throw new AssertionError("Bit set limit");
+        for (int i = 0; i < 4097; i += 2) bits.free(i);
+        if (bits.canAllocateConsecutive(8) || bits.allocateNextConsecutiveCounted(8) != -2
+                || bits.getCount() != 2048) throw new AssertionError("Fragmented runs");
+        for (int i = 59; i < 67; i += 2) bits.free(i);
+        if (!bits.canAllocateConsecutive(8) || bits.allocateNextConsecutiveCounted(8) != 58) {
+            throw new AssertionError("Cross-word run");
+        }
+        var exact = new HierarchicalBitSet(64);
+        if (exact.allocateNextConsecutiveCounted(64) != 0 || exact.allocateNext() != -1) {
+            throw new AssertionError("Exact 64-bit allocation");
+        }
+
+        var heap = new BasicAsyncGeometryManager(8, 4096);
+        var consumed = new AtomicInteger();
+        int[] ids = new int[4];
+        for (int i = 0; i < ids.length; i++) ids[i] = heap.uploadSection(mesh(i, i + 1, 1024, consumed));
+        heap.removeSection(ids[0]);
+        heap.removeSection(ids[2]);
+        var large = mesh(0, 5, 2048, consumed);
+        if (heap.canAllocate(large)) throw new AssertionError("Heap admitted a fragmented allocation");
+        heap.removeSection(ids[1]);
+        if (!heap.canAllocate(large) || heap.getSectionCount() != 1) throw new AssertionError("Heap failed to reuse coalesced space");
+        large.free();
+        heap.removeSection(ids[3]);
+        System.out.println("FRAGMENTATION_PASS exact, cross-word, fragmented bit set and heap");
+    }
+
+    private static void fullGeometryResumes() throws Exception {
+        var backing = new GlBuffer(2048);
+        var allowAccess = new java.util.concurrent.atomic.AtomicBoolean();
+        var geometry = new BasicSectionGeometryData(8, backing) {
+            @Override public boolean ensureAccessable(int maxElementAccess) {
+                return allowAccess.get() && super.ensureAccessable(maxElementAccess);
+            }
+        };
+        var services = new ServiceManager(i -> {});
+        var generation = new RenderGenerationService(null, null, services, false);
+        var nodes = new AsyncNodeManager(64, geometry, generation);
+        var added = new AtomicInteger();
+        nodes.setTLNAddRemoveCallbacks(i -> added.incrementAndGet(), i -> {});
+        var cleaner = new NodeCleaner(nodes);
+        var nodeBuffer = new GlBuffer(64L * 64);
+        var submit = AsyncNodeManager.class.getDeclaredMethod("submitGeometryResult", BuiltSection.class);
+        submit.setAccessible(true);
+        var consumed = new AtomicInteger();
+        long parent = WorldEngine.getWorldSectionId(1, 0, 0, 0);
+        long child = WorldEngine.getWorldSectionId(0, 0, 0, 0);
+        long pending = WorldEngine.getWorldSectionId(1, 1, 0, 0);
+        try {
+            var parentData = new MemoryBuffer(1024);
+            MemoryUtil.memSet(parentData.address, 11, 1024);
+            nodes.addTopLevel(parent);
+            nodes.addTopLevel(pending);
+            submit.invoke(nodes, new BuiltSection(parent, (byte) 1, 11, parentData, new int[8], null));
+            nodes.start();
+            awaitResult(nodes);
+            var publishedField = field(AsyncNodeManager.class, "results");
+            Object published = publishedField.get(nodes);
+            nodes.tick(nodeBuffer, cleaner);
+            if (publishedField.get(nodes) != published || added.get() != 0 || geometry.getSectionCount() != 0) {
+                throw new AssertionError("Geometry access failure consumed a published transaction");
+            }
+            long[] untouched = new long[1];
+            glGetNamedBufferSubData(backing.id, 0, untouched);
+            if (untouched[0] != 0) throw new AssertionError("Geometry was copied before admission");
+            allowAccess.set(true);
+            nodes.tick(nodeBuffer, cleaner);
+            verify(geometry, 11);
+            if (added.get() != 1) throw new AssertionError("Top-level delta did not resume with geometry");
+
+            var request = new MemoryBuffer(16).zero();
+            MemoryUtil.memPutInt(request.address, 1);
+            MemoryUtil.memPutInt(request.address + 8, (int) (parent >>> 32));
+            MemoryUtil.memPutInt(request.address + 12, (int) parent);
+            nodes.submitRequestBatch(request);
+            awaitResult(nodes);
+            nodes.tick(nodeBuffer, cleaner);
+            submit.invoke(nodes, mesh(child, 12, 1024, consumed));
+            awaitResult(nodes);
+            nodes.tick(nodeBuffer, cleaner);
+            if (geometry.getSectionCount() != 2 || nodes.getUsedGeometryCapacity() != 2048) {
+                throw new AssertionError("Fixture did not fill geometry");
+            }
+
+            submit.invoke(nodes, mesh(pending, 21, 1024, consumed));
+            long deadline = System.nanoTime() + 10_000_000_000L;
+            while (!nodes.isGeometryAllocationBlocked()) {
+                if (System.nanoTime() > deadline) throw new AssertionError("Geometry did not enter backoff");
+                Thread.sleep(1);
+            }
+            if (consumed.get() != 1) throw new AssertionError("Blocked mesh consumed");
+            // Same format as the GPU cleaner: a position and unused -1 entries.
+            var remove = new MemoryBuffer(256 * 8L);
+            MemoryUtil.memSet(remove.address, 0xff, remove.size);
+            MemoryUtil.memPutInt(remove.address, (int) (child >>> 32));
+            MemoryUtil.memPutInt(remove.address + 4, (int) child);
+            nodes.submitRemoveBatch(remove);
+            awaitResult(nodes);
+            nodes.tick(nodeBuffer, cleaner);
+            if (geometry.getSectionCount() != 1) throw new AssertionError("Cleanup did not make space");
+            awaitResult(nodes);
+            nodes.tick(nodeBuffer, cleaner);
+            long[] data = new long[1];
+            glGetNamedBufferSubData(backing.id, 1024, data);
+            if (geometry.getSectionCount() != 2 || consumed.get() != 2 || nodes.isGeometryAllocationBlocked()
+                    || data[0] != 0x1515151515151515L) throw new AssertionError("Queued geometry did not resume");
+        } finally {
+            nodes.stop();
+            generation.shutdown();
+            services.shutdown();
+            cleaner.free();
+            nodeBuffer.free();
+            geometry.free();
+            backing.free();
+        }
+        UploadStream.INSTANCE.tick();
+        glFinish();
+        UploadStream.INSTANCE.tick();
+        System.out.println("GEOMETRY_CAPACITY_PASS full heap preserves pending work until cleaner frees its slot");
+    }
+
     public static void main(String[] args)throws Exception {
         if(!GLFW.glfwInit())throw new AssertionError("GLFW");
         GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,GLFW.GLFW_FALSE);
@@ -123,6 +252,8 @@ public class AsyncUploadCheck {
         submit.invoke(nodes,mesh(1,consumed));awaitResult(nodes);nodes.tick(nodeBuffer,cleaner);int firstAddress=verify(geometry,1);
         UploadStream.INSTANCE.tick();glFinish();UploadStream.INSTANCE.tick();
         twoSections();
+        fragmentedCapacity();
+        fullGeometryResumes();
         // Retain all stream space without retiring its frame: admission must leave the
         // complete published transaction and old GPU generation untouched.
         UploadStream.INSTANCE.rawUploadAddress(64<<20);UploadStream.INSTANCE.commit();
