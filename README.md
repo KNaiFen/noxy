@@ -5,7 +5,9 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.35`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.35+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.35+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.36`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.36+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.36+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+
+`0.1.36` 重点修复渲染状态/计时冲突、光影采样边界及多 Mod 兼容容错：将 `LodShadowRenderer` GPU 计时改用 8 个 `GL_TIMESTAMP` 查询以彻底避免与外层 `GL_TIME_ELAPSED` 冲突，精确阴影改用 `GlStateGuard` 恢复 FBO/剪裁/模板/剔除状态并在曲率扩展投影后对齐 texel；修复外部采样器泄漏与未映射单元误绑定，为远景对象法线矩阵及深度回退纹理/空视口/SSAO 补齐边界与退化防护；加固 Iris/Sable/Super Resolution/Serene Seasons 可选桥接、生命周期状态恢复与离线回归门禁；并修复 Forge 1.20.1 启动 `Serialization` 包扫描空指针及异步打开 `CoverageStore` 的上下文类加载器报错。建议配套 Voxy Distant `0.2.70` 与 Photon-Noxy `0.4.47`。
 
 `0.1.35` 全面修复高速跑图、高视距与低显存负载下的崩溃及并发隐患：为遍历与间接绘制计算着色器补齐队列/命令容量护栏；修复 `NodeCleaner`（`sort_visibility.comp`）越界与位掩码并将小容量几何缓冲清理余量改为按容量比例封顶；按真实驱动稀疏页对齐几何缓冲并加安全提交回退；补齐节点/几何分配上界校验、满载退避、原生内存空指针防护与 `UploadStream` 提交隔离/单事务预算；加固 RocksDB 关闭顺序与 LZ4/Zstd 损坏记录自愈、多生物群系并发与颜色表动态扩容、子更新去重与覆盖索引单遍淘汰、节点塌缩与建网异常自愈，以及 `WorldEngine` 空闲回收竞态；建议配套 Voxy Distant `0.2.68`。
 
