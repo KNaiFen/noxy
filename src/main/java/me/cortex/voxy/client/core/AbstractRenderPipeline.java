@@ -1,5 +1,6 @@
 package me.cortex.voxy.client.core;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import me.cortex.voxy.client.RenderStatistics;
 import me.cortex.voxy.client.TimingStatistics;
 import me.cortex.voxy.client.VoxyClient;
@@ -15,6 +16,7 @@ import me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRende
 import me.cortex.voxy.client.core.rendering.util.DepthFramebuffer;
 import me.cortex.voxy.client.core.rendering.util.DownloadStream;
 import me.cortex.voxy.client.core.util.GPUTiming;
+import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.util.TrackedObject;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL30;
@@ -61,6 +63,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
 
     protected AbstractSectionRenderer<?,?> sectionRenderer;
     private DistantObjectRenderer objectRenderer;
+    private boolean objectsDisabled;
     private float objectSourceU, objectSourceV;
 
     private final FullscreenBlit depthStencilSetup;
@@ -360,12 +363,25 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
 
     /** Lazily allocated; consumers must reacquire after renderer/resource reload. */
     public DistantObjectRenderer getObjectRenderer() {
-        if (!this.supportsObjects()) throw new IllegalStateException("Shader pack has no Noxy object material patch");
-        if (this.objectRenderer == null) this.objectRenderer = new DistantObjectRenderer(this);
+        if (!this.supportsObjects()) throw new IllegalStateException("Noxy object rendering is unavailable");
         return this.objectRenderer;
     }
 
-    public boolean supportsObjects() { return true; }
+    protected boolean canSupportObjects() { return true; }
+
+    public final boolean supportsObjects() {
+        if (this.objectsDisabled || !this.canSupportObjects()) return false;
+        if (this.objectRenderer != null) return true;
+        RenderSystem.assertOnRenderThread();
+        try {
+            this.objectRenderer = new DistantObjectRenderer(this);
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            this.objectsDisabled = true;
+            Logger.warn("Disabling distant objects for this render pipeline", failure);
+            return false;
+        }
+    }
     public String patchObjectShader(String input) { return null; }
     public int blockMaterialId(net.minecraft.world.level.block.state.BlockState state) { return 0; }
     protected boolean hasObjectInstances() { return this.objectRenderer != null && this.objectRenderer.hasInstances(); }

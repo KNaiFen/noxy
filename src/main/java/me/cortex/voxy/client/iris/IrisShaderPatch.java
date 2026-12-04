@@ -274,13 +274,14 @@ public class IrisShaderPatch {
     public boolean supportsBeaconCore(){return this.patchData.beaconCore;}
 
     public float[] getRenderScale() {
-        if (this.patchData.renderScale == null || this.patchData.renderScale.length==0) {
-            return new float[]{1,1};
-        }
-        if (this.patchData.renderScale.length == 1) {
-            return new float[]{this.patchData.renderScale[0],this.patchData.renderScale[0]};
-        }
-        return new float[]{Math.max(0.01f,this.patchData.renderScale[0]),Math.max(0.01f,this.patchData.renderScale[1])};
+        var scale = this.patchData.renderScale;
+        if (scale == null || scale.length == 0) return new float[]{1f, 1f};
+        float x = normalizeRenderScale(scale[0]);
+        return new float[]{x, scale.length == 1 ? x : normalizeRenderScale(scale[1])};
+    }
+
+    private static float normalizeRenderScale(float value) {
+        return Float.isFinite(value) ? Math.max(0.01f, value) : 1.0f;
     }
 
     public boolean deferedTranslucentRendering() {

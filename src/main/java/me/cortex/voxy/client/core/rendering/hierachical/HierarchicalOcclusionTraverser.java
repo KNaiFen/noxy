@@ -370,27 +370,15 @@ public class HierarchicalOcclusionTraverser {
     }
 
     private void forwardDownloadResult(long ptr, long size) {
-        int count = MemoryUtil.memGetInt(ptr);ptr += 8;//its 8 since we need to skip the second value (which is empty)
+        int count = MemoryUtil.memGetInt(ptr);
         if (count < 0 || count > 50000) {
             Logger.error(new IllegalStateException("Count unexpected extreme value: " + count + " things may get weird"));
             return;
         }
-        if (count > (this.requestBuffer.size()>>3)-1) {
-            //This should not break the synchonization between gpu and cpu as in the traversal shader is
-            // `if (atomRes < REQUEST_QUEUE_SIZE) {` which forcefully clamps to the request size
-
-            //Logger.warn("Count over max buffer size, clamping, got count: " + count + ".");
-
-            count = (int) ((this.requestBuffer.size()>>3)-1);
-
-            //Write back the clamped count
-            MemoryUtil.memPutInt(ptr-8, count);
-        }
-        //if (count > REQUEST_QUEUE_SIZE) {
-        //    Logger.warn("Count larger than 'maxRequestCount', overflow captured. Overflowed by " + (count-REQUEST_QUEUE_SIZE));
-        //}
+        // The shader may count more requests than fit in the buffer.
+        count = (int) Math.min(count, (size - 8) / 8);
         if (count != 0) {
-            this.nodeManager.submitRequestBatch(new MemoryBuffer(count*8L+8).cpyFrom(ptr-8));// the -8 is because we incremented it by 8
+            this.nodeManager.submitRequestBatch(count, new MemoryBuffer(count * 8L).cpyFrom(ptr + 8));
         }
     }
 

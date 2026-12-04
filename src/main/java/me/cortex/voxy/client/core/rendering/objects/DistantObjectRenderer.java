@@ -19,6 +19,7 @@ import org.joml.Vector4fc;
 import org.lwjgl.system.MemoryStack;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
@@ -51,8 +52,8 @@ public final class DistantObjectRenderer extends TrackedObject {
     private final Shader shader;
     private final FullscreenBlit merge;
     private final FullscreenBlit sourceBridge;
-    private final DepthFramebuffer objects = new DepthFramebuffer(GL_DEPTH_COMPONENT32F);
-    private final GlTexture white = new GlTexture().store(GL_RGBA8, 1, 1, 1);
+    private final DepthFramebuffer objects;
+    private final GlTexture white;
     private final int depthSampler;
     private final ArrayList<Instance> visible = new ArrayList<>();
     private List<Instance> instances = List.of();
@@ -116,33 +117,53 @@ public final class DistantObjectRenderer extends TrackedObject {
         this.properties = properties;
         this.motionLocation = colourOutputs;
         this.motionEnabled = motionEnabled;
-        if (motionEnabled && colourOutputs >= Math.min(glGetInteger(GL_MAX_DRAW_BUFFERS), glGetInteger(GL_MAX_COLOR_ATTACHMENTS)))
-            throw new IllegalArgumentException("Object motion requires one free colour output");
-        String vertex = ShaderLoader.parse("voxy:objects/object.vert");
-        if (taa != null) vertex += "\n" + taa;
-        this.shader = Shader.make().apply(properties::apply)
-                .define("OBJECT_MOTION_LOCATION", colourOutputs)
-                .defineIf("OBJECT_MOTION", motionEnabled)
-                .defineIf("OBJECT_CURVATURE", this.worldCurvatureEnabled)
-                .defineIf("OBJECT_TAA", taa != null).defineIf("OBJECT_PATCH", patchedFragment != null)
-                .addSource(ShaderType.VERTEX, vertex)
-                .addSource(ShaderType.FRAGMENT, patchedFragment == null
-                        ? ShaderLoader.parse("voxy:objects/object.frag") : patchedFragment).compile();
-        this.merge = new FullscreenBlit(properties, "voxy:objects/merge_depth.frag");
-        String sourceDepthFragment = ShaderLoader.parse("voxy:objects/source_depth.frag") + (taa == null ? "" : "\n" + taa);
-        this.sourceBridge = new FullscreenBlit(properties, "voxy:objects/source_depth.frag",
-                b -> b.defineIf("OBJECT_TAA", taa != null).addSource(ShaderType.FRAGMENT, sourceDepthFragment));
-        this.depthSampler = glCreateSamplers();
-        glSamplerParameteri(this.depthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glSamplerParameteri(this.depthSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glSamplerParameteri(this.depthSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glSamplerParameteri(this.depthSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        try (var stack = MemoryStack.stackPush()) {
-            glClearTexImage(this.white.id, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                    stack.bytes((byte)255, (byte)255, (byte)255, (byte)255));
+        var rollback = new ArrayDeque<Runnable>();
+        rollback.push(super::free0);
+        try {
+            if (motionEnabled && colourOutputs >= Math.min(glGetInteger(GL_MAX_DRAW_BUFFERS), glGetInteger(GL_MAX_COLOR_ATTACHMENTS)))
+                throw new IllegalArgumentException("Object motion requires one free colour output");
+            this.objects = new DepthFramebuffer(GL_DEPTH_COMPONENT32F);
+            rollback.push(this.objects::free);
+            this.white = new GlTexture();
+            rollback.push(this.white::free);
+            this.white.store(GL_RGBA8, 1, 1, 1);
+
+            String vertex = ShaderLoader.parse("voxy:objects/object.vert");
+            if (taa != null) vertex += "\n" + taa;
+            this.shader = Shader.make().apply(properties::apply)
+                    .define("OBJECT_MOTION_LOCATION", colourOutputs)
+                    .defineIf("OBJECT_MOTION", motionEnabled)
+                    .defineIf("OBJECT_CURVATURE", this.worldCurvatureEnabled)
+                    .defineIf("OBJECT_TAA", taa != null).defineIf("OBJECT_PATCH", patchedFragment != null)
+                    .addSource(ShaderType.VERTEX, vertex)
+                    .addSource(ShaderType.FRAGMENT, patchedFragment == null
+                            ? ShaderLoader.parse("voxy:objects/object.frag") : patchedFragment).compile();
+            rollback.push(this.shader::free);
+            this.merge = new FullscreenBlit(properties, "voxy:objects/merge_depth.frag");
+            rollback.push(this.merge::delete);
+            String sourceDepthFragment = ShaderLoader.parse("voxy:objects/source_depth.frag") + (taa == null ? "" : "\n" + taa);
+            this.sourceBridge = new FullscreenBlit(properties, "voxy:objects/source_depth.frag",
+                    b -> b.defineIf("OBJECT_TAA", taa != null).addSource(ShaderType.FRAGMENT, sourceDepthFragment));
+            rollback.push(this.sourceBridge::delete);
+            this.depthSampler = glCreateSamplers();
+            rollback.push(() -> glDeleteSamplers(this.depthSampler));
+            glSamplerParameteri(this.depthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glSamplerParameteri(this.depthSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glSamplerParameteri(this.depthSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glSamplerParameteri(this.depthSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            try (var stack = MemoryStack.stackPush()) {
+                glClearTexImage(this.white.id, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                        stack.bytes((byte)255, (byte)255, (byte)255, (byte)255));
+            }
+            glTextureParameteri(this.white.id, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTextureParameteri(this.white.id, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        } catch (RuntimeException | Error failure) {
+            while (!rollback.isEmpty()) {
+                try {rollback.pop().run();}
+                catch (RuntimeException | Error cleanup) {if (cleanup != failure) failure.addSuppressed(cleanup);}
+            }
+            throw failure;
         }
-        glTextureParameteri(this.white.id, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTextureParameteri(this.white.id, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
 
     /** Called only on the client/render thread; the scene owns instance snapshots and resource lifetime. */

@@ -17,9 +17,11 @@ public final class RemoteLodWorld {
                 state.meshBegin(section.x,section.z,section.y,section.y+1);
                 try{
                     var batch=new Batch(world);
-                    writeLevels(world,section,0,batch);
-                    state.markFull(section.x,section.y,section.z,true);
-                    batch.finish();
+                    try{
+                        writeLevels(world,section,0,batch);
+                        state.markFull(section.x,section.y,section.z,true);
+                        batch.finish();
+                    }finally{batch.abort();}
                 }finally{state.meshEnd(world,section.x,section.z,section.y,section.y+1);}
                 return;
             }
@@ -51,12 +53,14 @@ public final class RemoteLodWorld {
                 }
                 if(identical)return;
             }
+            state.beginWrite(section.x,section.z,section.y,section.y+1);
             state.meshBegin(section.x,section.z,section.y,section.y+1);
             try{
-                state.beginWrite(section.x,section.z,section.y,section.y+1);
                 var batch=new Batch(world);
-                insertSparse(world,section,0,version,false,batch);
-                batch.finish();
+                try{
+                    insertSparse(world,section,0,version,false,batch);
+                    batch.finish();
+                }finally{batch.abort();}
             }
             finally{state.meshEnd(world,section.x,section.z,section.y,section.y+1);}
         }
@@ -81,10 +85,17 @@ public final class RemoteLodWorld {
     public static void insertSparse(WorldEngine world,VoxelizedSection source,int minimum,long version,boolean air,Batch batch) {
         var state=world.getCoverage();
         if(!state.accepts(source.x,source.y,source.z,version,minimum))return;
-        writeLevels(world,source,minimum,batch);
-        state.received(source.x,source.y,source.z,version,minimum,air);
+        try{
+            writeLevels(world,source,minimum,batch);
+            state.received(source.x,source.y,source.z,version,minimum,air);
+        }catch(RuntimeException | Error failure){
+            // A caller may try to publish the shared batch after this call fails.
+            batch.abort();
+            throw failure;
+        }
     }
     private static void writeLevels(WorldEngine world,VoxelizedSection source,int minimum,Batch batch){
+        batch.touchedPages.add(CoverageStore.pageKey(source.x,source.y,source.z));
         for(int level=minimum;level<=4;level++){
             var target=world.acquire(level,source.x>>(level+1),source.y>>(level+1),source.z>>(level+1));
             try{
@@ -109,6 +120,7 @@ public final class RemoteLodWorld {
         private static final int MAX_PENDING=64;
         private final WorldEngine world;
         private final java.util.Map<Long,Node> pending=new java.util.HashMap<>();
+        private final java.util.Set<Long> touchedPages=new java.util.HashSet<>();
         public Batch(WorldEngine world){this.world=world;}
         private void add(WorldSection section,int neighbors,int children,boolean save){
             var node=pending.get(section.key);
@@ -137,7 +149,18 @@ public final class RemoteLodWorld {
                 try{
                     publish();
                     for(var node:pending.values())world.saveSection(node.section,true,false);
-                }finally{for(var node:pending.values())node.section.release();pending.clear();}
+                    touchedPages.clear();
+                }finally{abort();}
+            }
+        }
+        /** Release batch-owned references without publishing incomplete writes. */
+        public void abort(){
+            var coverage=world.getCoverage();
+            synchronized(coverage){
+                for(long id:touchedPages)coverage.unconfirmed(id);
+                touchedPages.clear();
+                for(var node:pending.values())node.section.release();
+                pending.clear();
             }
         }
         private static final class Node {

@@ -328,18 +328,16 @@ public class AsyncNodeManager {
             if (job == null)
                 break;
             workDone++;
-            long ptr = job.address;
-            int count = MemoryUtil.memGetInt(ptr);
-            ptr += 8;//Its 8 to keep alignment
-            if (job.size < count * 8L + 8) {
-                throw new IllegalStateException();
+            try {
+                long ptr = job.data.address;
+                for (int i = 0; i < job.count; i++, ptr += 8) {
+                    long pos = ((long) MemoryUtil.memGetInt(ptr) << 32)
+                            | Integer.toUnsignedLong(MemoryUtil.memGetInt(ptr + 4));
+                    this.manager.processRequest(pos);
+                }
+            } finally {
+                job.data.free();
             }
-            for (int i = 0; i < count; i++) {
-                long pos = ((long) MemoryUtil.memGetInt(ptr)) << 32; ptr += 4;
-                pos |= Integer.toUnsignedLong(MemoryUtil.memGetInt(ptr)); ptr += 4;
-                this.manager.processRequest(pos);
-            }
-            job.free();
         }
 
 
@@ -604,7 +602,8 @@ public class AsyncNodeManager {
     //Incoming events
 
     //TODO: add atomic counters for each event type probably
-    private final ConcurrentLinkedDeque<MemoryBuffer> requestBatchQueue = new ConcurrentLinkedDeque<>();
+    private record RequestBatch(int count, MemoryBuffer data) {}
+    private final ConcurrentLinkedDeque<RequestBatch> requestBatchQueue = new ConcurrentLinkedDeque<>();
     private final ArrayDeque<WorldSection> childUpdateQueue = new ArrayDeque<>();
     private final LongOpenHashSet pendingChildUpdateKeys = new LongOpenHashSet();
     private final ConcurrentLinkedDeque<BuiltSection> geometryUpdateQueue = new ConcurrentLinkedDeque<>();
@@ -629,9 +628,16 @@ public class AsyncNodeManager {
         }
     }
 
-    public void submitRequestBatch(MemoryBuffer batch) {//Only called from render thread
-        this.requestBatchQueue.add(batch);
-        this.addWork();
+    void submitRequestBatch(int count, MemoryBuffer data) {//Only called from render thread
+        synchronized (this.submissionLock) {
+            if (!this.running) {
+                data.free();
+                if (this.uncaughtException != null) throw new RuntimeException(this.uncaughtException);
+                return;
+            }
+            this.requestBatchQueue.add(new RequestBatch(count, data));
+            this.addWork();
+        }
     }
 
     private void submitChildChange(WorldSection section) {
@@ -722,7 +728,7 @@ public class AsyncNodeManager {
         while (true) {
             var buffer = this.requestBatchQueue.poll();
             if (buffer == null) break;
-            buffer.free();
+            buffer.data.free();
         }
 
         while (true) {

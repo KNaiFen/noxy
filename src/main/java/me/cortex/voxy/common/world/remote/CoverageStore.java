@@ -12,36 +12,82 @@ public final class CoverageStore {
     // Low three bits describe stored geometry; pending refresh is separate from renderability.
     private static final int STALE_MISSING=5|8;
     private static final int REFRESH_PENDING=16;
-    private final Path path;
+    private final DatabaseHandle handle;
     private final CompletableFuture<CoverageDatabase> database;
     private static final Map<Path,DatabaseHandle> databases=new HashMap<>();
-    private static final class DatabaseHandle {
-        final CompletableFuture<CoverageDatabase> database;int references=1;
+    // The legacy path API keeps its own lease until all of its callers release it.
+    private static final Map<Path,DatabaseHandle> pathHandles=new HashMap<>();
+    private static final class DatabaseHandle implements AutoCloseable {
+        final Path path;
+        final CompletableFuture<CoverageDatabase> database;
+        int references, pathReferences;
+        CompletableFuture<Void> closing;
         DatabaseHandle(Path path){
+            this.path=path;
             ClassLoader loader=CoverageStore.class.getClassLoader();
             database=CompletableFuture.supplyAsync(()->{
                 Thread current=Thread.currentThread();
                 ClassLoader previous=current.getContextClassLoader();
                 current.setContextClassLoader(loader);
+                CoverageDatabase db=null;
                 try {
-                    var db=new CoverageDatabase(path,8L<<20);
+                    db=new CoverageDatabase(path,8L<<20);
                     migrate(path.resolveSibling(path.getFileName().toString().replaceFirst("\\.rocksdb$","")),db);
                     migrateWaterSummary(db);
                     return db;
+                } catch (RuntimeException | Error failure) {
+                    if(db!=null)try{db.close();}catch(RuntimeException | Error cleanup){if(cleanup!=failure)failure.addSuppressed(cleanup);}
+                    synchronized(CoverageStore.class){databases.remove(path,this);}
+                    throw failure;
                 } finally {
                     current.setContextClassLoader(previous);
                 }
             });
         }
+        @Override public void close(){
+            synchronized(CoverageStore.class){
+                if(--references!=0)return;
+                closing=new CompletableFuture<>();
+            }
+            try{
+                // Failed opens have already rolled back. Wait outside the map lock.
+                var db=database.handle((opened,failure)->opened).join();
+                if(db!=null)db.close();
+            }finally{
+                synchronized(CoverageStore.class){databases.remove(path,this);}
+                closing.complete(null);
+            }
+        }
     }
-    public static synchronized CompletableFuture<CoverageDatabase> openDatabase(Path path){
-        path=path.toAbsolutePath().normalize();var handle=databases.get(path);
-        if(handle==null){handle=new DatabaseHandle(path);databases.put(path,handle);}else handle.references++;
-        return handle.database;
+    private static DatabaseHandle acquireDatabase(Path path,boolean byPath){
+        path=path.toAbsolutePath().normalize();
+        while(true){
+            CompletableFuture<Void> closing;
+            synchronized(CoverageStore.class){
+                var handle=byPath?pathHandles.get(path):null;
+                if(handle==null)handle=databases.get(path);
+                if(handle==null){handle=new DatabaseHandle(path);databases.put(path,handle);}
+                closing=handle.closing;
+                if(closing==null){
+                    handle.references++;
+                    if(byPath){pathHandles.put(path,handle);handle.pathReferences++;}
+                    return handle;
+                }
+            }
+            closing.join();
+        }
     }
-    public static synchronized void closeDatabase(Path path){
-        path=path.toAbsolutePath().normalize();var handle=databases.get(path);
-        if(--handle.references==0){databases.remove(path);handle.database.join().close();}
+    public static CompletableFuture<CoverageDatabase> openDatabase(Path path){
+        return acquireDatabase(path,true).database;
+    }
+    public static void closeDatabase(Path path){
+        path=path.toAbsolutePath().normalize();
+        DatabaseHandle handle;
+        synchronized(CoverageStore.class){
+            handle=Objects.requireNonNull(pathHandles.get(path),"No coverage database lease for "+path);
+            if(--handle.pathReferences==0)pathHandles.remove(path);
+        }
+        handle.close();
     }
     private volatile it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Page> pages = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
     private final LinkedHashMap<Long, Page> lru = new LinkedHashMap<>(16,.75f,true);
@@ -101,6 +147,7 @@ public final class CoverageStore {
     private final Map<me.cortex.voxy.common.world.WorldSection,Integer> deferredUpdates=new LinkedHashMap<>();
     private volatile long revision;
     private volatile boolean remote;
+    private volatile boolean hasRemoteCoverage;
     private int minY=-4,maxY=20,maxPages=192;
     private volatile int centerX,centerZ,radius=-1;
     public record Usage(int pages,int limit) {}
@@ -113,6 +160,7 @@ public final class CoverageStore {
         final AtomicIntegerArray[] coarse=new AtomicIntegerArray[4];
         volatile boolean restricted;
         volatile boolean unsafe;
+        volatile boolean failedWrite;
         volatile long explorationRevision;
         final java.util.concurrent.atomic.AtomicLongArray meshes=new java.util.concurrent.atomic.AtomicLongArray(4681);
         // L0 writes always touch a boundary. Coarser nodes keep independent face generations.
@@ -124,17 +172,19 @@ public final class CoverageStore {
     }
     private record RenderMask(long generation,byte children){}
     public CoverageStore(Path path) {
-        this.path=path;
-        database=openDatabase(path.resolveSibling(path.getFileName()+".rocksdb"));
+        handle=acquireDatabase(path.resolveSibling(path.getFileName()+".rocksdb"),false);
+        database=handle.database;
     }
     public synchronized void height(int min,int max){if(minY!=min||maxY!=max){directories.clear();for(var p:lru.values())p.directory=null;}minY=min;maxY=max;}
-    public synchronized void remote(int min,int max,int memoryMiB){height(min,max);maxPages=Math.max(8,(int)(memoryMiB*1048576L/430000));remote=true;trimTo(maxPages);}
+    public synchronized void remote(int min,int max,int memoryMiB){height(min,max);maxPages=Math.max(8,(int)(memoryMiB*1048576L/430000));hasRemoteCoverage=true;remote=true;trimTo(maxPages);}
+    public synchronized void local(){remote=false;radius=-1;pressure=false;}
     public synchronized void active(int x,int z,int r){centerX=x;centerZ=z;radius=r;}
     public synchronized Usage usage(){return new Usage(lru.size(),maxPages);}
     public boolean pressure(){return pressure;}
     public synchronized boolean overBudget(){return lru.size()>maxPages;}
     public synchronized int stepDown(int requested,int x,int z){
         pressure=false;
+        if(radius<0)return limitRadius(requested,x,z);
         return Math.min(limitRadius(requested,x,z),Math.max(0,radius-32));
     }
     /** Reserve a few pages for mesh work at the edge and writes awaiting a checkpoint. */
@@ -225,7 +275,7 @@ public final class CoverageStore {
     public static long node(int l,int x,int y,int z){return ((long)l<<60)|((long)(y&255)<<52)|((long)(z&0xffffff)<<28)|((long)(x&0xffffff)<<4);}
     public static long group(int x,int y,int z){return node(1,x>>2,y>>2,z>>2);}
     public static long bit(int x,int y,int z){return 1L<<((x&3)|((z&3)<<2)|((y&3)<<4));}
-    private static long pageKey(int x,int y,int z){return node(4,x>>5,y>>5,z>>5);}
+    static long pageKey(int x,int y,int z){return node(4,x>>5,y>>5,z>>5);}
     private static int index(int x,int y,int z){return (x&31)|((z&31)<<5)|((y&31)<<10);}
     private static int nx(long k){return (int)((k<<36)>>40);}
     private static int ny(long k){return (int)((k<<4)>>56);}
@@ -325,14 +375,21 @@ public final class CoverageStore {
     public boolean canSplit(long k) {
         int l=(int)(k>>>60);if(l==0)return false;
         int x=nx(k)<<(l+1),y=ny(k)<<(l+1),z=nz(k)<<(l+1);Page p=pages.get(pageKey(x,y,z));
-        if(p==null)return !remote;if(!remote&&!p.restricted)return true;
+        if(p==null){
+            if(remote)return false;
+            if(!hasRemoteCoverage)return true;
+            synchronized(this){p=page(x,y,z,true);}
+            if(p==null)return false;
+        }
+        if(p.failedWrite)return false;
+        if(!remote&&!p.restricted)return true;
         return p.blockers[l-1].get(counter(x,y,z,l))==0;
     }
     /** A stale Voxy snapshot blocks only until its cached child sections are proven to exist. */
     public boolean blockedOnlyByStale(long k){
         int l=(int)(k>>>60);if(l==0)return false;
         int x=nx(k)<<(l+1),y=ny(k)<<(l+1),z=nz(k)<<(l+1);Page p=pages.get(pageKey(x,y,z));
-        if(p==null||p.unsafe)return false;
+        if(p==null||p.unsafe||p.failedWrite)return false;
         int c=counter(x,y,z,l),blocked=p.blockers[l-1].get(c);
         return blocked>0&&p.coarse[l-1].get(c)==0;
     }
@@ -381,9 +438,29 @@ public final class CoverageStore {
         }finally{meshEnd(x,z,min,max);}
     }
     public synchronized void beginWrite(int x,int z,int min,int max){
+        if(min>=max)return;
         var batch=new HashMap<byte[],byte[]>();
-        for(int y=min;y<max;y++){page(x,y,z).writeRevision++;long id=pageKey(x,y,z);changedPages.add(id);if(unsafePages.add(id))batch.put(guard(id),new byte[]{1});}
-        if(!batch.isEmpty()){database.join().batch(batch);database.join().sync();}
+        var pinned=new ArrayList<Long>();
+        var guarded=new ArrayList<Long>();
+        var involved=new ArrayList<Page>();
+        try {
+            for(int py=min>>5;py<=((max-1)>>5);py++){
+                int y=py<<5;long id=pageKey(x,y,z);
+                involved.add(page(x,y,z));
+                if(changedPages.add(id))pinned.add(id);
+                if(!unsafePages.contains(id)){guarded.add(id);batch.put(guard(id),new byte[]{1});}
+            }
+            if(!batch.isEmpty()){var db=database.join();db.batch(batch);db.sync();}
+        }catch(RuntimeException | Error failure){
+            changedPages.removeAll(pinned);
+            throw failure;
+        }
+        unsafePages.addAll(guarded);
+        for(var p:involved)p.writeRevision++;
+    }
+    synchronized void unconfirmed(long id){
+        // A save callback can confirm its own node, but cannot confirm the rest of an aborted mip chain.
+        if(changedPages.contains(id))lru.get(id).failedWrite=true;
     }
     public synchronized void received(int x,int y,int z,long version,int level,boolean air){Page p=page(x,y,z);set(p,x,y,z,level|(air?32:0),version);p.restricted=true;}
     public synchronized void awaitingSave(long node){int l=(int)(node>>>60);long id=pageKey(nx(node)<<(l+1),ny(node)<<(l+1),nz(node)<<(l+1));pendingSaves.computeIfAbsent(id,k->new HashSet<>()).add(node);}
@@ -397,7 +474,7 @@ public final class CoverageStore {
         var ready=new HashMap<Long,Long>();
         synchronized(this){
             if(checkpointRunning)return;
-            for(long id:changedPages){var pending=pendingSaves.get(id);if(pending==null||pending.isEmpty())ready.put(id,lru.get(id).writeRevision);}
+            for(long id:changedPages){var pending=pendingSaves.get(id);var p=lru.get(id);if(!p.failedWrite&&(pending==null||pending.isEmpty()))ready.put(id,p.writeRevision);}
             if(ready.isEmpty()){trimTo(maxPages);return;}
             checkpointRunning=true;
         }
@@ -411,7 +488,7 @@ public final class CoverageStore {
                 // Snapshot one page at a time; disk I/O and directory encoding do not hold coverage.
                 synchronized(this){
                     Page p=lru.get(id);
-                    if(p.writeRevision!=entry.getValue()){it.remove();continue;}
+                    if(p.failedWrite||p.writeRevision!=entry.getValue()){it.remove();continue;}
                     raw=encode(p);
                 }
                 batch.put(key(id),raw);batch.put(directoryKey(id),Directory.fromCoverage(raw,ny(id)*32).encode());
@@ -423,7 +500,8 @@ public final class CoverageStore {
                 batch.clear();
                 for(var it=ready.entrySet().iterator();it.hasNext();){
                     var entry=it.next();long id=entry.getKey();var pending=pendingSaves.get(id);
-                    if(lru.get(id).writeRevision!=entry.getValue()||pending!=null&&!pending.isEmpty()){it.remove();continue;}
+                    var p=lru.get(id);
+                    if(p.failedWrite||p.writeRevision!=entry.getValue()||pending!=null&&!pending.isEmpty()){it.remove();continue;}
                     batch.put(guard(id),new byte[]{0});
                 }
                 // This marker may reach disk later: losing it only leaves the page unsafe.
@@ -465,8 +543,25 @@ public final class CoverageStore {
     public synchronized boolean fullGroup(long k){int x=nx(k)*4,y=ny(k)*4,z=nz(k)*4;Page p=page(x,y,z);return p.counts[0].get(counter(x,y,z,1))==64;}
     public synchronized boolean isCoarse(long k){return page(nx(k)*4,ny(k)*4,nz(k)*4).restricted;}
     private static byte[] encode(Page p){var b=ByteBuffer.allocate(1+32768*9).put((byte)(p.restricted?1:0));for(int i=0;i<32768;i++)b.put(p.minimum[i]).putLong(p.versions[i]);return b.array();}
-    public synchronized void saveAfterWorldClosed(){var db=database.join();var batch=new HashMap<byte[],byte[]>();for(var e:lru.entrySet()){var pending=pendingSaves.get(e.getKey());if(pending!=null&&!pending.isEmpty()){if(RemoteLodDiagnostics.enabled())for(long node:pending)RemoteLodDiagnostics.log("CLIENT close_unconfirmed page={} node={} current_generation={}",e.getKey(),node,meshGeneration(node));continue;}byte[] raw=encode(e.getValue());batch.put(key(e.getKey()),raw);batch.put(directoryKey(e.getKey()),Directory.fromCoverage(raw,ny(e.getKey())*32).encode());batch.put(guard(e.getKey()),new byte[]{0});if(batch.size()>=32){db.batch(batch);batch.clear();}}if(!batch.isEmpty())db.batch(batch);closeDatabase(path.resolveSibling(path.getFileName()+".rocksdb"));pages=new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();lru.clear();directories.clear();}
-    public synchronized void closeUnconfirmed(){closeDatabase(path.resolveSibling(path.getFileName()+".rocksdb"));pages=new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();lru.clear();directories.clear();}
+    public synchronized void saveAfterWorldClosed(){
+        try(var release=handle){
+            var db=database.join();var batch=new HashMap<byte[],byte[]>();
+            for(var e:lru.entrySet()){
+                long id=e.getKey();var p=e.getValue();var pending=pendingSaves.get(id);
+                if(pending!=null&&!pending.isEmpty()){
+                    if(RemoteLodDiagnostics.enabled())for(long node:pending)RemoteLodDiagnostics.log("CLIENT close_unconfirmed page={} node={} current_generation={}",id,node,meshGeneration(node));
+                    continue;
+                }
+                // A failed guard sync may have reached disk without ever pinning the page.
+                if(p.failedWrite||!changedPages.contains(id))continue;
+                byte[] raw=encode(p);batch.put(key(id),raw);batch.put(directoryKey(id),Directory.fromCoverage(raw,ny(id)*32).encode());batch.put(guard(id),new byte[]{0});
+                if(batch.size()>=32){db.batch(batch);batch.clear();}
+            }
+            if(!batch.isEmpty())db.batch(batch);
+        }finally{clearPages();}
+    }
+    public synchronized void closeUnconfirmed(){try{handle.close();}finally{clearPages();}}
+    private void clearPages(){pages=new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();lru.clear();directories.clear();}
     public record RebuildProgress(long sections,long pages){}
     /** Explicit worker-only pass over actual Voxy storage, independent of old completion markers. */
     public RebuildProgress rebuildIndex(me.cortex.voxy.common.world.WorldEngine world,java.util.function.BooleanSupplier cancelled,java.util.function.Consumer<RebuildProgress> progress){

@@ -13,6 +13,7 @@ import me.cortex.voxy.client.core.rendering.post.FullscreenBlit;
 import me.cortex.voxy.client.core.rendering.post.DepthSnapshot;
 import me.cortex.voxy.client.core.util.GPUTiming;
 import me.cortex.voxy.client.core.util.IrisUtil;
+import me.cortex.voxy.common.Logger;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 
@@ -26,7 +27,6 @@ import static org.lwjgl.opengl.GL11C.GL_NEAREST;
 import static org.lwjgl.opengl.GL11C.GL_ONE;
 import static org.lwjgl.opengl.GL11C.GL_ONE_MINUS_SRC_ALPHA;
 import static org.lwjgl.opengl.GL11C.GL_RGBA8;
-import static org.lwjgl.opengl.GL11C.GL_SRC_ALPHA;
 import static org.lwjgl.opengl.GL11C.GL_STENCIL_TEST;
 import static org.lwjgl.opengl.GL11C.GL_TEXTURE_MAG_FILTER;
 import static org.lwjgl.opengl.GL11C.GL_TEXTURE_MIN_FILTER;
@@ -57,6 +57,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
     private DepthSnapshot earlySourceDepth;
     private FullscreenBlit sableDepthNear;
     private NormalBeaconCore beaconCore;
+    private boolean beaconDisabled;
     private int lateSource,lateWidth,lateHeight;
     private boolean lateFinish;
     private final GlStateGuard beaconState = new GlStateGuard();
@@ -68,10 +69,18 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
     public void renderBeaconsAfterBlockEntities(Viewport<?> viewport,float partial) {
         if (this.lateSource == 0) return;
         try (var state = this.beaconState.capture()) {
-            int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-            if(beaconCore==null)beaconCore=new NormalBeaconCore(properties);
-            beaconCore.render(viewport,colourSSAOTex.id,fb.getDepthTex().id,source,earlySourceDepth.texture(),partial);
-            beaconCore.merge(fb.framebuffer.id);
+            if(beaconCore==null&&!beaconDisabled){
+                try{beaconCore=new NormalBeaconCore(properties);}
+                catch(RuntimeException | LinkageError failure){
+                    beaconDisabled=true;
+                    Logger.warn("Disabling distant beacons for this render pipeline", failure);
+                }
+            }
+            if(beaconCore!=null){
+                int source=org.lwjgl.opengl.GL45C.glGetNamedFramebufferAttachmentParameteri(lateSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+                beaconCore.render(viewport,colourSSAOTex.id,fb.getDepthTex().id,source,earlySourceDepth.texture(),partial);
+                beaconCore.merge(fb.framebuffer.id);
+            }
             useTranslucentStencil();
             ((me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer)sectionRenderer).renderTranslucent(viewport);
             lateFinish=true;
@@ -189,7 +198,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
         if (!fogCoversAllRendering) {
             glEnable(GL_BLEND);
             glBlendEquation(GL_FUNC_ADD);
-            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             this.transformBlitDepth(this.finalBlit, this.fb.getDepthTex().id, sourceFrameBuffer, viewport, new Matrix4f(viewport.vanillaProjection).mul(viewport.modelView));
             glDisable(GL_BLEND);
         } else {

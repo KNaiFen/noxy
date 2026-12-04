@@ -12,16 +12,33 @@ public final class CoverageDatabase implements AutoCloseable {
     private final Options options;
     private final RocksDB db;
     private final Cache cache;
-    private final WriteOptions writes = new WriteOptions();
+    private final WriteOptions writes;
 
     CoverageDatabase(Path path,long cacheBytes) {
-        cache=new LRUCache(cacheBytes);
-        options=new Options().setCreateIfMissing(true).setCompressionType(CompressionType.LZ4_COMPRESSION)
-                .setTableFormatConfig(new BlockBasedTableConfig().setBlockCache(cache))
-                .setMaxOpenFiles(64).setWriteBufferSize(Math.min(cacheBytes/2,16L<<20))
-                .setMaxWriteBufferNumber(2).setMaxBackgroundJobs(2);
-        try {Files.createDirectories(path);db=RocksDB.open(options,path.toString());}
-        catch(RocksDBException|IOException e){throw new IllegalStateException("Cannot open coverage database "+path,e);}
+        var rollback = new ArrayDeque<Runnable>();
+        try {
+            cache = new LRUCache(cacheBytes);
+            rollback.push(cache::close);
+            options = new Options();
+            rollback.push(options::close);
+            options.setCreateIfMissing(true).setCompressionType(CompressionType.LZ4_COMPRESSION)
+                    .setTableFormatConfig(new BlockBasedTableConfig().setBlockCache(cache))
+                    .setMaxOpenFiles(64).setWriteBufferSize(Math.min(cacheBytes/2,16L<<20))
+                    .setMaxWriteBufferNumber(2).setMaxBackgroundJobs(2);
+            writes = new WriteOptions();
+            rollback.push(writes::close);
+            Files.createDirectories(path);
+            db = RocksDB.open(options,path.toString());
+            // Open is the final step; on success the instance owns the database.
+        } catch (RocksDBException | IOException | RuntimeException | Error failure) {
+            while (!rollback.isEmpty()) {
+                try {rollback.pop().run();}
+                catch (RuntimeException | Error cleanup) {if (cleanup != failure) failure.addSuppressed(cleanup);}
+            }
+            if (failure instanceof RuntimeException e) throw e;
+            if (failure instanceof Error e) throw e;
+            throw new IllegalStateException("Cannot open coverage database " + path, failure);
+        }
     }
     public byte[] get(byte[] key) {
         try{return db.get(key);}catch(RocksDBException e){throw new IllegalStateException("Coverage read failed",e);}

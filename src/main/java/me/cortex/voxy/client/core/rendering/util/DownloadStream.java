@@ -121,6 +121,11 @@ public class DownloadStream {
     }
 
     public void tick() {
+        this.submitFrame();
+        rethrow(this.drainReady(null));
+    }
+
+    private void submitFrame() {
         this.commit();
         if (!this.thisFrameAllocations.isEmpty()) {
             this.frames.add(new DownloadFrame(new GlFence(), new LongArrayList(this.thisFrameAllocations), new ArrayList<>(this.thisFrameDownloadList)));
@@ -128,6 +133,9 @@ public class DownloadStream {
             this.thisFrameDownloadList.clear();
         }
 
+    }
+
+    private Throwable drainReady(Throwable failure) {
         while (!this.frames.isEmpty()) {
             //Since the ordering of frames is the ordering of the gl commands if we encounter an unsignaled fence
             // all the other fences should also be unsignaled
@@ -138,14 +146,29 @@ public class DownloadStream {
             //Release all the allocations from the frame
             var frame = this.frames.pop();
 
-            //Apply all the callbacks
-            for (var data : frame.data) {
-                data.resultConsumer.consume(this.downloadBuffer.addr() + data.downloadStreamOffset, data.size);
+            try {
+                for (var data : frame.data) {
+                    try {
+                        data.resultConsumer.consume(this.downloadBuffer.addr() + data.downloadStreamOffset, data.size);
+                    } catch (RuntimeException | Error e) {
+                        if (failure == null) failure = e;
+                        else if (failure != e) failure.addSuppressed(e);
+                    }
+                }
+            } finally {
+                try {
+                    frame.allocations.forEach(this.allocationArena::free);
+                } finally {
+                    frame.fence.free();
+                }
             }
-
-            frame.allocations.forEach(this.allocationArena::free);
-            frame.fence.free();
         }
+        return failure;
+    }
+
+    private static void rethrow(Throwable failure) {
+        if (failure instanceof RuntimeException e) throw e;
+        if (failure instanceof Error e) throw e;
     }
 
     //Synchonize force flushes everything
@@ -165,19 +188,13 @@ public class DownloadStream {
     }
 
     public void flushWaitClear() {
-        glFinish();
-        this.tick();
-        var fence = new GlFence();
-        glFinish();
-        while (!fence.signaled()) {
+        Throwable failure = null;
+        do {
+            this.submitFrame();
             glFinish();
-            Thread.onSpinWait();
-        }
-        fence.free();
-        this.tick();
-        if (!this.frames.isEmpty()) {
-            throw new IllegalStateException();
-        }
+            failure = this.drainReady(failure);
+        } while (!this.frames.isEmpty() || !this.thisFrameAllocations.isEmpty());
+        rethrow(failure);
     }
 
     private record DownloadFrame(GlFence fence, LongArrayList allocations, ArrayList<DownloadData> data) {}

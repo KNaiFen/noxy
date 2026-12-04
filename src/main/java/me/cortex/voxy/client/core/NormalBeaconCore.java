@@ -13,6 +13,7 @@ import net.minecraft.client.renderer.blockentity.BeaconRenderer;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryUtil;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
 import static org.lwjgl.opengl.GL45C.*;
 
 /** Experimental conventional core, drawn after native block entities and before LOD translucency. */
@@ -22,10 +23,10 @@ final class NormalBeaconCore {
     private final FullscreenBlit sourceBridge;
     private final boolean patched;
     private final me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature curvature;
-    private final DepthFramebuffer depth = new DepthFramebuffer(GL_DEPTH_COMPONENT32F);
-    private final int sampler=glCreateSamplers();
-    private final GlBuffer descriptions=new GlBuffer(SeenBeacons.MAX_RECORDS*SeenBeacons.MAX_CAPTURE_SEGMENTS*32L,GL_DYNAMIC_STORAGE_BIT);
-    private final ByteBuffer staging=MemoryUtil.memAlloc(SeenBeacons.MAX_CAPTURE_SEGMENTS*32);
+    private final DepthFramebuffer depth;
+    private final int sampler;
+    private final GlBuffer descriptions;
+    private final ByteBuffer staging;
     private final SeenBeacons.Entry[] published=new SeenBeacons.Entry[SeenBeacons.MAX_RECORDS], selected=new SeenBeacons.Entry[32];
     private final long[] versions=new long[SeenBeacons.MAX_RECORDS];
     private final float[] benefits=new float[32], tops=new float[SeenBeacons.MAX_RECORDS], matrix=new float[16];
@@ -39,17 +40,37 @@ final class NormalBeaconCore {
     NormalBeaconCore(RenderProperties properties,IrisVoxyRenderPipeline pipeline) {
         this.patched=pipeline!=null;
         this.curvature=pipeline==null?me.cortex.voxy.client.iris.IrisShaderPatch.WorldCurvature.OFF:pipeline.worldCurvature();
-        String taa=pipeline==null?null:pipeline.taaFunction("objectTaaShift");
-        String vertex=ShaderLoader.parse("voxy:beacon/core.vert")+(taa==null?"":"\n"+taa);
-        String fragment=ShaderLoader.parse("voxy:beacon/core.frag");
-        shader=Shader.make().apply(properties::apply).defineIf("OBJECT_PATCH",pipeline!=null).defineIf("OBJECT_TAA",taa!=null)
-                .defineIf("BEACON_CURVATURE",this.curvature.enabled())
-                .addSource(ShaderType.VERTEX,vertex).addSource(ShaderType.FRAGMENT,pipeline==null?fragment:pipeline.patchObjectShader(fragment)).compile();
-        merge=new FullscreenBlit(properties,"voxy:objects/merge_depth.frag");
-        sourceBridge=pipeline==null?null:new FullscreenBlit(properties,"voxy:objects/source_depth.frag",b->b.defineIf("OBJECT_TAA",taa!=null)
-                .addSource(ShaderType.FRAGMENT,ShaderLoader.parse("voxy:objects/source_depth.frag")+(taa==null?"":"\n"+taa)));
-        glSamplerParameteri(sampler,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glSamplerParameteri(sampler,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-        glSamplerParameteri(sampler,GL_TEXTURE_WRAP_S,GL_REPEAT);glSamplerParameteri(sampler,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        var rollback=new ArrayDeque<Runnable>();
+        try {
+            depth=new DepthFramebuffer(GL_DEPTH_COMPONENT32F);
+            rollback.push(depth::free);
+            sampler=glCreateSamplers();
+            rollback.push(()->glDeleteSamplers(sampler));
+            descriptions=new GlBuffer(SeenBeacons.MAX_RECORDS*SeenBeacons.MAX_CAPTURE_SEGMENTS*32L,GL_DYNAMIC_STORAGE_BIT);
+            rollback.push(descriptions::free);
+            staging=MemoryUtil.memAlloc(SeenBeacons.MAX_CAPTURE_SEGMENTS*32);
+            rollback.push(()->MemoryUtil.memFree(staging));
+            String taa=pipeline==null?null:pipeline.taaFunction("objectTaaShift");
+            String vertex=ShaderLoader.parse("voxy:beacon/core.vert")+(taa==null?"":"\n"+taa);
+            String fragment=ShaderLoader.parse("voxy:beacon/core.frag");
+            shader=Shader.make().apply(properties::apply).defineIf("OBJECT_PATCH",pipeline!=null).defineIf("OBJECT_TAA",taa!=null)
+                    .defineIf("BEACON_CURVATURE",this.curvature.enabled())
+                    .addSource(ShaderType.VERTEX,vertex).addSource(ShaderType.FRAGMENT,pipeline==null?fragment:pipeline.patchObjectShader(fragment)).compile();
+            rollback.push(shader::free);
+            merge=new FullscreenBlit(properties,"voxy:objects/merge_depth.frag");
+            rollback.push(merge::delete);
+            sourceBridge=pipeline==null?null:new FullscreenBlit(properties,"voxy:objects/source_depth.frag",b->b.defineIf("OBJECT_TAA",taa!=null)
+                    .addSource(ShaderType.FRAGMENT,ShaderLoader.parse("voxy:objects/source_depth.frag")+(taa==null?"":"\n"+taa)));
+            if(sourceBridge!=null)rollback.push(sourceBridge::delete);
+            glSamplerParameteri(sampler,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glSamplerParameteri(sampler,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            glSamplerParameteri(sampler,GL_TEXTURE_WRAP_S,GL_REPEAT);glSamplerParameteri(sampler,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        } catch (RuntimeException | Error failure) {
+            while(!rollback.isEmpty()) {
+                try {rollback.pop().run();}
+                catch(RuntimeException | Error cleanup){if(cleanup!=failure)failure.addSuppressed(cleanup);}
+            }
+            throw failure;
+        }
     }
     void render(Viewport<?> view,int colour,int terrain,int source,int snapshot,float partial) {
         int count=0;

@@ -39,6 +39,7 @@ public final class SeenBeacons {
     private SeenBeacons() {}
     public static void world(ClientLevel next) {
         if (world == next) return;
+        for (var entry : entries.values()) entry.live = null;
         world = next; entries.clear();Arrays.fill(retained,null); vanilla.clear(); unloaded.clear(); captures = changes = recordRejections = recordEvictions = 0;vanillaCount=lodCount=0;lastRejected=Map.of();
     }
     public static void capture(BeaconBlockEntity beacon) {
@@ -55,7 +56,7 @@ public final class SeenBeacons {
                 var worst=Collections.max(entries.values(),RETENTION);
                 if(RETENTION.compare(entry,worst)>=0){recordRejections++;lastRejected=Map.of("pos",pos.toShortString(),"epoch",frame,"status","RECORD_LIMIT_EXCEEDED");return;}
                 entry=new Entry(entry.pos,worst.slot);entry.observationEpoch=frame;
-                var oldest=worst.pos;entries.remove(oldest);recordEvictions++;
+                var oldest=worst.pos;worst.live=null;entries.remove(oldest);recordEvictions++;
                 long chunk=net.minecraft.world.level.ChunkPos.asLong(oldest.getX()>>4,oldest.getZ()>>4);
                 if(entries.keySet().stream().noneMatch(p->net.minecraft.world.level.ChunkPos.asLong(p.getX()>>4,p.getZ()>>4)==chunk))unloaded.remove(chunk);
             }
@@ -88,7 +89,7 @@ public final class SeenBeacons {
         //? }
     }
     public static void begin(ClientLevel level) {
-        if (!enabled()) {world(level);vanilla.clear();vanillaCount=lodCount=0;return;}
+        if (!enabled()) {world(null);return;}
         world(level); frame++; vanilla.clear(); vanillaCount = lodCount = 0;
     }
     public static void unload(int x, int z) {

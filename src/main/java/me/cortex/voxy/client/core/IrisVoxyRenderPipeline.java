@@ -6,6 +6,7 @@ import me.cortex.voxy.client.core.gl.GlTexture;
 import me.cortex.voxy.client.core.beacon.SeenBeacons;
 import me.cortex.voxy.client.core.rendering.shadow.LodShadowRenderer;
 import me.cortex.voxy.client.core.rendering.section.geometry.BasicSectionGeometryData;
+import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.client.core.model.ModelBakerySubsystem;
 import me.cortex.voxy.client.core.rendering.Viewport;
@@ -52,6 +53,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     private final GlBuffer shaderUniforms;
     private NormalBeaconCore beaconCore;
+    private boolean beaconDisabled;
     private int beaconSource;
     private static final int UNIFORM_BINDING_POINT = 7;
     private final GlStateGuard beaconState = new GlStateGuard();
@@ -303,11 +305,18 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
     /** Before Iris copies opaque depth and runs deferred lighting, after native beam ownership is known. */
     public void renderBeaconsBeforeTranslucents(Viewport<?> viewport,float partial){
-        if(!this.beacons)return;
+        if(!this.beacons||this.beaconDisabled)return;
         try (var state = this.captureState(this.beaconState)) {
+            if(this.beaconCore==null){
+                try{this.beaconCore=new NormalBeaconCore(this.properties,this);}
+                catch(RuntimeException | LinkageError failure){
+                    this.beaconDisabled=true;
+                    Logger.warn("Disabling distant beacons for this Iris render pipeline", failure);
+                    return;
+                }
+            }
             int source=glGetNamedFramebufferAttachmentParameteri(this.beaconSource,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
             glViewport(0,0,viewport.width,viewport.height);
-            if(this.beaconCore==null)this.beaconCore=new NormalBeaconCore(this.properties,this);
             this.doBindings();
             this.beaconCore.render(viewport,this.data.opaqueDrawTargets[0],this.fb.getDepthTex().id,source,0,partial);
             this.beaconCore.merge(this.fb.framebuffer.id);
@@ -416,7 +425,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
     }
 
     @Override
-    public boolean supportsObjects() { return this.data.objectFragPatch() != null; }
+    protected boolean canSupportObjects() { return this.data.objectFragPatch() != null; }
 
     @Override
     protected void bindObjectUniforms() { this.doBindings(); }

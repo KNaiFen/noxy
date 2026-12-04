@@ -4,6 +4,7 @@ import me.cortex.voxy.client.VoxyClientInstance;
 import me.cortex.voxy.client.config.VoxyConfig;
 import me.cortex.voxy.client.core.IGetVoxyRenderSystem;
 import me.cortex.voxy.client.core.VoxyRenderSystem;
+import me.cortex.voxy.client.core.beacon.SeenBeacons;
 import me.cortex.voxy.client.core.util.IrisUtil;
 import me.cortex.voxy.common.Logger;
 import me.cortex.voxy.common.world.WorldEngine;
@@ -69,6 +70,7 @@ public abstract class MixinLevelRenderer implements IGetVoxyRenderSystem {
 
     @Inject(method = "setLevel", at = @At("HEAD"))
     private void voxy$captureSetWorld(ClientLevel world, CallbackInfo ci) {
+        SeenBeacons.world(world);
         if (this.level != world) {
             this.voxy$shutdownRenderer();
         }
@@ -76,14 +78,16 @@ public abstract class MixinLevelRenderer implements IGetVoxyRenderSystem {
 
     @Inject(method = "close", at = @At("HEAD"))
     private void voxy$injectClose(CallbackInfo ci) {
+        SeenBeacons.world(null);
         this.voxy$shutdownRenderer();
     }
 
     @Override
     public void voxy$shutdownRenderer() {
-        if (this.renderer != null) {
-            this.renderer.shutdown();
+        var old = this.renderer;
+        if (old != null) {
             this.renderer = null;
+            old.shutdown();
         }
     }
 

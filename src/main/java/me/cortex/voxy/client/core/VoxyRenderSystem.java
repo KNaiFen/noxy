@@ -566,8 +566,34 @@ public class VoxyRenderSystem {
 
     public void shutdown() {
         if (this.deferredFrame != null) this.discardDeferredFrame();
-        Logger.info("Flushing download stream");
-        DownloadStream.INSTANCE.flushWaitClear();
+        Throwable failure = null;
+        try {
+            Logger.info("Flushing download stream");
+            DownloadStream.INSTANCE.flushWaitClear();
+        } catch (RuntimeException | Error e) {
+            failure = e;
+        }
+        try {
+            this.shutdownComponents();
+        } catch (RuntimeException | Error e) {
+            if (failure == null) failure = e;
+            else if (failure != e) failure.addSuppressed(e);
+        }
+        try {
+            Logger.info("Flushing download stream");
+            DownloadStream.INSTANCE.flushWaitClear();
+        } catch (RuntimeException | Error e) {
+            if (failure == null) failure = e;
+            else if (failure != e) failure.addSuppressed(e);
+        } finally {
+            this.worldIn.releaseRef();
+        }
+        if (failure instanceof RuntimeException e) throw e;
+        if (failure instanceof Error e) throw e;
+        Logger.info("Render shutdown completed");
+    }
+
+    private void shutdownComponents() {
         Logger.info("Shutting down rendering");
         try {
             //Cleanup callbacks
@@ -592,15 +618,6 @@ public class VoxyRenderSystem {
         } catch (Exception e) {Logger.error("Error shutting down renderer components", e);}
         Logger.info("Shutting down render pipeline");
         try {this.pipeline.free();} catch (Exception e){Logger.error("Error releasing render pipeline", e);}
-
-
-
-        Logger.info("Flushing download stream");
-        DownloadStream.INSTANCE.flushWaitClear();
-
-        //Release hold on the world
-        this.worldIn.releaseRef();
-        Logger.info("Render shutdown completed");
     }
 
     public void refreshSeason() {
