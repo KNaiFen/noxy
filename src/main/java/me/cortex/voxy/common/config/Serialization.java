@@ -99,9 +99,13 @@ public class Serialization {
 
         Set<String> clazzs = new LinkedHashSet<>();
         var path = VoxyCommon.getPlatformUtil().getModRootPath("voxy");
-        clazzs.addAll(collectAllClasses(path, BASE_SEARCH_PACKAGE));
+        if (path != null) {
+            clazzs.addAll(collectAllClasses(path, BASE_SEARCH_PACKAGE));
+        }
         //? if forge {
-        clazzs.addAll(collectAllClasses(BASE_SEARCH_PACKAGE));
+        if (clazzs.isEmpty()) {
+            clazzs.addAll(collectAllClasses(BASE_SEARCH_PACKAGE));
+        }
         //? }
         int count = 0;
         outer:
@@ -171,27 +175,32 @@ public class Serialization {
         try {
             InputStream stream = Serialization.class.getClassLoader()
                     .getResourceAsStream(pack.replaceAll("[.]", "/"));
-            BufferedReader reader = new BufferedReader(new InputStreamReader(stream));
-            return reader.lines().flatMap(inner -> {
-                if (inner.endsWith(".class")) {
-                    return Stream.of(pack + "." + inner.replace(".class", ""));
-                } else if (!inner.contains(".")) {
-                    return collectAllClasses(pack + "." + inner).stream();
-                } else {
-                    return Stream.of();
-                }
-            }).collect(Collectors.toList());
+            if (stream == null) {
+                return List.of();
+            }
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream))) {
+                return reader.lines().flatMap(inner -> {
+                    if (inner.endsWith(".class")) {
+                        return Stream.of(pack + "." + inner.replace(".class", ""));
+                    } else if (!inner.contains(".")) {
+                        return collectAllClasses(pack + "." + inner).stream();
+                    } else {
+                        return Stream.of();
+                    }
+                }).collect(Collectors.toList());
+            }
         } catch (Exception e) {
             Logger.error("Failed to collect classes in package: " + pack, e);
             return List.of();
         }
     }
     private static List<String> collectAllClasses(Path base, String pack) {
-        if (!Files.exists(base.resolve(pack.replaceAll("[.]", "/")))) {
+        Path dir = base.resolve(pack.replaceAll("[.]", "/"));
+        if (!Files.exists(dir)) {
             return List.of();
         }
-        try {
-            return Files.list(base.resolve(pack.replaceAll("[.]", "/"))).flatMap(inner -> {
+        try (Stream<Path> entries = Files.list(dir)) {
+            return entries.flatMap(inner -> {
                 if (inner.getFileName().toString().endsWith(".class")) {
                     return Stream.of(pack + "." + inner.getFileName().toString().replace(".class", ""));
                 } else if (Files.isDirectory(inner)) {
