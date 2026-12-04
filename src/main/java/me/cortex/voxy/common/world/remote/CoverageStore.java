@@ -17,7 +17,22 @@ public final class CoverageStore {
     private static final Map<Path,DatabaseHandle> databases=new HashMap<>();
     private static final class DatabaseHandle {
         final CompletableFuture<CoverageDatabase> database;int references=1;
-        DatabaseHandle(Path path){database=CompletableFuture.supplyAsync(()->{var db=new CoverageDatabase(path,8L<<20);migrate(path.resolveSibling(path.getFileName().toString().replaceFirst("\\.rocksdb$","")),db);migrateWaterSummary(db);return db;});}
+        DatabaseHandle(Path path){
+            ClassLoader loader=CoverageStore.class.getClassLoader();
+            database=CompletableFuture.supplyAsync(()->{
+                Thread current=Thread.currentThread();
+                ClassLoader previous=current.getContextClassLoader();
+                current.setContextClassLoader(loader);
+                try {
+                    var db=new CoverageDatabase(path,8L<<20);
+                    migrate(path.resolveSibling(path.getFileName().toString().replaceFirst("\\.rocksdb$","")),db);
+                    migrateWaterSummary(db);
+                    return db;
+                } finally {
+                    current.setContextClassLoader(previous);
+                }
+            });
+        }
     }
     public static synchronized CompletableFuture<CoverageDatabase> openDatabase(Path path){
         path=path.toAbsolutePath().normalize();var handle=databases.get(path);
