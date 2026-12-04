@@ -5,7 +5,9 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.36`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.36+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.36+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.37`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.37+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.37+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+
+`0.1.37` 集中修复 11 项高/中危渲染、并发、存储与信标缺陷并新增 `CoverageStore.local()` 跨仓接口：修复 `HierarchicalOcclusionTraverser` 向 `GL_MAP_READ_BIT` 只读 GPU 映射缓冲回写计数、`DownloadStream` 回调抛错泄漏 fence/配额及中断关闭清理、`RemoteLodWorld.Batch` 异常泄漏 section 引用与 `abort()` 失败清理、`Mapper` 卸载 Mod 后随机覆盖正常方块反向映射/死循环（改为只读确定性空气占位且保留原 NBT）；加固 `CoverageStore.beginWrite` 先同步落盘 guard 再登记 `unsafePages`、迁移/世界构造失败自动关闭 RocksDB 句柄，并新增 `CoverageStore.local()` 支持停收远程远景后安全恢复本地采集；为 `DistantObjectRenderer` / `NormalBeaconCore` 补齐构造回滚与失败隔离（保持 `getObjectRenderer()` 非空兼容）、修复 `SeenBeacons` 关闭残留与退回主菜单引用泄漏、修正无光影 Normal 管线预乘合成消除远景信标/水亚像素 `coverage²` 衰减，并统一钳制 `IrisShaderPatch` 渲染缩放。建议配套 Voxy Distant `0.2.71` 与 Photon-Noxy `0.4.48`。
 
 `0.1.36` 重点修复渲染状态/计时冲突、光影采样边界及多 Mod 兼容容错：将 `LodShadowRenderer` GPU 计时改用 8 个 `GL_TIMESTAMP` 查询以彻底避免与外层 `GL_TIME_ELAPSED` 冲突，精确阴影改用 `GlStateGuard` 恢复 FBO/剪裁/模板/剔除状态并在曲率扩展投影后对齐 texel；修复外部采样器泄漏与未映射单元误绑定，为远景对象法线矩阵及深度回退纹理/空视口/SSAO 补齐边界与退化防护；加固 Iris/Sable/Super Resolution/Serene Seasons 可选桥接、生命周期状态恢复与离线回归门禁；并修复 Forge 1.20.1 启动 `Serialization` 包扫描空指针及异步打开 `CoverageStore` 的上下文类加载器报错。建议配套 Voxy Distant `0.2.70` 与 Photon-Noxy `0.4.47`。
 
