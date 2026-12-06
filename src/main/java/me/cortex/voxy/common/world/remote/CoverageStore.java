@@ -126,8 +126,9 @@ public final class CoverageStore {
         }
         static Directory fromCoverage(byte[] raw,int min){
             var d=new Directory(min,min+32);d.runs=new byte[1024][];var b=ByteBuffer.wrap(raw);
+            var run=ByteBuffer.allocate(1+32*10);
             for(int slot=0;slot<1024;slot++){
-                var run=ByteBuffer.allocate(1+32*10);run.put((byte)0);int count=0,previous=-1;long version=-1;
+                run.clear();run.put((byte)0);int count=0,previous=-1;long version=-1;
                 for(int y=0;y<32;y++){int at=1+((y<<10)|slot)*9,value=raw[at]&255,level=(value&REFRESH_PENDING)!=0?5:value&7;long v=b.getLong(at+1);
                     if(level!=previous||v!=version){run.put((byte)(y+1)).put((byte)level).putLong(v);count++;previous=level;version=v;}else run.put(1+(count-1)*10,(byte)(y+1));
                 }
@@ -427,11 +428,10 @@ public final class CoverageStore {
     }
     /** A matched server data reply may replace an older-world column even when its revision is lower. */
     public synchronized void restrict(int x,int z,int min,int max,long version,boolean authoritative) {
-        // Same-version refinement can still write voxels after this boundary.
-        beginWrite(x,z,min,max);
         boolean changes=false;
         for(int y=min;y<max;y++){Page p=page(x,y,z);long before=p.versions[index(x,y,z)];if(version!=before&&(authoritative||version>before)){changes=true;break;}}
         if(!changes)return;
+        beginWrite(x,z,min,max);
         meshBegin(x,z,min,max);
         try{
         for(int y=min;y<max;y++){Page p=page(x,y,z);int i=index(x,y,z);if(version==p.versions[i]||!authoritative&&version<p.versions[i])continue;int previous=p.minimum[i]&255;set(p,x,y,z,(previous&7)<5?previous|REFRESH_PENDING:previous,version);p.restricted=true;}
@@ -439,12 +439,22 @@ public final class CoverageStore {
     }
     public synchronized void beginWrite(int x,int z,int min,int max){
         if(min>=max)return;
+        int first=min>>5,last=(max-1)>>5,py=first;
+        for(;py<=last;py++){
+            Long id=node(4,x>>5,py,z>>5);
+            if(!changedPages.contains(id)||!unsafePages.contains(id)||lru.get(id)==null)break;
+        }
+        if(py>last){
+            // Even before voxel mutation, invalidate any checkpoint snapshot of these pages.
+            for(py=first;py<=last;py++)pages.get(node(4,x>>5,py,z>>5)).writeRevision++;
+            return;
+        }
         var batch=new HashMap<byte[],byte[]>();
         var pinned=new ArrayList<Long>();
         var guarded=new ArrayList<Long>();
         var involved=new ArrayList<Page>();
         try {
-            for(int py=min>>5;py<=((max-1)>>5);py++){
+            for(py=first;py<=last;py++){
                 int y=py<<5;long id=pageKey(x,y,z);
                 involved.add(page(x,y,z));
                 if(changedPages.add(id))pinned.add(id);
@@ -466,7 +476,17 @@ public final class CoverageStore {
     public synchronized void awaitingSave(long node){int l=(int)(node>>>60);long id=pageKey(nx(node)<<(l+1),ny(node)<<(l+1),nz(node)<<(l+1));pendingSaves.computeIfAbsent(id,k->new HashSet<>()).add(node);}
     public synchronized boolean saved(long node,long generation){long current=meshGeneration(node);if(generation!=current){if(RemoteLodDiagnostics.verbose())RemoteLodDiagnostics.log("CLIENT save_stale node={} saved_generation={} current_generation={}",node,generation,current);return false;}int l=(int)(node>>>60);var pending=pendingSaves.get(pageKey(nx(node)<<(l+1),ny(node)<<(l+1),nz(node)<<(l+1)));if(pending!=null)pending.remove(node);return true;}
     public void checkpointIfDue(Runnable flushVoxels){
-        synchronized(this){long now=System.nanoTime();if(checkpointRunning||now-lastCheckpoint<1_000_000_000L)return;lastCheckpoint=now;}
+        synchronized(this){
+            if(changedPages.isEmpty()){
+                if(lru.size()>maxPages)trimTo(maxPages);
+                return;
+            }
+            long now=System.nanoTime();
+            long interval=pressure||lru.size()>maxPages||changedPages.size()>=Math.max(16,maxPages/4)
+                    ?1_000_000_000L:5_000_000_000L;
+            if(checkpointRunning||now-lastCheckpoint<interval)return;
+            lastCheckpoint=now;
+        }
         checkpoint(flushVoxels);
     }
     /** Keep pages unsafe until their unchanged snapshot and preceding voxel writes are durable. */

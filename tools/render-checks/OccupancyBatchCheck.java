@@ -4,6 +4,7 @@ import java.util.*;
 import me.cortex.voxy.common.world.*;
 import me.cortex.voxy.common.world.remote.*;
 import me.cortex.voxy.common.voxelization.VoxelizedSection;
+import me.cortex.voxy.common.world.other.FlatWaterSummary;
 import me.cortex.voxy.common.world.other.Mapper;
 import sun.misc.Unsafe;
 
@@ -58,7 +59,45 @@ public class OccupancyBatchCheck {
         repeated.finish();
         if(world.saves!=beforeRepeat||world.dirty<=dirtyBefore)throw new AssertionError("Unchanged stored data must publish coverage without saving");
         if(world.dirty==0||world.saves>world.dirty)throw new AssertionError("Batch publication lost");
+
+        long litAir=Mapper.composeMappingId((byte)0xf0,0,0),summaryAir=FlatWaterSummary.withCode(litAir,1);
+        var edges=new RemoteLodWorld.Batch(world);
+        for(int y=-1;y<=0;y++){
+            int x=-64,z=-64,child=1<<WorldSection.getChildIndex((x>>1)&1,(y>>1)&1,(z>>1)&1);
+            var target=world.acquire(1,x>>2,y>>2,z>>2);
+            try{
+                // AIR in a neighbor within the same octant, then after publication, then over the same cells in one batch.
+                for(int step=0;step<3;step++){
+                    synchronized(coverage){
+                        if(step!=1){
+                            source.setPosition(x,y,z);Arrays.fill(source.section,Mapper.AIR);
+                            source.section[VoxelizedSection.getBaseIndexForLevel(1)]=stone;
+                            RemoteLodWorld.insertSparse(world,source,1,1001,false,edges);
+                        }
+                        source.setPosition(x+(step==0?1:0),y,z);
+                        Arrays.fill(source.section,step==2?summaryAir:litAir);
+                        RemoteLodWorld.insertSparse(world,source,1,1001,true,edges);
+                        edges.publish();
+                    }
+                    int actual=target.getNonEmptyChildren()&255;
+                    RemoteLodWorld.occupancy(target);
+                    if(actual!=(step==0?child:0)||actual!=(target.getNonEmptyChildren()&255))
+                        throw new AssertionError("AIR/solid occupancy differs at y="+y+", step="+step);
+                }
+                edges.finish();
+                target.markStored();
+                target._unsafeSetNonEmptyChildren((byte)child); // Stale positive bit with unchanged AIR on disk.
+                int beforeRepair=world.saves;
+                synchronized(coverage){RemoteLodWorld.insertSparse(world,source,1,1001,true,edges);edges.publish();}
+                int repaired=target.getNonEmptyChildren()&255;
+                RemoteLodWorld.occupancy(target);
+                if(repaired!=0||repaired!=(target.getNonEmptyChildren()&255))
+                    throw new AssertionError("Unchanged AIR did not repair a stale stored mask");
+                edges.finish();
+                if(world.saves!=beforeRepair+1)throw new AssertionError("Repaired occupancy must be saved once");
+            }finally{edges.abort();target.release();}
+        }
         for(var section:world.sections.values()){if(section.getRefCount()!=1)throw new AssertionError("Batch reference leak");section.release();}coverage.closeUnconfirmed();
-        System.out.println("OCCUPANCY_BATCH_PASS minimum L0-L4, negative coordinates, mixed octants, solid/AIR replacements, full-scan comparisons="+checked);
+        System.out.println("OCCUPANCY_BATCH_PASS minimum L0-L4, negative pages, mixed octants, same-batch lit/summary AIR, stale stored mask, randomized full-scan comparisons="+checked);
     }
 }

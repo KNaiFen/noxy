@@ -1031,7 +1031,7 @@ public class NodeManager {
                 //Fill in node
                 this.nodeData.setNodePosition(childNodeId, childPos);
                 byte childExistence = request.getChildChildExistence(childIdx);
-                if (childExistence == 0) {
+                if (childExistence == 0 && me.cortex.voxy.common.world.remote.RemoteLodHooks.worldId == null) {
                     //This is an ok error if it happens the request with a child state should never be zero
 
 

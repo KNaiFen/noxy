@@ -1,11 +1,27 @@
 import java.nio.ByteBuffer;
 import java.nio.file.*;
+import java.util.Arrays;
 import java.util.concurrent.*;
+import me.cortex.voxy.common.voxelization.VoxelizedSection;
+import me.cortex.voxy.common.world.*;
+import me.cortex.voxy.common.world.other.Mapper;
 import me.cortex.voxy.common.world.remote.*;
+import sun.misc.Unsafe;
 
 /** Real RocksDB checkpoints interleaved with receive/save; no game or user cache. */
 public final class CoverageCheckpointCheck {
     private static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
+    private static byte[] guard(int pageY){return ByteBuffer.allocate(9).put((byte)3).putLong(CoverageStore.node(4,0,pageY,0)).array();}
+    private static final class World extends WorldEngine {
+        CoverageDatabase db;
+        byte[] guard;
+        World(){super(null);}
+        @Override public WorldSection acquire(int l,int x,int y,int z){
+            check(db.get(guard)[0]==1,"refinement must set the guard before acquiring voxels");
+            var section=WorldSection._createRawUntrackedUnsafeSection(l,x,y,z);
+            section.acquire();Arrays.fill(section._unsafeGetRawDataArray(),Mapper.AIR);return section;
+        }
+    }
     public static void main(String[] args)throws Exception {
         var root=Files.createTempDirectory(Path.of("."),"checkpoint-check-");
         var path=root.resolve("coverage");var pool=Executors.newSingleThreadExecutor();
@@ -44,7 +60,7 @@ public final class CoverageCheckpointCheck {
                     writing.beginWrite(0,0,0,1);writing.received(0,0,0,21,1,false);
                 }
                 checkpoint.get(5,TimeUnit.SECONDS);
-                byte[] guard=ByteBuffer.allocate(9).put((byte)3).putLong(CoverageStore.node(4,0,0,0)).array();
+                byte[] guard=guard(0);
                 check(db.get(guard)[0]==1,"changed snapshot cannot clear unsafe guard");
                 long node=CoverageStore.node(0,0,0,0);writing.awaitingSave(node);
                 writing.checkpoint(()->{throw new AssertionError("pending page must not be flushed");});
@@ -55,9 +71,40 @@ public final class CoverageCheckpointCheck {
                 writing.checkpoint(()->{});check(db.get(guard)[0]==0,"unchanged saved page committed");
             }finally{CoverageStore.closeDatabase(path.resolveSibling("coverage.rocksdb"));}
             coverage.closeUnconfirmed();coverage=new CoverageStore(path);coverage.remote(0,1,64);
-            check(coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(21,1)),"latest durable coverage reopens");
             check(coverage.directory(0,0,false).column(0).equals(new CoverageStore.Stamp(21,1)),"directory matches durable page");
-            System.out.println("COVERAGE_CHECKPOINT_PASS concurrent flush/write, stale snapshot, pending save, failure retry, reopen");
+            check(coverage.column(0,0,0,1).equals(new CoverageStore.Stamp(21,1)),"latest durable coverage reopens");
+
+            coverage.remote(-1,1,64);
+            coverage.beginWrite(0,0,-1,1);
+            for(int y=-1;y<=0;y++)coverage.received(0,y,0,22,4,false);
+            var refining=coverage;var dbPath=path.resolveSibling("coverage.rocksdb");
+            db=CoverageStore.openDatabase(dbPath).join();
+            try{
+                // No received() here: only beginWrite() can invalidate the two snapshots.
+                refining.checkpoint(()->refining.beginWrite(0,0,-1,1));
+                for(int py=-1;py<=0;py++)check(db.get(guard(py))[0]==1,"beginWrite must invalidate both page snapshots");
+                refining.checkpoint(()->{});
+                for(long version:new long[]{22,21}){
+                    refining.restrict(0,0,-1,1,version);
+                    for(int py=-1;py<=0;py++)check(db.get(guard(py))[0]==0,"non-authoritative no-op restrict set a guard");
+                    refining.checkpoint(()->{throw new AssertionError("no-op restrict queued a page for checkpoint");});
+                }
+                check(refining.column(0,0,-1,1).equals(new CoverageStore.Stamp(22,4)),"coarse coverage remains committed");
+                var unsafeField=Unsafe.class.getDeclaredField("theUnsafe");unsafeField.setAccessible(true);
+                var world=(World)((Unsafe)unsafeField.get(null)).allocateInstance(World.class);
+                world.db=db;world.guard=guard(0);world.setCoverage(refining);
+                var source=VoxelizedSection.createEmpty().setPosition(0,0,0);
+                Arrays.fill(source.section,Mapper.composeMappingId((byte)15,1,0));source.lvl0NonAirCount=4096;
+                var batch=new RemoteLodWorld.Batch(world);
+                try{
+                    synchronized(refining){RemoteLodWorld.insertSparse(world,source,0,22,false,batch);}
+                    check(refining.column(0,0,0,1).equals(new CoverageStore.Stamp(22,0)),"same-version fine voxels accepted");
+                }finally{batch.abort();}
+            }finally{CoverageStore.closeDatabase(dbPath);}
+            coverage.closeUnconfirmed();coverage=new CoverageStore(path);coverage.remote(-1,1,64);
+            check(coverage.column(0,0,0,1).level()==5,"unconfirmed refinement must invalidate old coarse coverage on reopen");
+            check(coverage.column(0,0,-1,0).equals(new CoverageStore.Stamp(22,4)),"untouched vertical page remains committed");
+            System.out.println("COVERAGE_CHECKPOINT_PASS concurrent flush/write, stale snapshot across pages, pending save, failure retry, no-op restrict, guarded refinement and reopen");
         }finally{
             pool.shutdownNow();check(pool.awaitTermination(10,TimeUnit.SECONDS),"checkpoint worker stopped");coverage.closeUnconfirmed();
             try(var files=Files.walk(root)){for(var file:files.sorted(java.util.Comparator.reverseOrder()).toList())Files.delete(file);}

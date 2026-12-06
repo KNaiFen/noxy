@@ -7,6 +7,8 @@ import me.cortex.voxy.commonImpl.VoxyCommon;
 import static me.cortex.voxy.common.world.WorldEngine.*;
 
 public class WorldUpdater {
+    public static final long WROTE_NON_AIR = 1L << 14;
+
     //Executes an update to the world and automatically updates all the parent mip layers up to level 4 (e.g. where 1 chunk section is 1 block big)
 
     //NOTE: THIS RUNS ON THE THREAD IT WAS EXECUTED ON, when this method exits, the calling method may assume that VoxelizedSection is no longer needed
@@ -101,6 +103,7 @@ public class WorldUpdater {
 
         int airCount = 0;
         boolean didStateChange = false;
+        boolean wroteNonAir = false;
 
 
         //TODO: remove the nonAirCountDelta stuff if level != 0
@@ -147,6 +150,7 @@ public class WorldUpdater {
                     long newId = vdat[i];
                     long oldId = secD[cSecIdx];
                     didStateChange |= newId != oldId;
+                    wroteNonAir |= !Mapper.isAir(newId);
                     secD[cSecIdx] = newId;
                 }
             }
@@ -155,6 +159,7 @@ public class WorldUpdater {
         long status = 0;
         status |= didStateChange?1:0;
         status |= Integer.toUnsignedLong(airCount)<<1;//VERY VERY VERY IMPORTANT NOTE: IS 13 BITS BIG NOT 12 BITS (since it can be 4096 which is 6 bits large)
+        status |= wroteNonAir ? WROTE_NON_AIR : 0;
         return status;
     }
 }

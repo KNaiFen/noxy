@@ -86,6 +86,7 @@ public final class RemoteLodWorld {
         var state=world.getCoverage();
         if(!state.accepts(source.x,source.y,source.z,version,minimum))return;
         try{
+            state.beginWrite(source.x,source.z,source.y,source.y+1);
             writeLevels(world,source,minimum,batch);
             state.received(source.x,source.y,source.z,version,minimum,air);
         }catch(RuntimeException | Error failure){
@@ -101,6 +102,7 @@ public final class RemoteLodWorld {
             try{
                 long status=WorldUpdater.insertSectionLvlIntoWorld(source,target);
                 boolean save=(status&1)!=0||!target.isStored();
+                boolean wroteNonAir=level>0&&(status&WorldUpdater.WROTE_NON_AIR)!=0;
                 if(level==0){target.addNonEmptyBlockCount(source.lvl0NonAirCount-(4096-(int)((status>>1)&8191)));save|=target.updateLvl0State();}
                 int neighbors=0;
                 if((status&1)!=0){
@@ -112,7 +114,7 @@ public final class RemoteLodWorld {
                     neighbors|=((source.z^(source.z+1))>>(level+1))==0?0:32;
                 }
                 int child=level>0?1<<WorldSection.getChildIndex((source.x>>level)&1,(source.y>>level)&1,(source.z>>level)&1):0;
-                batch.add(target,neighbors,child,save);
+                batch.add(target,neighbors,child,wroteNonAir,save);
             }finally{target.release();}
         }
     }
@@ -122,11 +124,17 @@ public final class RemoteLodWorld {
         private final java.util.Map<Long,Node> pending=new java.util.HashMap<>();
         private final java.util.Set<Long> touchedPages=new java.util.HashSet<>();
         public Batch(WorldEngine world){this.world=world;}
-        private void add(WorldSection section,int neighbors,int children,boolean save){
+        private void add(WorldSection section,int neighbors,int child,boolean wroteNonAir,boolean save){
             var node=pending.get(section.key);
             if(node==null){section.acquire();node=new Node(section);pending.put(section.key,node);}
             if(save&&!node.save)world.getCoverage().awaitingSave(section.key);
-            node.neighbors|=neighbors;node.children|=children;node.save|=save;node.updated=true;
+            if(wroteNonAir){
+                node.knownOccupied|=child;node.scanChildren&=~child;
+            }else{
+                // This write may have overwritten the non-AIR voxels proven by an earlier one.
+                node.knownOccupied&=~child;node.scanChildren|=child;
+            }
+            node.neighbors|=neighbors;node.save|=save;node.updated=true;
         }
         public void flushIfFull(){if(pending.size()>=MAX_PENDING)finish();}
         /** Publish completed voxels now, retaining only nodes still awaiting a save. */
@@ -135,11 +143,17 @@ public final class RemoteLodWorld {
                 for(var it=pending.values().iterator();it.hasNext();){
                     var node=it.next();if(!node.updated)continue;
                     var section=node.section;
-                    if(section.lvl>0){int children=section.getNonEmptyChildren();occupancy(section,node.children);node.save|=children!=section.getNonEmptyChildren();}
+                    if(section.lvl>0){
+                        int children=section.getNonEmptyChildren();
+                        if(node.knownOccupied!=0)section._unsafeSetNonEmptyChildren((byte)(children|node.knownOccupied));
+                        if(node.scanChildren!=0)occupancy(section,node.scanChildren);
+                        node.save|=children!=section.getNonEmptyChildren();
+                        node.knownOccupied=0;node.scanChildren=0;
+                    }
                     // Coverage can change the rendered split without changing stored voxels.
                     world.markDirty(section,WorldEngine.DEFAULT_UPDATE_FLAGS|(node.save?0:WorldEngine.UPDATE_TYPE_DONT_SAVE),node.neighbors);
                     if(node.save)world.getCoverage().awaitingSave(section.key);
-                    node.updated=false;node.neighbors=0;node.children=0;
+                    node.updated=false;node.neighbors=0;
                     if(!node.save){it.remove();section.release();}
                 }
             }
@@ -164,7 +178,7 @@ public final class RemoteLodWorld {
             }
         }
         private static final class Node {
-            final WorldSection section;int neighbors,children;boolean save,updated;
+            final WorldSection section;int neighbors,knownOccupied,scanChildren;boolean save,updated;
             Node(WorldSection section){this.section=section;}
         }
     }
