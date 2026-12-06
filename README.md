@@ -5,7 +5,9 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.37`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.37+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.37+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.38`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.38+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.38+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+
+`0.1.38` 面向客户端远程远景 LOD 接收链路优化覆盖索引守卫、体素占用判定与远程稀疏日志，磁盘与接口保持向后兼容（`displayTest="IGNORE_ALL_VERSION"`，不影响多人服准入，且与 `Voxy Distant 0.2.73`/`0.2.74` 双向兼容）：`CoverageStore.restrict()` 改为先确认版本变化再写盘守卫（`RemoteLodWorld.insertSparse()` 在稀疏体素写入前兜底守卫以保护同版本细化），消除热缓存同版本通知的无谓 fsync；`CoverageStore.beginWrite()` 新增无临时集合快路径，`checkpointIfDue()` 改为常规 5s / 页预算压力 1s 自适应节拍，`Directory.fromCoverage()` 复用临时缓冲；`WorldUpdater.insertSectionLvlIntoWorld()` 新增 `WROTE_NON_AIR` 正证据位，使 `RemoteLodWorld.Batch.publish()` 对非空气写入直接跳过 4,096 体素 `occupancy()` 扫描（全空气写入仍精确扫描以修补任何历史旧掩码）；`NodeManager` 在远程稀疏模式下抑制预期内的 `childExistence == 0` 伪告警日志刷屏（保留本地原版模式告警）。建议配套 Voxy Distant `0.2.74` 与 Photon-Noxy `0.4.48`。
 
 `0.1.37` 集中修复 11 项高/中危渲染、并发、存储与信标缺陷并新增 `CoverageStore.local()` 跨仓接口：修复 `HierarchicalOcclusionTraverser` 向 `GL_MAP_READ_BIT` 只读 GPU 映射缓冲回写计数、`DownloadStream` 回调抛错泄漏 fence/配额及中断关闭清理、`RemoteLodWorld.Batch` 异常泄漏 section 引用与 `abort()` 失败清理、`Mapper` 卸载 Mod 后随机覆盖正常方块反向映射/死循环（改为只读确定性空气占位且保留原 NBT）；加固 `CoverageStore.beginWrite` 先同步落盘 guard 再登记 `unsafePages`、迁移/世界构造失败自动关闭 RocksDB 句柄，并新增 `CoverageStore.local()` 支持停收远程远景后安全恢复本地采集；为 `DistantObjectRenderer` / `NormalBeaconCore` 补齐构造回滚与失败隔离（保持 `getObjectRenderer()` 非空兼容）、修复 `SeenBeacons` 关闭残留与退回主菜单引用泄漏、修正无光影 Normal 管线预乘合成消除远景信标/水亚像素 `coverage²` 衰减，并统一钳制 `IrisShaderPatch` 渲染缩放。建议配套 Voxy Distant `0.2.71` 与 Photon-Noxy `0.4.48`。
 
