@@ -341,8 +341,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
             glViewport(0, 0, viewport.width, viewport.height);
             glDisable(GL_SCISSOR_TEST);
             glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-            useTranslucentStencil();
-            ((AbstractSectionRenderer)this.sectionRenderer).renderTranslucent(viewport);
+            this.renderTranslucent(viewport, true);
         }
     }
 

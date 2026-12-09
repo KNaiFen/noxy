@@ -3,6 +3,8 @@ package me.cortex.voxy.common.voxelization;
 import me.cortex.voxy.common.world.other.Mapper;
 import me.cortex.voxy.common.world.other.Mipper;
 
+import java.util.Arrays;
+
 public class WorldVoxilizedSectionMipper {
     private static int G(int x, int y, int z) {
         return ((y<<8)|(z<<4)|x);
@@ -22,6 +24,17 @@ public class WorldVoxilizedSectionMipper {
 
     public static void mipSection(VoxelizedSection section, Mapper mapper) {
         var data = section.section;
+        long voxel = data[0];
+        int firstDifferent = 1;
+        while (firstDifferent < 4096 && data[firstDifferent] == voxel) firstDifferent++;
+        if (firstDifferent == 4096) {
+            for (int level = 1; level <= 4; level++) {
+                int start = VoxelizedSection.getBaseIndexForLevel(level);
+                voxel = Mipper.mip(voxel, voxel, voxel, voxel, voxel, voxel, voxel, voxel, mapper, 1 << (level - 1));
+                Arrays.fill(data, start, start + (4096 >> (level * 3)), voxel);
+            }
+            return;
+        }
 
         //Mip L1
         int i = 0;

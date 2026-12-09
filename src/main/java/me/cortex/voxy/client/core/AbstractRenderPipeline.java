@@ -145,8 +145,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         // Iris must copy the opaque source depth before deferred LOD water writes the translucent targets.
         boolean deferredInIris = this instanceof IrisVoxyRenderPipeline iris && iris.deferFrameTranslucents();
         if (!deferredInIris && !(this instanceof NormalRenderPipeline normal && normal.hasBeacons())) {
-            if (this.sableDeferredFrame()) useTranslucentStencil();
-            rs.renderTranslucent(viewport);
+            this.renderTranslucent(viewport, this.sableDeferredFrame());
         }
         GPUTiming.INSTANCE.marker();
 
@@ -267,11 +266,14 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         glStencilMask(0x00);
     }
 
-    protected static void useTranslucentStencil() {
-        glEnable(GL_STENCIL_TEST);
-        glStencilFunc(GL_EQUAL, 1, 0x01);
-        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-        glStencilMask(0x00);
+    protected final void renderTranslucent(Viewport<?> viewport, boolean terrainStencil) {
+        if (terrainStencil) {
+            glEnable(GL_STENCIL_TEST);
+            glStencilFunc(GL_EQUAL, 1, 0x01);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            glStencilMask(0x00);
+        }
+        ((AbstractSectionRenderer) this.sectionRenderer).renderTranslucent(viewport);
     }
 
     protected final void writeStencilDepth(FullscreenBlit shader, int reference, int mask) {

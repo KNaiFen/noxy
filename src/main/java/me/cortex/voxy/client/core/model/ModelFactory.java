@@ -855,10 +855,7 @@ public class ModelFactory {
             if (!this.biomes.isEmpty()) {
                 uploadResult.biomeUploadIndex = biomeIndex;
                 long clrUploadPtr = (uploadResult.biomeUpload = new MemoryBuffer(4L * this.biomes.size())).address;
-                for (var biome : this.biomes) {
-                    MemoryUtil.memPutInt(clrUploadPtr, this.captureBiomeColour(colourProvider, blockState, biome));
-                    clrUploadPtr += 4;
-                }
+                this.writeBiomeColours(clrUploadPtr, colourProvider, blockState);
             }
         }
         uploadPtr += 4;
@@ -1066,10 +1063,7 @@ public class ModelFactory {
             int biomeIndex = (i++) * this.biomes.size();
             MemoryUtil.memPutLong(modelUpPtr, Integer.toUnsignedLong(entry.left())|(Integer.toUnsignedLong(biomeIndex)<<32));modelUpPtr+=8;
             long clrUploadPtr = result.biomeColourBuffer.address + biomeIndex * 4L;
-            for (var biomeE : this.biomes) {
-                MemoryUtil.memPutInt(clrUploadPtr, this.captureBiomeColour(colourProvider, entry.right(), biomeE));
-                clrUploadPtr += 4;
-            }
+            this.writeBiomeColours(clrUploadPtr, colourProvider, entry.right());
         }
 
         return result;
@@ -1082,6 +1076,13 @@ public class ModelFactory {
     private int captureBiomeColour(BlockColor colourProvider, BlockState state, Biome biome) {
         if (biome == null) biome = this.DEFAULT_BIOME;
         return biome == null ? 0xFFFFFFFF : this.captureColourConstant(colourProvider, state, biome) | 0xFF000000;
+    }
+
+    private void writeBiomeColours(long ptr, BlockColor provider, BlockState state) {
+        for (var biome : this.biomes) {
+            MemoryUtil.memPutInt(ptr, this.captureBiomeColour(provider, state, biome));
+            ptr += 4;
+        }
     }
 
     //TODO: add a method to detect biome dependent colours (can do by detecting if getColor is ever called)

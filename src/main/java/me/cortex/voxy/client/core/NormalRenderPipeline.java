@@ -81,8 +81,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
                 beaconCore.render(viewport,colourSSAOTex.id,fb.getDepthTex().id,source,earlySourceDepth.texture(),partial);
                 beaconCore.merge(fb.framebuffer.id);
             }
-            useTranslucentStencil();
-            ((me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer)sectionRenderer).renderTranslucent(viewport);
+            this.renderTranslucent(viewport, true);
             lateFinish=true;
             finish(viewport,lateSource,lateWidth,lateHeight);
         } finally {

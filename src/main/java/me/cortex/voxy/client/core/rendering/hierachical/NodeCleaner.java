@@ -91,27 +91,6 @@ public class NodeCleaner {
             throw failure;
         }
 
-        /*
-        this.nodeManager.setClear(new NodeManager.ICleaner() {
-            @Override
-            public void alloc(int id) {
-                NodeCleaner.this.allocIds.add(id);
-                NodeCleaner.this.freeIds.remove(id);
-            }
-
-            @Override
-            public void move(int from, int to) {
-                NodeCleaner.this.allocIds.remove(to);
-                glCopyNamedBufferSubData(NodeCleaner.this.visibilityBuffer.id, NodeCleaner.this.visibilityBuffer.id, 4L*from, 4L*to, 4);
-            }
-
-            @Override
-            public void free(int id) {
-                NodeCleaner.this.freeIds.add(id);
-                NodeCleaner.this.allocIds.remove(id);
-            }
-        });
-         */
     }
 
 

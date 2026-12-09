@@ -1234,17 +1234,6 @@ public class NodeManager {
             return;
         }
 
-        //TODO: ADJUST AND FIX THIS TO MAKE IT REMOVE THE LAST THING IN QUEUE OR SOMETHING
-        //if (this.activeNodeRequestCount > 100 && WorldEngine.getLevel(pos) < 2) {
-            //Logger.info("Many active requests, declining request at " + WorldEngine.pprintPos(pos));
-        //    this.invalidateNode(nodeId);
-        //    return;
-        //}
-
-
-
-
-
         //TODO:
         // Make it so that if a request is not in flight it has an invalid/null request entry
 

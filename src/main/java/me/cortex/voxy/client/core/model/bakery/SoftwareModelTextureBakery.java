@@ -264,10 +264,6 @@ public class SoftwareModelTextureBakery {
         }
 
         // TODO: support block model entities
-        // BakedBlockEntityModel bbem = null;
-        if (state.hasBlockEntity()) {
-            // bbem = BakedBlockEntityModel.bake(state);
-        }
 
         boolean isAnyShaded = false;
         boolean isAnyDarkend = false;

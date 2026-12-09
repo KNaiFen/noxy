@@ -82,22 +82,15 @@ public class WeakConcurrentCleanableHashMap<K extends LongSupplier, V> {
             } while ((ref = (WeakReference<K>) this.cleanupQueue.poll()) != null);
             this.k2iLock.unlock();
             if (ids.isEmpty()) return;
-            int count = ids.size();
             while (!ids.isEmpty()) {
                 long id = ids.dequeueLong();
                 int bucket = Id2Seg(id, this.i2v.length - 1);
                 var lock = this.i2vLocks[bucket];
                 lock.lock();
                 var val = this.i2v[bucket].remove(id);
+                if (val != null) this.count.decrementAndGet();
                 lock.unlock();
-                if (val != null) {
-                    this.valueCleaner.accept(val);
-                } else {
-                    count--;
-                }
-            }
-            if (this.count.addAndGet(-count)<0) {
-                throw new IllegalStateException();
+                if (val != null) this.valueCleaner.accept(val);
             }
         }
     }

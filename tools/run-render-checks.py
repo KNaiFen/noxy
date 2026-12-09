@@ -44,10 +44,11 @@ def run(args, name):
 
 section_fixture = [ROOT / 'tools/render-checks' / args.variant / 'SodiumSection.java'] if 'ChunkBoundsReloadCheck' in checks else []
 sable_fixture = [ROOT / 'tools/render-checks/sable/SubLevelContainer.java'] if {'SablePlotGuardCheck', 'SableDepthOcclusionCheck', 'CompatHardeningCheck'}.intersection(checks) else []
+depth_fixture = ['ObjectDepthCheck'] if 'HistoryBugPropertyCheck' in checks and 'ObjectDepthCheck' not in checks else []
 run([JAVA / 'javac.exe', '-encoding', 'UTF-8', '-proc:none', '-cp', cp, '-d', OUT,
      ROOT / 'tools/render-checks/RunRegression.java',
      *section_fixture, *sable_fixture,
-     *[ROOT / 'tools/render-checks' / (name + '.java') for name in checks]], 'compile')
+     *[ROOT / 'tools/render-checks' / (name + '.java') for name in checks + depth_fixture]], 'compile')
 for name in checks:
     if name in ('ShadowReceiverCheck', 'ShadowCompareCheck'):
         run([*launch, name, photon / 'shaders/include/lighting/shadows/lod.glsl'], name)

@@ -955,10 +955,6 @@ public class RenderDataFactory {
                         }
 
                         long lighter = this.sectionData[bi];
-                        //if (!ModelQueries.faceUsesSelfLighting(Am, facingForward|(axis*2))) {//TODO: check this is right
-                        //    lighter = this.sectionData[bi];
-                        //}
-
                         this.blockMesher.putNext(applyQuadLight(
                                 ((long) facingForward) |//Facing
                                 (A&~LM) |
@@ -1311,15 +1307,6 @@ public class RenderDataFactory {
                     continue;
                 }
 
-                /*
-                {//Dont need this as can just increment everything then -1 in mask
-                    //Compute and increment skips for indexes
-                    long imsk = Integer.toUnsignedLong(~msk);// we only want to increment where there isnt a face
-                    sumA += Long.expand(imsk, X_I_MSK);
-                    sumB += Long.expand(imsk>>11, X_I_MSK);
-                    sumC += Long.expand(imsk>>22, X_I_MSK);
-                }*/
-
                 int faceForwardMsk = msk&lMsk;
                 int iter = msk;
                 while (iter!=0) {
@@ -1407,82 +1394,62 @@ public class RenderDataFactory {
         }
     }
 
-    private void generateXOuterOpaqueGeometry() {
-        //Generate the side faces, hackily, using 0 and 31 mesher
-
-        var ma = this.xAxisMeshers[0];
-        var mb = this.xAxisMeshers[31];
-        ma.finish();
-        mb.finish();
-        ma.doAuxiliaryFaceOffset = false;
-        mb.doAuxiliaryFaceOffset = false;
-
+    private void generateXOuterGeometry(boolean fluid) {
+        var negative = this.xAxisMeshers[0];
+        var positive = this.xAxisMeshers[31];
+        negative.finish();
+        positive.finish();
+        negative.doAuxiliaryFaceOffset = false;
+        positive.doAuxiliaryFaceOffset = false;
+        int[] masks = fluid ? this.fluidMasks : this.opaqueMasks;
         for (int y = 0; y < 32; y++) {
-            int skipA = 0;
-            int skipB = 0;
+            int skipNegative = 0, skipPositive = 0;
             for (int z = 0; z < 32; z++) {
-                int i = y*32+z;
-                int msk = this.opaqueMasks[i];
-                if ((msk & 1) != 0) {//-x
-                    long neighborId = this.neighboringFaces[i];
-                    boolean oki = true;
-                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 4)) {//Not air
-                        long meta = this.modelMan.getModelMetadataFromClientId(this.modelMan.getModelId(Mapper.getBlockId(neighborId)));
-                        if (ModelQueries.isFullyOpaque(meta)) {
-                            oki = false;
-                        } else if (CHECK_NEIGHBOR_FACE_OCCLUSION && ModelQueries.faceOccludes(meta, (2 << 1) | (1 - 0))) {
-                            //TODO check self occlsion
-                            oki = false;
-                        }
-                    }
-                    if (oki) {
-                        ma.skip(skipA); skipA = 0;
-                        long A = this.sectionData[(i<<5) * 2];
-                        long Am = this.sectionData[(i<<5) * 2+1];
-                        ma.putNext(applyQuadLight(
-                                0L |
-                                (A&~LM) |
-                                ((neighborId&(0xFFL<<56))>>>1),
-                                Am
-                                )
-                        );
-                    } else {skipA++;}
-                } else {skipA++;}
-
-                if ((msk & (1<<31)) != 0) {//+x
-                    long neighborId = this.neighboringFaces[i+32*32];
-                    boolean oki = true;
-                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 5)) {//Not air
-                        long meta = this.modelMan.getModelMetadataFromClientId(this.modelMan.getModelId(Mapper.getBlockId(neighborId)));
-                        if (ModelQueries.isFullyOpaque(meta)) {
-                            oki = false;
-                        } else if (CHECK_NEIGHBOR_FACE_OCCLUSION && ModelQueries.faceOccludes(meta, (2 << 1) | (1 - 1))) {
-                            //TODO check self occlsion
-                            oki = false;
-                        }
-                    }
-                    if (oki) {
-                        mb.skip(skipB); skipB = 0;
-                        long A = this.sectionData[(i*32+31) * 2];
-                        long Am = this.sectionData[(i*32+31) * 2+1];
-                        mb.putNext(applyQuadLight(
-                                1L |
-                                (A&~LM) |
-                                ((neighborId&(0xFFL<<56))>>>1),
-                                Am
-                                )
-                        );
-                    } else {skipB++;}
-                } else {skipB++;}
+                int row = y * 32 + z;
+                int mask = masks[row];
+                if ((mask & 1) != 0 && this.meshXBoundaryFace(row, 0, fluid, negative, skipNegative)) {
+                    skipNegative = 0;
+                } else skipNegative++;
+                if (mask < 0 && this.meshXBoundaryFace(row, 1, fluid, positive, skipPositive)) {
+                    skipPositive = 0;
+                } else skipPositive++;
             }
-            ma.skip(skipA);
-            mb.skip(skipB);
+            negative.skip(skipNegative);
+            positive.skip(skipPositive);
         }
+        negative.finish();
+        positive.finish();
+        negative.doAuxiliaryFaceOffset = true;
+        positive.doAuxiliaryFaceOffset = true;
+    }
 
-        ma.finish();
-        mb.finish();
-        ma.doAuxiliaryFaceOffset = true;
-        mb.doAuxiliaryFaceOffset = true;
+    private boolean meshXBoundaryFace(int row, int side, boolean fluid, Mesher mesher, int skip) {
+        long neighbor = this.neighboringFaces[row + side * 32 * 32];
+        int i = (row * 32 + 31 * side) * 2;
+        long quad = this.sectionData[i], metadata = this.sectionData[i + 1];
+        if (fluid && ModelQueries.containsFluid(metadata)) {
+            int fluidId = this.modelMan.getFluidClientStateId((int) (quad >>> 26) & 65535);
+            metadata = this.modelMan.getModelMetadataFromClientId(fluidId);
+            // Keep the existing positive-X pass type for waterlogged geometry.
+            quad = (quad & ~(0xFFFFL << 26)) | ((long) fluidId << 26);
+            if (side == 0) quad = (quad & ~0b110L) | getQuadTyping(metadata);
+        }
+        int blockId = Mapper.getBlockId(neighbor);
+        if (blockId != 0 && this.canCullNeighborFace(neighbor, 4 | side)) {
+            int modelId = this.modelMan.getModelId(blockId);
+            long neighborMeta = this.modelMan.getModelMetadataFromClientId(modelId);
+            boolean culled = ModelQueries.isFullyOpaque(neighborMeta)
+                    || CHECK_NEIGHBOR_FACE_OCCLUSION && ModelQueries.faceOccludes(neighborMeta, 5 ^ side);
+            if (fluid) {
+                if (ModelQueries.containsFluid(neighborMeta)) modelId = this.modelMan.getFluidClientStateId(modelId);
+                int selfId = (int) (quad >>> 26) & 65535;
+                culled |= !this.modelMan.isWaterModel(selfId) && ModelQueries.cullsSame(metadata) && modelId == selfId;
+            }
+            if (culled) return false;
+        }
+        mesher.skip(skip);
+        mesher.putNext(applyQuadLight(side | (quad & ~LM) | ((neighbor & (0xFFL << 56)) >>> 1), metadata));
+        return true;
     }
 
     private void generateXInnerFluidGeometry() {
@@ -1589,10 +1556,6 @@ public class RenderDataFactory {
                         }
 
                         long lighter = this.sectionData[bi];
-                        //if (!ModelQueries.faceUsesSelfLighting(Am, facingForward|(axis*2))) {//TODO: check this is right
-                        //    lighter = this.sectionData[bi];
-                        //}
-
                         //Example thing thats just wrong but as example
                         mesher.putNext(applyQuadLight(
                                 ((long) facingForward) |//Facing
@@ -1627,155 +1590,6 @@ public class RenderDataFactory {
                 }
             }
         }
-    }
-
-    private void generateXOuterFluidGeometry() {
-        //Generate the side faces, hackily, using 0 and 31 mesher
-
-        var ma = this.xAxisMeshers[0];
-        var mb = this.xAxisMeshers[31];
-        ma.finish();
-        mb.finish();
-        ma.doAuxiliaryFaceOffset = false;
-        mb.doAuxiliaryFaceOffset = false;
-
-        for (int y = 0; y < 32; y++) {
-            int skipA = 0;
-            int skipB = 0;
-            for (int z = 0; z < 32; z++) {
-                int i = y*32+z;
-                int msk = this.fluidMasks[i];
-                if ((msk & 1) != 0) {//-x
-                    long neighborId = this.neighboringFaces[i];
-                    boolean oki = true;
-
-                    int sidx = (i<<5) * 2;
-                    long A = this.sectionData[sidx];
-                    long Am = this.sectionData[sidx + 1];
-
-                    if (ModelQueries.containsFluid(Am)) {
-                        int modelId = (int) ((A>>26)&0xFFFF);
-                        A &= ~(0xFFFFL<<26);
-                        int fluidId = this.modelMan.getFluidClientStateId(modelId);
-                        A |= Integer.toUnsignedLong(fluidId)<<26;
-                        Am = this.modelMan.getModelMetadataFromClientId(fluidId);
-
-                        //Update quad typing info to be the fluid type
-                        A &= ~0b110L; A |= getQuadTyping(Am);
-                    }
-
-
-                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 4)) {//Not air
-
-                        int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
-                        long meta = this.modelMan.getModelMetadataFromClientId(modelId);
-                        if (ModelQueries.isFullyOpaque(meta)) {
-                            oki = false;
-                        }
-
-                        //Check neighbor face
-                        if (CHECK_NEIGHBOR_FACE_OCCLUSION) {
-                            if (ModelQueries.faceOccludes(meta, (2 << 1) | (1-0))) {
-                                oki = false;
-                            }
-                        }
-
-                        if (ModelQueries.containsFluid(meta)) {
-                            modelId = this.modelMan.getFluidClientStateId(modelId);
-                        }
-
-                        if (!this.modelMan.isWaterModel((int)(A >>> 26) & 65535) && ModelQueries.cullsSame(Am)
-                                && modelId == ((A >>> 26) & 65535)) oki = false;
-                    }
-
-                    if (oki) {
-                        ma.skip(skipA); skipA = 0;
-
-                        //TODO: LIGHTING
-                        long lightData = ((neighborId&(0xFFL<<56))>>>1);//A;
-                        //if (!ModelQueries.faceUsesSelfLighting(Am, facingForward|(axis*2))) {//TODO: check this is right
-                        //    lighter = this.sectionData[bi];
-                        //}
-
-                        ma.putNext(applyQuadLight(
-                                0L |
-                                (A&~LM) |
-                                lightData,
-                                Am
-                                )
-                        );
-                    } else {skipA++;}
-                } else {skipA++;}
-
-                if ((msk & (1<<31)) != 0) {//+x
-                    long neighborId = this.neighboringFaces[i+32*32];
-                    boolean oki = true;
-
-
-                    int sidx = (i*32+31) * 2;
-                    long A = this.sectionData[sidx];
-                    long Am = this.sectionData[sidx + 1];
-
-                    //TODO: check if must cull against next entries face
-                    if (ModelQueries.containsFluid(Am)) {
-                        int modelId = (int) ((A>>26)&0xFFFF);
-                        A &= ~(0xFFFFL<<26);
-                        int fluidId = this.modelMan.getFluidClientStateId(modelId);
-                        A |= Integer.toUnsignedLong(fluidId)<<26;
-                        Am = this.modelMan.getModelMetadataFromClientId(fluidId);
-                    }
-
-
-
-                    if (Mapper.getBlockId(neighborId) != 0 && this.canCullNeighborFace(neighborId, 5)) {//Not air
-                        int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
-                        long meta = this.modelMan.getModelMetadataFromClientId(modelId);
-                        if (ModelQueries.isFullyOpaque(meta)) {
-                            oki = false;
-                        }
-
-                        //Check neighbor face
-                        if (CHECK_NEIGHBOR_FACE_OCCLUSION) {
-                            if (ModelQueries.faceOccludes(meta, (2 << 1) | (1-1))) {
-                                oki = false;
-                            }
-                        }
-
-                        if (ModelQueries.containsFluid(meta)) {
-                            modelId = this.modelMan.getFluidClientStateId(modelId);
-                        }
-
-                        if (!this.modelMan.isWaterModel((int)(A >>> 26) & 65535) && ModelQueries.cullsSame(Am)
-                                && modelId == ((A >>> 26) & 65535)) oki = false;
-                    }
-
-                    if (oki) {
-                        mb.skip(skipB); skipB = 0;
-
-                        //TODO: LIGHTING
-                        long lightData = ((neighborId&(0xFFL<<56))>>>1);//A;
-                        //if (!ModelQueries.faceUsesSelfLighting(Am, facingForward|(axis*2))) {//TODO: check this is right
-                        //    lighter = this.sectionData[bi];
-                        //}
-
-                        mb.putNext(applyQuadLight(
-                                1L |
-                                (A&~LM) |
-                                lightData,
-                                Am
-                                )
-                        );
-                    } else {skipB++;}
-                } else {skipB++;}
-            }
-            ma.skip(skipA);
-            mb.skip(skipB);
-        }
-
-        ma.finish();
-        mb.finish();
-        ma.doAuxiliaryFaceOffset = true;
-        mb.doAuxiliaryFaceOffset = true;
     }
 
     private void generateXNonOpaqueInnerGeometry() {
@@ -1978,7 +1792,7 @@ public class RenderDataFactory {
     private void generateXFaces(int flags) {
         if ((flags & 1) != 0) {
             this.generateXOpaqueInnerGeometry();
-            this.generateXOuterOpaqueGeometry();
+            this.generateXOuterGeometry(false);
 
             for (var mesher : this.xAxisMeshers) {
                 mesher.finish();
@@ -1986,7 +1800,7 @@ public class RenderDataFactory {
         }
         if ((flags & 2) != 0 && !this.hasFlatWater) {
             this.generateXInnerFluidGeometry();
-            this.generateXOuterFluidGeometry();
+            this.generateXOuterGeometry(true);
 
             for (var mesher : this.xAxisMeshers) {
                 mesher.finish();
@@ -2032,25 +1846,6 @@ public class RenderDataFactory {
         }
     }
 
-    private final void buildOccupancy16() {
-        //We basicly want to record all the points where we go from air to solid or solid to air (this is to just get better compression)
-        for (int i = 0; i < 16*16; i++) {
-            int x = (i&15)*2;
-            int y = (i>>4)*2;
-            int A = this.occupancyBarrier(y*32+x); A = (A|(A>>16))&0xFFFF;
-            int B = this.occupancyBarrier(y*32+x+1); B = (B|(B>>16))&0xFFFF;
-            int C = this.occupancyBarrier((y+1)*32+x); C = (C|(C>>16))&0xFFFF;
-            int D = this.occupancyBarrier((y+1)*32+x+1); D = (D|(D>>16))&0xFFFF;
-            int occ = A|B|C|D;
-
-            //Shink to 16 bit
-            //We now have our occlusion mask, fill in our occupancy set
-            for (;occ!=0;occ&=~Integer.lowestOneBit(occ)) {
-                this.occupancy.set(i*16+Integer.numberOfTrailingZeros(occ));
-            }
-        }
-    }
-
     //section is already acquired and gets released by the parent
     public BuiltSection generateMesh(WorldSection section) {
         this.droppedQuads = 0;
@@ -2088,8 +1883,6 @@ public class RenderDataFactory {
         //THE EXCEPTION THAT THIS THROWS CAUSES MAJOR ISSUES
 
         //Copy section data to end of array so that can mutate array while reading safely
-        //section.copyDataTo(this.sectionData, 32*32*32);
-
         //We must reset _everything_ that could have changed as we dont exactly know the state due to how the model id exception
         // throwing system works
         this.quadCount = 0;
@@ -2198,10 +1991,6 @@ public class RenderDataFactory {
         aabb |= Math.max(0,this.maxX-this.minX-1)<<15;
         aabb |= Math.max(0,this.maxY-this.minY-1)<<20;
         aabb |= Math.max(0,this.maxZ-this.minZ-1)<<25;
-
-        //if (this.maxX<=this.minX||this.maxY<=this.minY||this.maxZ<=this.minZ) {
-        //    throw new IllegalStateException("AABB bounds are not valid");
-        //}
 
         MemoryBuffer occupancy = null;
         if (this.occupancy != null && !this.occupancy.isEmpty()) {

@@ -16,7 +16,7 @@ public final class ImplicitInvariantCounterexampleCheck {
         throw new AssertionError(name + " must reject its input");
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         int fixed = 0;
 
         // NX-CE-1: legal addresses >= 2^33 must remain addressable by unsigned slot decoding.
@@ -143,6 +143,38 @@ public final class ImplicitInvariantCounterexampleCheck {
             System.out.println("CONTRACT_PASS NX-CE-8 Mapper.withBlockBiome replaces low 27 packed bits");
         }
 
+        // NX-CE-10: a clear during a cleanup callback must not subtract a removed entry twice.
+        {
+            var cleanupEntered = new java.util.concurrent.CountDownLatch(1);
+            var cleanupResume = new java.util.concurrent.CountDownLatch(1);
+            var map = new me.cortex.voxy.common.thread.WeakConcurrentCleanableHashMap<java.util.function.LongSupplier, Object>(value -> {
+                cleanupEntered.countDown();
+                try {
+                    if (!cleanupResume.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("clear did not complete");
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            java.util.function.LongSupplier key = () -> 0;
+            map.computeIfAbsent(key, Object::new);
+            var field = map.getClass().getDeclaredField("k2i");
+            field.setAccessible(true);
+            var refs = (java.util.Map<?, ?>) field.get(map);
+            ((java.lang.ref.Reference<?>) refs.keySet().iterator().next()).enqueue();
+            var cleaner = new java.util.concurrent.FutureTask<Void>(() -> { map.cleanup(); return null; });
+            Thread.ofPlatform().daemon().start(cleaner);
+            try {
+                if (!cleanupEntered.await(5, java.util.concurrent.TimeUnit.SECONDS) || !map.clear().isEmpty()) {
+                    throw new AssertionError("removed entry remained visible during cleanup");
+                }
+            } finally {
+                cleanupResume.countDown();
+            }
+            cleaner.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            if (map.size() != 0) throw new AssertionError("clear and cleanup disagreed on size");
+            fixed++;
+            System.out.println("FIX_PASS NX-CE-10 weak map cleanup and clear account for each removal once");
+        }
         System.out.println("NOXY_INVARIANT_REGRESSION_SUMMARY fixed=" + fixed + " contracts=1 ALL_PASS");
     }
 }

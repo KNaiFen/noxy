@@ -27,7 +27,7 @@ public class ObjectDepthCheck {
         public GlBuffer getRenderList() { return null; }
     }
 
-    private static final class Scene implements AutoCloseable {
+    static final class Scene implements AutoCloseable {
         final boolean zero, reverse;
         final RenderProperties properties;
         final View view;
@@ -338,6 +338,32 @@ public class ObjectDepthCheck {
                 }
             }
         } finally { normalMesh.free(); patchMesh.free(); }
+    }
+
+    static void checkActiveSourceBounds(Scene scene, SplittableRandom rng) {
+        int backingWidth = scene.width * 2, backingHeight = scene.height * 2;
+        int activeWidth = rng.nextInt(scene.width / 2, backingWidth);
+        int activeHeight = rng.nextInt(scene.height / 2, backingHeight);
+        scene.reset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, false);
+        glClearTexImage(scene.sourceDepth, 0, GL_DEPTH_COMPONENT, GL_FLOAT, new float[]{1});
+        scene.renderer.beginFrame();
+        scene.renderer.setInstances(List.of(scene.instance(3, RED, 0, new Matrix4f())));
+        scene.renderer.render(scene.view, scene.source, scene.target, scene.terrain,
+                new int[]{scene.colour}, scene.sourceProjection,
+                (float) activeWidth / backingWidth, (float) activeHeight / backingHeight);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, scene.source);
+        float[] depth = new float[backingWidth * backingHeight];
+        glReadPixels(0, 0, backingWidth, backingHeight, GL_DEPTH_COMPONENT, GL_FLOAT, depth);
+        var expected = scene.depth(scene.sourceProjection, 3);
+        if (Math.abs(depth[(activeHeight / 2) * backingWidth + activeWidth / 2] - expected) > 2e-6) {
+            throw new AssertionError("source bridge missed the active center");
+        }
+        for (int y = 0; y < backingHeight; y++) for (int x = 0; x < backingWidth; x++) {
+            if ((x >= activeWidth || y >= activeHeight) && depth[y * backingWidth + x] != 1) {
+                throw new AssertionError("source bridge wrote outside the SR region");
+            }
+        }
+        error("random SR active area");
     }
 
     public static void main(String[] args) throws ReflectiveOperationException {

@@ -6,8 +6,13 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongSupplier;
 import me.cortex.voxy.client.iris.IrisShaderPatch;
 import me.cortex.voxy.client.core.rendering.building.OccupancySet;
+import me.cortex.voxy.client.core.RenderProperties;
+import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.core.rendering.Viewport;
+import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.client.core.util.RingTracker;
 import me.cortex.voxy.client.core.util.ScanMesher2D;
 import me.cortex.voxy.common.config.compressors.LZ4Compressor;
@@ -15,22 +20,40 @@ import me.cortex.voxy.common.config.compressors.ZSTDCompressor;
 import me.cortex.voxy.common.config.NoxyRenderConfig;
 import me.cortex.voxy.common.thread.Service;
 import me.cortex.voxy.common.thread.ServiceManager;
+import me.cortex.voxy.common.thread.PerThreadContextExecutor;
+import me.cortex.voxy.common.thread.WeakConcurrentCleanableHashMap;
 import me.cortex.voxy.common.util.AllocationArena;
 import me.cortex.voxy.common.util.HierarchicalBitSet;
 import me.cortex.voxy.common.util.MemoryBuffer;
+import me.cortex.voxy.common.util.Pair;
 import me.cortex.voxy.common.world.ActiveSectionTracker;
 import me.cortex.voxy.common.world.WorldSection;
+import me.cortex.voxy.common.world.WorldEngine;
+import me.cortex.voxy.common.world.service.SectionSavingService;
 import me.cortex.voxy.common.world.other.FlatWaterSummary;
 import me.cortex.voxy.common.world.other.Mapper;
 import me.cortex.voxy.common.world.other.Mipper;
 import me.cortex.voxy.common.world.remote.CoverageStore;
 import org.lwjgl.system.MemoryUtil;
+import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL;
+
+import static org.lwjgl.glfw.GLFW.*;
 
 /**
  * Property-based tests translating Noxy self-maintained bug fixes (a023ba12..39ff9a67)
  * into deterministic randomized universal properties.
  */
 public final class HistoryBugPropertyCheck {
+    private static final class TestViewport extends Viewport<TestViewport> {
+        TestViewport() { super(new RenderProperties(false, false, false)); }
+        @Override public GlBuffer getRenderList() { return null; }
+    }
+
+    private record TestLongKey(long id) implements LongSupplier {
+        @Override public long getAsLong() { return this.id; }
+    }
+
     @FunctionalInterface
     interface Trial {
         void run(SplittableRandom rng, int trial) throws Exception;
@@ -758,6 +781,329 @@ public final class HistoryBugPropertyCheck {
             }
         });
 
+        // 20. Remote octant occupancy matches a direct voxel scan for full updates.
+        forAll("RemoteLodWorld_Occupancy_MatchesNaiveFullScan", "b87beab8", 250, 0xB87BEAB8L, (rng, trial) -> {
+            var section = WorldSection._createRawUntrackedUnsafeSection(1, trial, -trial, 3);
+            section.acquire();
+            try {
+                long[] blocks = section._unsafeGetRawDataArray();
+                int expected = fillAndScanOctants(blocks, rng);
+                me.cortex.voxy.common.world.remote.RemoteLodWorld.occupancy(section);
+                if ((section.getNonEmptyChildren() & 255) != expected) throw new AssertionError("occupancy mismatch actual=" + (section.getNonEmptyChildren() & 255) + " expected=" + expected);
+            } finally { section.release(); }
+        });
+
+        // 21. Partial occupancy updates preserve untouched octants and match the same naive scan.
+        forAll("RemoteLodWorld_Occupancy_PartialMaskPreservesOtherOctants", "b87beab8", 250, 0xB87BEAB9L, (rng, trial) -> {
+            var section = WorldSection._createRawUntrackedUnsafeSection(1, trial, 4, -trial);
+            section.acquire();
+            try {
+                long[] blocks = section._unsafeGetRawDataArray();
+                int occupied = fillAndScanOctants(blocks, rng);
+                int old = rng.nextInt(256), changed = rng.nextInt(256);
+                section._unsafeSetNonEmptyChildren((byte) old);
+                int expected = (old & ~changed) | (occupied & changed);
+                me.cortex.voxy.common.world.remote.RemoteLodWorld.occupancy(section, changed);
+                if ((section.getNonEmptyChildren() & 255) != expected) throw new AssertionError("partial occupancy mismatch");
+            } finally { section.release(); }
+        });
+
+        // 22. Concurrent per-id insertion remains single-flight and stale keys are cleaned once.
+        var mapWorkers = Executors.newFixedThreadPool(4);
+        try {
+            forAll("WeakConcurrentCleanableHashMap_ConcurrentComputeIfAbsent", "54a46b0b", 200, 0x54A46B0BL, (rng, trial) -> {
+                AtomicInteger cleaned = new AtomicInteger();
+                var map = new WeakConcurrentCleanableHashMap<TestLongKey, Object>(value -> cleaned.incrementAndGet());
+                int keyCount = 1 + rng.nextInt(64);
+                var keys = new TestLongKey[keyCount];
+                for (int i = 0; i < keyCount; i++) keys[i] = new TestLongKey(i);
+                var results = new ConcurrentHashMap<Long, Object>();
+                var futures = new ArrayList<Future<?>>();
+                for (int worker = 0; worker < 4; worker++) {
+                    int offset = rng.nextInt(keyCount);
+                    futures.add(mapWorkers.submit(() -> {
+                        for (int index = 0; index < keyCount; index++) {
+                            var key = keys[(index + offset) % keyCount];
+                            Object value = map.computeIfAbsent(key, Object::new);
+                            Object previous = results.putIfAbsent(key.id(), value);
+                            if (previous != null && previous != value) throw new AssertionError("duplicate value for id=" + key.id());
+                        }
+                    }));
+                }
+                for (var future : futures) future.get();
+                for (int op = 0; op < 128; op++) {
+                    var key = keys[rng.nextInt(keyCount)];
+                    if (map.computeIfAbsent(key, Object::new) != results.get(key.id())) throw new AssertionError("read changed value for id=" + key.id());
+                }
+                if (map.size() != keyCount || results.size() != keyCount) throw new AssertionError("map lost or duplicated keys");
+                var keyToIdField = WeakConcurrentCleanableHashMap.class.getDeclaredField("k2i");
+                keyToIdField.setAccessible(true);
+                var keyToId = (it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<?>) keyToIdField.get(map);
+                int removeCount = rng.nextInt(keyCount + 1);
+                for (Object reference : keyToId.keySet()) {
+                    long id = keyToId.getLong(reference);
+                    if (id < removeCount) ((java.lang.ref.Reference<?>) reference).enqueue();
+                }
+                map.cleanup();
+                if (map.size() != keyCount - removeCount) throw new AssertionError("cleanup size mismatch");
+                if (cleaned.get() != removeCount) throw new AssertionError("cleanup callback mismatch");
+                for (int id = removeCount; id < keyCount; id++) if (map.computeIfAbsent(keys[id], Object::new) != results.get((long) id)) throw new AssertionError("cleanup removed a live key");
+            });
+        } finally { mapWorkers.shutdownNow(); }
+
+        // 23. Per-thread contexts are cleaned once at shutdown after concurrent calls drain.
+        var contextWorkers = Executors.newFixedThreadPool(4);
+        var contextCtor = PerThreadContextExecutor.class.getDeclaredConstructor(java.util.function.Supplier.class, java.util.function.Consumer.class);
+        contextCtor.setAccessible(true);
+        var contextRun = PerThreadContextExecutor.class.getDeclaredMethod("run");
+        contextRun.setAccessible(true);
+        try {
+            forAll("PerThreadContextExecutor_ConcurrentShutdownCleansEachContextOnce", "54a46b0b", 200, 0x54A46B0CL, (rng, trial) -> {
+                int calls = 1 + rng.nextInt(32);
+                AtomicInteger runs = new AtomicInteger();
+                var contexts = new ConcurrentHashMap<Thread, AtomicInteger>();
+                java.util.function.Supplier<Pair<Runnable, Runnable>> factory = () -> {
+                    Thread thread = Thread.currentThread();
+                    var cleaned = new AtomicInteger();
+                    if (contexts.putIfAbsent(thread, cleaned) != null) throw new AssertionError("thread got two contexts");
+                    return new Pair<>(() -> {
+                        if (thread != Thread.currentThread()) throw new AssertionError("context ran on a different thread");
+                        runs.incrementAndGet();
+                    }, cleaned::incrementAndGet);
+                };
+                var executor = contextCtor.newInstance(factory, (java.util.function.Consumer<Exception>) e -> { throw new AssertionError(e); });
+                try {
+                    var futures = new ArrayList<Future<?>>();
+                    for (int i = 0; i < calls; i++) futures.add(contextWorkers.submit(() -> contextRun.invoke(executor)));
+                    for (var future : futures) if (!(boolean) future.get(5, TimeUnit.SECONDS)) throw new AssertionError("call rejected before shutdown");
+                } finally { executor.shutdown(); }
+                if (runs.get() != calls || contexts.values().stream().anyMatch(count -> count.get() != 1)
+                        || (boolean) contextRun.invoke(executor)) throw new AssertionError("context leaked, cleaned twice or admitted a late call");
+            });
+        } finally { contextWorkers.shutdownNow(); }
+
+        // 24. Model face-layer rectangles reconstruct every randomized discrete depth plane.
+        var splitLayers = Class.forName("me.cortex.voxy.client.core.model.ModelFaceLayers").getDeclaredMethod("split",
+                Class.forName("me.cortex.voxy.client.core.model.ColourDepthTextureData"), int.class);
+        splitLayers.setAccessible(true);
+        forAll("ModelFaceLayers_DiscreteDepthRectanglesReconstructPixels", "8846b750+6ec920a1", 250, 0x8846B750L, (rng, trial) -> {
+            int bands = 2 + rng.nextInt(3);
+            int[] colours = new int[256], depths = new int[256], bandDepths = new int[bands];
+            int gapStart = rng.nextInt(1, 14), gapEnd = rng.nextInt(gapStart + 1, 16);
+            for (int band = 0; band < bands; band++) bandDepths[band] = band * 12 + rng.nextInt(4);
+            for (int y = 0; y < 16; y++) {
+                int band = Math.min(bands - 1, y * bands / 16);
+                int raw = (int) Math.round(bandDepths[band] * (16777215.0 / 64.0));
+                for (int x = 0; x < 16; x++) {
+                    if (x < gapStart || x >= gapEnd) depths[y * 16 + x] = (raw << 8) | 1;
+                }
+            }
+            var texture = new me.cortex.voxy.client.core.model.ColourDepthTextureData(colours, depths, 16, 16);
+            int[] rectangles = (int[]) splitLayers.invoke(null, texture, me.cortex.voxy.client.core.model.TextureUtils.WRITE_CHECK_STENCIL);
+            if (rectangles == null) throw new AssertionError("valid discrete planes were rejected");
+            int[] reconstructed = new int[256];
+            for (int rectangle : rectangles) {
+                int x0 = rectangle & 15, x1 = (rectangle >>> 4) & 15;
+                int y0 = (rectangle >>> 8) & 15, y1 = (rectangle >>> 12) & 15;
+                int depth = rectangle >>> 16;
+                for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+                    int index = y * 16 + x;
+                    if (reconstructed[index] != 0) throw new AssertionError("overlapping output rectangles");
+                    reconstructed[index] = depth + 1;
+                }
+            }
+            for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+                int expected = x >= gapStart && x < gapEnd ? 0 : bandDepths[Math.min(bands - 1, y * bands / 16)] + 1;
+                if (reconstructed[y * 16 + x] != expected) throw new AssertionError("layer reconstruction mismatch");
+            }
+        });
+
+        // 25. Uniform storage sections retain byte-level format and non-empty counts.
+        forAll("SaveLoadSystem3_UniformSectionCountAndRoundTrip", "save-load-uniform", 250, 0x5A9E104L, (rng, trial) -> {
+            int level = rng.nextInt(4), x = rng.nextInt(1024), y = rng.nextInt(256), z = rng.nextInt(1024);
+            var source = WorldSection._createRawUntrackedUnsafeSection(level, x, y, z);
+            var target = WorldSection._createRawUntrackedUnsafeSection(level, x, y, z);
+            source.acquire(); target.acquire();
+            try {
+                long voxel = rng.nextBoolean() ? 0 : (15L << 27);
+                Arrays.fill(source._unsafeGetRawDataArray(), voxel);
+                var bytes = me.cortex.voxy.common.world.SaveLoadSystem3.serialize(source);
+                if (bytes.size != 16L + WorldSection.SECTION_VOLUME * 2L + 8L) throw new AssertionError("uniform LUT size changed");
+                if (!me.cortex.voxy.common.world.SaveLoadSystem3.deserialize(target, bytes)) throw new AssertionError("uniform section decode failed");
+                if (!Arrays.equals(source._unsafeGetRawDataArray(), target._unsafeGetRawDataArray())) throw new AssertionError("uniform section data changed");
+                if (level == 0 && target.getNonEmptyBlockCount() != (Mapper.isAir(voxel) ? 0 : WorldSection.SECTION_VOLUME)) throw new AssertionError("uniform non-empty count mismatch");
+            } finally { source.release(); target.release(); }
+        });
+
+        // 26. Small randomized LUT sections merge decode and non-empty counting into the same result.
+        forAll("SaveLoadSystem3_RandomLutNonEmptyCount", "save-load-lut-count", 250, 0x5A9E105L, (rng, trial) -> {
+            var source = WorldSection._createRawUntrackedUnsafeSection(0, trial, 1, -trial);
+            var target = WorldSection._createRawUntrackedUnsafeSection(0, trial, 1, -trial);
+            source.acquire(); target.acquire();
+            try {
+                long[] blocks = source._unsafeGetRawDataArray();
+                long[] lut = {0, 1L << 27, 2L << 27, 3L << 27, 15L << 27};
+                int expectedCount = 0;
+                for (int i = 0; i < blocks.length; i++) {
+                    blocks[i] = lut[rng.nextInt(lut.length)];
+                    if (!Mapper.isAir(blocks[i])) expectedCount++;
+                }
+                var bytes = me.cortex.voxy.common.world.SaveLoadSystem3.serialize(source);
+                if (!me.cortex.voxy.common.world.SaveLoadSystem3.deserialize(target, bytes)) throw new AssertionError("random LUT section decode failed");
+                if (!Arrays.equals(blocks, target._unsafeGetRawDataArray()) || target.getNonEmptyBlockCount() != expectedCount) throw new AssertionError("decoded data/count mismatch");
+            } finally { source.release(); target.release(); }
+        });
+
+        checkSaveRetries();
+        checkRenderBounds();
+
         System.out.println("HISTORY_BUG_PBT_SUMMARY properties=" + totalProperties + " total_trials=" + totalTrials + " ALL_PASS");
+    }
+
+    private static int fillAndScanOctants(long[] blocks, SplittableRandom rng) {
+        int[] rates = rng.ints(8, 0, 3).toArray();
+        int mask = 0;
+        for (int y = 0; y < 32; y++) for (int z = 0; z < 32; z++) for (int x = 0; x < 32; x++) {
+            int octant = x / 16 + 2 * (z / 16) + 4 * (y / 16);
+            int rate = rates[octant];
+            long block = (rate == 1 && rng.nextInt(4096) == 0 || rate == 2 && rng.nextBoolean()) ? 1L << 27 : 0;
+            // Nonzero light in air must not be mistaken for an occupied voxel.
+            long voxel = block | ((long) rng.nextInt(256) << 56);
+            blocks[x + 32 * (z + 32 * y)] = voxel;
+            if (!Mapper.isAir(voxel)) mask |= 1 << octant;
+        }
+        return mask;
+    }
+
+    private static void checkSaveRetries() throws Exception {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        var boot = net.minecraft.server.Bootstrap.class.getDeclaredField("isBootstrapped");
+        boot.setAccessible(true);
+        boot.setBoolean(null, true);
+        net.minecraft.core.registries.BuiltInRegistries.bootStrap();
+        var deadline = SectionSavingService.class.getDeclaredField("retryAfter");
+        deadline.setAccessible(true);
+        var dirty = WorldSection.class.getDeclaredField("isDirty");
+        dirty.setAccessible(true);
+        var storage = new me.cortex.voxy.common.config.section.SectionStorage() {
+            boolean failing;
+            int attempts;
+            long saved;
+            @Override public int loadSection(WorldSection section) { return 1; }
+            @Override public void saveSection(WorldSection section) {
+                attempts++;
+                if (failing) throw new IllegalStateException("injected save failure");
+                saved = section._unsafeGetRawDataArray()[0];
+            }
+            @Override public void putIdMapping(int id, java.nio.ByteBuffer data) {}
+            @Override public it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<byte[]> getIdMappingsData() {
+                return new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+            }
+            @Override public void iteratePositions(int level, java.util.function.LongConsumer action) {}
+            @Override public void flush() {}
+            @Override public void close() {}
+        };
+        var world = new WorldEngine(storage);
+        var manager = new ServiceManager(i -> {});
+        var saving = new SectionSavingService(manager);
+        world.setSaveCallback(saving::enqueueSave);
+        try {
+            forAll("SectionSavingService_FailureRetainsLatestDataAndEnforcesBackoff", "735f4699", 200, 0x735F4699L, (rng, trial) -> {
+                var section = world.acquire(0, trial, 0, 0);
+                try {
+                    storage.failing = true;
+                    int startAttempts = storage.attempts;
+                    section.markDirty();
+                    if (!world.saveSection(section)) throw new AssertionError("initial save was not queued");
+                    int failures = rng.nextInt(1, 8);
+                    long payload = 0;
+                    for (int attempt = 0; attempt < failures; attempt++) {
+                        long before = System.nanoTime();
+                        if (manager.tryRunAJob() != 0) throw new AssertionError("scheduled retry did not run");
+                        long after = System.nanoTime();
+                        long expectedNanos = new long[] {250, 500, 1000, 2000, 4000, 5000, 5000}[attempt] * 1_000_000L;
+                        long retryAt = deadline.getLong(saving);
+                        if (retryAt < before + expectedNanos || retryAt > after + expectedNanos
+                                || saving.canAcceptIngest() || !dirty.getBoolean(section) || saving.getTaskCount() != 1) {
+                            throw new AssertionError("failed write lost its dirty state or backoff");
+                        }
+                        payload = rng.nextLong();
+                        section._unsafeGetRawDataArray()[0] = payload;
+                        section.markDirty();
+                        if (world.saveSection(section) || manager.tryRunAJob() != 3
+                                || storage.attempts != startAttempts + attempt + 1) throw new AssertionError("retry was not coalesced or ran early");
+                        // Advance the scheduler to the deadline without waiting on a wall clock.
+                        deadline.setLong(saving, System.nanoTime());
+                    }
+                    storage.failing = false;
+                    if (manager.tryRunAJob() != 0 || storage.saved != payload || section.shouldSave()
+                            || !section.isStored() || !saving.canAcceptIngest() || saving.getTaskCount() != 0) {
+                        throw new AssertionError("retry did not persist the latest value and release its queue slot");
+                    }
+                } finally {
+                    storage.failing = false;
+                    section.release();
+                }
+            });
+        } finally {
+            saving.shutdown();
+            manager.shutdown();
+            world.free();
+        }
+    }
+
+    private static void checkRenderBounds() throws Exception {
+        if (!glfwInit()) throw new AssertionError("GLFW");
+        long window = 0;
+        try {
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+            window = glfwCreateWindow(32, 32, "Historical render properties", 0, 0);
+            if (window == 0) throw new AssertionError("GL context");
+            glfwMakeContextCurrent(window);
+            GL.createCapabilities();
+            com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
+            forAll("UploadStream_AlignmentIdempotentAndStd140Safe", "f6ada689+878959ba", 400, 0xF6ADA689L, (rng, trial) -> {
+                int value = rng.nextInt(1_000_000);
+                int alignment = trial % 2 == 0 ? 16 : rng.nextInt(1, 4097);
+                int aligned = UploadStream.alignUp(value, alignment);
+                long large = (1L << 40) + value, alignedLarge = UploadStream.alignUp(large, alignment);
+                int base = UploadStream.BASE_ALLOCATION_ALIGNEMENT, allocation = UploadStream.alignUpAlloc(value);
+                if (aligned < value || aligned - value >= alignment || aligned % alignment != 0
+                        || UploadStream.alignUp(aligned, alignment) != aligned
+                        || alignedLarge < large || alignedLarge - large >= alignment || alignedLarge % alignment != 0
+                        || allocation < value || allocation - value >= base || allocation % base != 0 || allocation % 16 != 0
+                        || UploadStream.alignUpAlloc(allocation) != allocation) throw new AssertionError("alignment boundary");
+            });
+
+            var view = new TestViewport();
+            try {
+                forAll("Viewport_ZoomUsesUnitFrustumPlanes", "bf2bee93", 300, 0xBF2BEE93L, (rng, trial) -> {
+                    float fov = (float) rng.nextDouble(0.015, 0.75);
+                    float aspect = (float) rng.nextDouble(0.5, 3);
+                    float near = (float) rng.nextDouble(0.05, 2);
+                    view.setScreenSize(32, 32).setProjection(new Matrix4f().perspective(fov, aspect, near, 128)).update();
+                    for (var plane : view.frustumPlanes) {
+                        if (Math.abs(plane.x * plane.x + plane.y * plane.y + plane.z * plane.z - 1f) > 1e-5) {
+                            throw new AssertionError("zoom produced a non-unit plane");
+                        }
+                    }
+                    float radius = near / 4;
+                    if (!view.frustum.testSphere(0, 0, -near + radius / 2, radius)
+                            || view.frustum.testSphere(0, 0, -near + radius * 2, radius)) {
+                        throw new AssertionError("zoom changed near-plane sphere intersection");
+                    }
+                });
+            } finally { view.delete(); }
+            try (var scene = new ObjectDepthCheck.Scene(false, false, null)) {
+                forAll("ObjectDepth_SRBridgeRespectsActiveRegion", "566d9d35", 200, 0x566D9D35L,
+                        (rng, trial) -> ObjectDepthCheck.checkActiveSourceBounds(scene, rng));
+            }
+        } finally {
+            GL.setCapabilities(null);
+            if (window != 0) glfwDestroyWindow(window);
+            glfwTerminate();
+        }
     }
 }
