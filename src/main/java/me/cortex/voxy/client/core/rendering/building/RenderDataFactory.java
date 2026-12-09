@@ -314,34 +314,91 @@ public class RenderDataFactory {
     private int prepareSectionData(final long[] rawSectionData) {
         final var sectionData = this.sectionData;
         final var rawModelIds = this.modelMan._unsafeRawAccess();
+        final var metadataCache = this.modelMan._unsafeRawMetadataAccess();
+        final var flatWaterCodes = this.flatWaterCodes;
+        final boolean allowLayered = !this.isCoarse;
+        final int waterLvl = this.waterSection == null ? 0 : this.waterSection.lvl;
+        final int waterScale = 1 << waterLvl;
+
         long opaque = 0;
         long notEmpty = 0;
         long pureFluid = 0;
         long partialFluid = 0;
 
+        long prevBlock = ~rawSectionData[0];
+        long prevSd0 = 0;
+        long prevSd1 = 0;
+        int prevFwc = 0;
+        long prevNotEmpty = 0;
+        long prevOpaque = 0;
+        long prevPureFluid = 0;
+        long prevPartialFluid = 0;
+        boolean prevCheckAboveWater = false;
+
+        int prevBlockId = -1;
+        int prevModelId = 0;
+        long prevModelMetadata = 0;
+        long prevQuadBase = 0;
+        long prevLbKeepMask = 0;
+        long prevIdOpaque = 0;
+        long prevIdPureFluid = 0;
+        long prevIdPartialFluid = 0;
+        boolean prevIdFluidOrContains = false;
+        int prevSourceWaterState = -1;
+
         int neighborAcquireMskAndFlags = 0;//-+x, -+z, -+y
-        int waterScale = 1 << this.waterSection.lvl;
         int i = 0;
         for (int q = 0; q < 512; q++) {
             for (int j = 0; j < 64; i++, j++) {
                 long block = rawSectionData[i];//Get the block mapping
+                if (block == prevBlock) {
+                    sectionData[i * 2] = prevSd0;
+                    sectionData[i * 2 + 1] = prevSd1;
+                    flatWaterCodes[i] = (byte) prevFwc;
+                    notEmpty |= prevNotEmpty << j;
+                    opaque |= prevOpaque << j;
+                    pureFluid |= prevPureFluid << j;
+                    partialFluid |= prevPartialFluid << j;
+                    if (prevCheckAboveWater && !this.hasFlatWaterSurface
+                            && i < 31 * 1024 && FlatWaterSummary.code(rawSectionData[i + 1024]) == 1) {
+                        this.hasFlatWaterSurface = true;
+                    }
+                    continue;
+                }
+
                 int flatWaterCode = FlatWaterSummary.code(block);
                 if (Mapper.isAir(block)) {//If it is air, just emit lighting
-                    sectionData[i * 2] = (block & (0xFFL << 56)) >>> 1;
-                    sectionData[i * 2 + 1] = 0;
-                } else {
-                    int modelId = rawModelIds[Mapper.getBlockId(block)];
-                    if (modelId == -1) {//Failed, so just return error
-                        return Mapper.getBlockId(block) | (1 << 31);
-                    }
-                    if (modelId == 0) {//modelId == 0, its basicly air so set it as air
-                        sectionData[i * 2] = (block & (0xFFL << 56)) >>> 1;
-                        sectionData[i * 2 + 1] = 0;
-                    } else {
-                        //TODO: cache the results of this, then link it to `block` do same optimization as SaveLoadSystem3
+                    prevBlock = block;
+                    prevSd0 = (block & (0xFFL << 56)) >>> 1;
+                    prevSd1 = 0;
+                    prevFwc = flatWaterCode;
+                    prevNotEmpty = 0;
+                    prevOpaque = 0;
+                    prevPureFluid = 0;
+                    prevPartialFluid = 0;
+                    prevCheckAboveWater = false;
 
-                        long modelMetadata = this.modelMan.getModelMetadataFromClientId(modelId);
-                        boolean layered = !this.isCoarse && ModelQueries.hasLayeredGeometry(modelMetadata);
+                    sectionData[i * 2] = prevSd0;
+                    sectionData[i * 2 + 1] = 0;
+                    flatWaterCodes[i] = (byte) flatWaterCode;
+                    continue;
+                }
+
+                int blockId = Mapper.getBlockId(block);
+                if (blockId != prevBlockId) {
+                    int modelId = rawModelIds[blockId];
+                    if (modelId == -1) {//Failed, so just return error
+                        return blockId | (1 << 31);
+                    }
+                    prevBlockId = blockId;
+                    prevModelId = modelId;
+                    prevSourceWaterState = -1;
+                    if (modelId == 0) {
+                        prevModelMetadata = 0;
+                        prevIdFluidOrContains = false;
+                    } else {
+                        long modelMetadata = metadataCache != null ? metadataCache[modelId] : this.modelMan.getModelMetadataFromClientId(modelId);
+                        boolean layered = allowLayered && ModelQueries.hasLayeredGeometry(modelMetadata);
                         if (layered) {
                             // Inset pieces remain visible even beside a full neighbouring cube.
                             for (int face = 0; face < 6; face++) {
@@ -350,27 +407,73 @@ public class RenderDataFactory {
                                 }
                             }
                         }
-                        if ((ModelQueries._isFluid(modelMetadata) | ModelQueries._containsFluid(modelMetadata)) != 0) {
-                            if (flatWaterCode == 0 && this.waterSection.lvl == 0
-                                    && this.modelMan.isSourceWaterBlock(Mapper.getBlockId(block))) flatWaterCode = 2;
-                            if (flatWaterCode > 1) {
-                                this.hasFlatWater = true;
-                                if (!this.hasFlatWaterSurface) this.hasFlatWaterSurface = flatWaterCode <= waterScale
-                                        || i < 31 * 1024 && FlatWaterSummary.code(rawSectionData[i + 1024]) == 1;
-                            }
-                        }
-
-                        sectionData[i * 2] = packPartialQuadData(modelId, block, modelMetadata);
-                        if (layered) sectionData[i * 2] |= 1L << 42;
-                        sectionData[i * 2 + 1] = modelMetadata;
-
-                        notEmpty |= 1L << j;
-                        opaque |= ModelQueries._isFullyOpaque(modelMetadata)<<j;
-                        pureFluid |= ModelQueries._isFluid(modelMetadata)<<j;
-                        partialFluid |= ModelQueries._containsFluid(modelMetadata)<<j;
+                        prevModelMetadata = modelMetadata;
+                        prevQuadBase = (Integer.toUnsignedLong(modelId) << 26) | getQuadTyping(modelMetadata) | (layered ? (1L << 42) : 0L);
+                        prevLbKeepMask = (((0x1FFL << 47) | (0xFFL << 56)) >>> 1)
+                                & ~(ModelQueries._notIsBiomeColoured(modelMetadata) * (0x1FFL << 46))
+                                & ~(ModelQueries._isFullyOpaque(modelMetadata) * (0xFFL << 55));
+                        prevIdOpaque = ModelQueries._isFullyOpaque(modelMetadata);
+                        prevIdPureFluid = ModelQueries._isFluid(modelMetadata);
+                        prevIdPartialFluid = ModelQueries._containsFluid(modelMetadata);
+                        prevIdFluidOrContains = (prevIdPureFluid | prevIdPartialFluid) != 0;
                     }
                 }
-                this.flatWaterCodes[i] = (byte) flatWaterCode;
+
+                if (prevModelId == 0) {//modelId == 0, its basicly air so set it as air
+                    prevBlock = block;
+                    prevSd0 = (block & (0xFFL << 56)) >>> 1;
+                    prevSd1 = 0;
+                    prevFwc = flatWaterCode;
+                    prevNotEmpty = 0;
+                    prevOpaque = 0;
+                    prevPureFluid = 0;
+                    prevPartialFluid = 0;
+                    prevCheckAboveWater = false;
+
+                    sectionData[i * 2] = prevSd0;
+                    sectionData[i * 2 + 1] = 0;
+                    flatWaterCodes[i] = (byte) flatWaterCode;
+                    continue;
+                }
+
+                boolean checkAbove = false;
+                if (prevIdFluidOrContains) {
+                    if (flatWaterCode == 0 && waterLvl == 0) {
+                        if (prevSourceWaterState < 0) {
+                            prevSourceWaterState = this.modelMan.isSourceWaterBlock(blockId) ? 1 : 0;
+                        }
+                        if (prevSourceWaterState == 1) flatWaterCode = 2;
+                    }
+                    if (flatWaterCode > 1) {
+                        this.hasFlatWater = true;
+                        if (flatWaterCode <= waterScale) {
+                            this.hasFlatWaterSurface = true;
+                        } else {
+                            checkAbove = true;
+                            if (!this.hasFlatWaterSurface && i < 31 * 1024 && FlatWaterSummary.code(rawSectionData[i + 1024]) == 1) {
+                                this.hasFlatWaterSurface = true;
+                            }
+                        }
+                    }
+                }
+
+                prevBlock = block;
+                prevSd0 = ((block >>> 1) & prevLbKeepMask) | prevQuadBase;
+                prevSd1 = prevModelMetadata;
+                prevFwc = flatWaterCode;
+                prevNotEmpty = 1L;
+                prevOpaque = prevIdOpaque;
+                prevPureFluid = prevIdPureFluid;
+                prevPartialFluid = prevIdPartialFluid;
+                prevCheckAboveWater = checkAbove;
+
+                sectionData[i * 2] = prevSd0;
+                sectionData[i * 2 + 1] = prevSd1;
+                flatWaterCodes[i] = (byte) prevFwc;
+                notEmpty |= 1L << j;
+                opaque |= prevOpaque << j;
+                pureFluid |= prevPureFluid << j;
+                partialFluid |= prevPartialFluid << j;
             }
             if (notEmpty != 0) {
                 long nonOpaque = (notEmpty^opaque)&~pureFluid;

@@ -54,16 +54,18 @@ public class WorldConversionFactory {
                 && (blockLight == null || blockLight.isDefinitelyHomogenous())
                 && (skyLight == null || skyLight.isDefinitelyHomogenous())) {
             var state = blocks.data.palette().valueFor(0);
-            var biome = biomes.get(0, 0, 0);
+            boolean air = state.isAir();
+            Holder<Biome> biome = null;
             boolean uniform = true;
-            if (!state.isAir()) {
+            if (!air) {
+                biome = biomes.get(0, 0, 0);
                 for (int y = 0; y < 4 && uniform; y++) for (int z = 0; z < 4 && uniform; z++) for (int x = 0; x < 4; x++)
                     if (biomes.get(x, y, z) != biome) { uniform = false; break; }
             }
             if (uniform) {
                 int light = (skyLight == null ? 0 : skyLight.get(0, 0, 0))
                         | ((blockLight == null ? 0 : blockLight.get(0, 0, 0)) << 4);
-                long value = state.isAir() ? Mapper.airWithLight((byte) light)
+                long value = air ? Mapper.airWithLight((byte) light)
                         : Mapper.composeMappingId((byte) light, mapper.getIdForBlockState(state), mapper.getIdForBiome(biome));
                 int code = FlatWaterSummary.fromState(state);
                 value = FlatWaterSummary.withCode(value, code);
@@ -201,7 +203,8 @@ public class WorldConversionFactory {
             pcc = Math.max(0,pcc-1);
         }
 
-        {
+        boolean allAirZeroBit = blockContainer.data.storage() instanceof ZeroBitStorage && vp.valueFor(0).isAir();
+        if (!allAirZeroBit) {
             int i = 0;
             int inital = -1;
             for (int y = 0; y < 4; y++) {

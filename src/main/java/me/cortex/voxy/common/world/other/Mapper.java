@@ -54,12 +54,14 @@ public class Mapper {
     public static final int MAX_BIOME_COUNT = 512;
 
     private static final VarHandle STATE_ELEMENT = MethodHandles.arrayElementVarHandle(StateEntry[].class);
+    private static final VarHandle BYTE_ELEMENT = MethodHandles.arrayElementVarHandle(byte[].class);
     private static final VarHandle BIOME_ELEMENT = MethodHandles.arrayElementVarHandle(BiomeEntry[].class);
 
     private final ReentrantLock blockLock = new ReentrantLock();
     private final ConcurrentHashMap<BlockState, StateEntry> block2stateEntry = new ConcurrentHashMap<>(2000,0.75f, 10);
     private final ObjectArrayList<StateEntry> blockId2stateEntry = new ObjectArrayList<>();
     private volatile StateEntry[] stateSnapshot;
+    private volatile byte[] opacitySnapshot;
     private volatile int stateCount;
 
 
@@ -186,8 +188,15 @@ public class Mapper {
             this.biomeId2biomeEntry.add(entry);
         });
 
-        this.stateSnapshot = this.blockId2stateEntry.toArray(new StateEntry[Math.max(16, this.blockId2stateEntry.size())]);
-        this.stateCount = this.blockId2stateEntry.size();
+        var states = this.blockId2stateEntry.toArray(new StateEntry[Math.max(16, this.blockId2stateEntry.size())]);
+        int count = this.blockId2stateEntry.size();
+        var opacities = new byte[states.length];
+        for (int i = 0; i < count; i++) {
+            BYTE_ELEMENT.setRelease(opacities, i, (byte) states[i].opacity);
+        }
+        this.opacitySnapshot = opacities;
+        this.stateSnapshot = states;
+        this.stateCount = count;
         this.biomeSnapshot = this.biomeId2biomeEntry.toArray(new BiomeEntry[Math.max(MAX_BIOME_COUNT, this.biomeId2biomeEntry.size())]);
         this.biomeCount = this.biomeId2biomeEntry.size();
         this.nextBiomeCallbackId = this.biomeCount;
@@ -226,9 +235,26 @@ public class Mapper {
             }
             this.blockId2stateEntry.add(entry);
             var snapshot = this.stateSnapshot;
+            var opacities = this.opacitySnapshot;
             if (entry.id == snapshot.length) {
-                snapshot = Arrays.copyOf(snapshot, snapshot.length * 2);
+                int newLength = snapshot.length * 2;
+                snapshot = Arrays.copyOf(snapshot, newLength);
+                if (opacities == null) {
+                    opacities = new byte[newLength];
+                    for (int i = 0; i < entry.id; i++) {
+                        if (snapshot[i] != null) BYTE_ELEMENT.setRelease(opacities, i, (byte) snapshot[i].opacity);
+                    }
+                } else {
+                    opacities = Arrays.copyOf(opacities, newLength);
+                }
+            } else if (opacities == null) {
+                opacities = new byte[snapshot.length];
+                for (int i = 0; i < entry.id; i++) {
+                    if (snapshot[i] != null) BYTE_ELEMENT.setRelease(opacities, i, (byte) snapshot[i].opacity);
+                }
             }
+            BYTE_ELEMENT.setRelease(opacities, entry.id, (byte) entry.opacity);
+            if (opacities != this.opacitySnapshot) this.opacitySnapshot = opacities;
             STATE_ELEMENT.setRelease(snapshot, entry.id, entry);
             if (snapshot != this.stateSnapshot) this.stateSnapshot = snapshot;
             this.stateCount = entry.id + 1;
@@ -316,6 +342,10 @@ public class Mapper {
     }
 
     public int getBlockStateOpacity(int blockId) {
+        var opacities = this.opacitySnapshot;
+        if (opacities != null && Integer.compareUnsigned(blockId, opacities.length) < 0) {
+            return ((byte) BYTE_ELEMENT.getAcquire(opacities, blockId)) & 0xFF;
+        }
         return ((StateEntry) STATE_ELEMENT.getAcquire(this.stateSnapshot, blockId)).opacity;
     }
 

@@ -241,7 +241,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         glUniform1f(0, sourceClear);
         glUniform2f(1, zeroToOne ? 1 : 2, zeroToOne ? 0 : -1);
         glUniform2f(2, viewport.width, viewport.height);
-        new Matrix4f(viewport.vanillaProjection).invert().getToAddress(SCRATCH);
+        viewport.vanillaProjection.invert(this.scratchMat).getToAddress(SCRATCH);
         nglUniformMatrix4fv(3, 1, false, SCRATCH);
         viewport.projection.getToAddress(SCRATCH);
         nglUniformMatrix4fv(4, 1, false, SCRATCH);
@@ -293,6 +293,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
     }
 
     private static final long SCRATCH = MemoryUtil.nmemAlloc(4*4*4);
+    private final Matrix4f scratchMat = new Matrix4f();
     protected void transformBlitDepth(FullscreenBlit blitShader, int srcDepthTex, int dstFB, Viewport<?> viewport, Matrix4f targetTransform) {
         // at this point the dst frame buffer doesn't have a stencil attachment so we don't need to keep the stencil test on for the blit
         // in the worst case the dstFB does have a stencil attachment causing this pass to become 'corrupted'
@@ -302,7 +303,7 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
         blitShader.bind();
         glBindTextureUnit(0, srcDepthTex);
         glBindSampler(0, DEPTH_SAMPLER);
-        new Matrix4f(viewport.MVP).invert().getToAddress(SCRATCH);
+        viewport.MVP.invert(this.scratchMat).getToAddress(SCRATCH);
         nglUniformMatrix4fv(1, 1, false, SCRATCH);//inverse fromProjection
         targetTransform.getToAddress(SCRATCH);//new Matrix4f(tooProjection).mul(vp.modelView).get(data);
         nglUniformMatrix4fv(2, 1, false, SCRATCH);//tooProjection

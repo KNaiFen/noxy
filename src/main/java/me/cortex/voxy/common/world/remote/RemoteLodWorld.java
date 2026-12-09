@@ -1,5 +1,7 @@
 package me.cortex.voxy.common.world.remote;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import me.cortex.voxy.common.voxelization.VoxelizedSection;
 import me.cortex.voxy.common.world.*;
 import me.cortex.voxy.common.world.other.Mapper;
@@ -101,11 +103,12 @@ public final class RemoteLodWorld {
             var target=world.acquire(level,source.x>>(level+1),source.y>>(level+1),source.z>>(level+1));
             try{
                 long status=WorldUpdater.insertSectionLvlIntoWorld(source,target);
-                boolean save=(status&1)!=0||!target.isStored();
+                boolean changed=(status&1)!=0;
+                boolean save=changed||!target.isStored();
                 boolean wroteNonAir=level>0&&(status&WorldUpdater.WROTE_NON_AIR)!=0;
                 if(level==0){target.addNonEmptyBlockCount(source.lvl0NonAirCount-(4096-(int)((status>>1)&8191)));save|=target.updateLvl0State();}
                 int neighbors=0;
-                if((status&1)!=0){
+                if(changed){
                     neighbors|=((source.y^(source.y-1))>>(level+1))==0?0:1;
                     neighbors|=((source.y^(source.y+1))>>(level+1))==0?0:2;
                     neighbors|=((source.x^(source.x-1))>>(level+1))==0?0:4;
@@ -114,24 +117,25 @@ public final class RemoteLodWorld {
                     neighbors|=((source.z^(source.z+1))>>(level+1))==0?0:32;
                 }
                 int child=level>0?1<<WorldSection.getChildIndex((source.x>>level)&1,(source.y>>level)&1,(source.z>>level)&1):0;
-                batch.add(target,neighbors,child,wroteNonAir,save);
+                batch.add(target,neighbors,child,wroteNonAir,changed,save);
             }finally{target.release();}
         }
     }
     public static final class Batch {
         private static final int MAX_PENDING=64;
         private final WorldEngine world;
-        private final java.util.Map<Long,Node> pending=new java.util.HashMap<>();
-        private final java.util.Set<Long> touchedPages=new java.util.HashSet<>();
+        private final Long2ObjectOpenHashMap<Node> pending=new Long2ObjectOpenHashMap<>();
+        private final LongOpenHashSet touchedPages=new LongOpenHashSet();
         public Batch(WorldEngine world){this.world=world;}
-        private void add(WorldSection section,int neighbors,int child,boolean wroteNonAir,boolean save){
+        private void add(WorldSection section,int neighbors,int child,boolean wroteNonAir,boolean changed,boolean save){
             var node=pending.get(section.key);
             if(node==null){section.acquire();node=new Node(section);pending.put(section.key,node);}
             if(save&&!node.save)world.getCoverage().awaitingSave(section.key);
             if(wroteNonAir){
                 node.knownOccupied|=child;node.scanChildren&=~child;
-            }else{
-                // This write may have overwritten the non-AIR voxels proven by an earlier one.
+            }else if(changed||((section.getNonEmptyChildren()&child)!=0&&(node.knownOccupied&child)==0)){
+                // This write may have overwritten the non-AIR voxels proven by an earlier one,
+                // or an unchanged AIR write may need to repair a stale stored child bit.
                 node.knownOccupied&=~child;node.scanChildren|=child;
             }
             node.neighbors|=neighbors;node.save|=save;node.updated=true;
@@ -171,7 +175,7 @@ public final class RemoteLodWorld {
         public void abort(){
             var coverage=world.getCoverage();
             synchronized(coverage){
-                for(long id:touchedPages)coverage.unconfirmed(id);
+                for(var it=touchedPages.iterator();it.hasNext();)coverage.unconfirmed(it.nextLong());
                 touchedPages.clear();
                 for(var node:pending.values())node.section.release();
                 pending.clear();

@@ -5,6 +5,8 @@ import me.cortex.voxy.client.core.util.IrisUtil;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryStack;
 
+import java.nio.IntBuffer;
+import java.nio.LongBuffer;
 import java.util.List;
 
 import static org.lwjgl.opengl.GL46C.*;
@@ -32,9 +34,9 @@ public final class GlStateGuard implements AutoCloseable {
             GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_IMAGES};
 
     private final IndexedBuffers ssbos = new IndexedBuffers(GL_SHADER_STORAGE_BUFFER, GL_SHADER_STORAGE_BUFFER_BINDING,
-            GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE, GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
+            GL_SHADER_STORAGE_BUFFER_START, GL_SHADER_STORAGE_BUFFER_SIZE);
     private final IndexedBuffers ubos = new IndexedBuffers(GL_UNIFORM_BUFFER, GL_UNIFORM_BUFFER_BINDING,
-            GL_UNIFORM_BUFFER_START, GL_UNIFORM_BUFFER_SIZE, GL_MAX_UNIFORM_BUFFER_BINDINGS);
+            GL_UNIFORM_BUFFER_START, GL_UNIFORM_BUFFER_SIZE);
     private final int[] viewport = new int[4], scissorBox = new int[4], unpack = new int[UNPACK_STATE.length];
     private final int[] stencilFront = new int[7], stencilBack = new int[7];
     // Internal DSA zero binds in the terrain, beacon and SSAO passes can clear all targets on units 0–5.
@@ -42,6 +44,8 @@ public final class GlStateGuard implements AutoCloseable {
     private int[] textures = NONE, samplers = NONE, irisTextures = NONE;
     private List<Integer> irisTargets;
     private int[][] blend = new int[0][];
+    private boolean capsInitialized, depthBlitOnly;
+    private int maxCombinedTextureUnits, maxDrawBuffers, ssboLimit, uboLimit;
     private int textureCount, drawBufferCount, activeTexture, mojangActiveTexture, extraActiveBinding;
     private int drawFramebuffer, readFramebuffer, program, vao, element, array, drawIndirect, dispatchIndirect, parameter;
     private int depthFunc, cullFace, frontFace, polygonMode, provokingVertex;
@@ -54,95 +58,176 @@ public final class GlStateGuard implements AutoCloseable {
     public int viewportWidth() { return this.viewport[2]; }
     public int viewportHeight() { return this.viewport[3]; }
 
+    private void ensureCaps() {
+        if (this.capsInitialized) return;
+        this.maxCombinedTextureUnits = glGetInteger(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+        this.maxDrawBuffers = glGetInteger(GL_MAX_DRAW_BUFFERS);
+        this.ssboLimit = glGetInteger(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
+        this.uboLimit = glGetInteger(GL_MAX_UNIFORM_BUFFER_BINDINGS);
+        var caps = GL.getCapabilities();
+        this.representativeFragments = caps.GL_NV_representative_fragment_test;
+        this.indirectParameters = caps.OpenGL46 || caps.GL_ARB_indirect_parameters;
+        this.capsInitialized = true;
+    }
+
+    private static int getInt(int pname, IntBuffer buf) {
+        glGetIntegerv(pname, buf);
+        return buf.get(0);
+    }
+
+    private static int getInti(int target, int index, IntBuffer buf) {
+        glGetIntegeri_v(target, index, buf);
+        return buf.get(0);
+    }
+
+    private static long getLongi(int target, int index, LongBuffer buf) {
+        glGetInteger64i_v(target, index, buf);
+        return buf.get(0);
+    }
+
     public GlStateGuard capture() { return this.capture(List.of(), 0); }
+
+    /** Capture only the GL state modified by {@code DepthSnapshot.capture} and {@code FullscreenBlit.blit}. */
+    public GlStateGuard captureDepthBlit() {
+        this.ensureCaps();
+        this.depthBlitOnly = true;
+        if (this.textures.length < 1) {
+            this.textures = new int[1];
+            this.samplers = new int[1];
+        }
+        this.drawBufferCount = this.maxDrawBuffers;
+        if (this.blend.length < this.drawBufferCount) this.blend = new int[this.drawBufferCount][8];
+        try (var stack = MemoryStack.stackPush()) {
+            var iv = stack.mallocInt(4);
+            var bv = stack.malloc(4);
+
+            this.drawFramebuffer = getInt(GL_DRAW_FRAMEBUFFER_BINDING, iv);
+            this.readFramebuffer = getInt(GL_READ_FRAMEBUFFER_BINDING, iv);
+            glGetIntegerv(GL_VIEWPORT, iv);
+            iv.get(0, this.viewport);
+            this.program = getInt(GL_CURRENT_PROGRAM, iv);
+            this.vao = getInt(GL_VERTEX_ARRAY_BINDING, iv);
+            if (this.vao == 0) this.element = getInt(GL_ELEMENT_ARRAY_BUFFER_BINDING, iv);
+            this.scissor = glIsEnabled(GL_SCISSOR_TEST);
+            this.depthTest = glIsEnabled(GL_DEPTH_TEST);
+            this.stencilTest = glIsEnabled(GL_STENCIL_TEST);
+            this.cull = glIsEnabled(GL_CULL_FACE);
+            glGetIntegerv(GL_POLYGON_MODE, iv);
+            this.polygonMode = iv.get(0);
+            for (int i = 0; i < this.drawBufferCount; i++) {
+                var state = this.blend[i];
+                state[6] = glIsEnabledi(GL_BLEND, i) ? 1 : 0;
+                glGetBooleani_v(GL_COLOR_WRITEMASK, i, bv);
+                state[7] = (bv.get(0) != 0 ? 1 : 0) | ((bv.get(1) != 0 ? 1 : 0) << 1)
+                        | ((bv.get(2) != 0 ? 1 : 0) << 2) | ((bv.get(3) != 0 ? 1 : 0) << 3);
+            }
+            this.activeTexture = getInt(GL_ACTIVE_TEXTURE, iv);
+            this.mojangActiveTexture = GlStateManager._getActiveTexture();
+            if (this.activeTexture != GL_TEXTURE0) glActiveTexture(GL_TEXTURE0);
+            try {
+                this.textures[0] = getInt(GL_TEXTURE_BINDING_2D, iv);
+            } finally {
+                if (this.activeTexture != GL_TEXTURE0) glActiveTexture(this.activeTexture);
+            }
+            this.samplers[0] = getInti(GL_SAMPLER_BINDING, 0, iv);
+        }
+        return this;
+    }
 
     /** irisTargets is the stable list of sampler targets, beginning at unit 6. */
     public GlStateGuard capture(List<Integer> irisTargets, int irisSsboCount) {
+        this.ensureCaps();
+        this.depthBlitOnly = false;
         this.irisTargets = irisTargets;
-        this.textureCount = Math.min(glGetInteger(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
+        this.textureCount = Math.min(this.maxCombinedTextureUnits,
                 Math.max(MOJANG_TEXTURE_UNITS, IRIS_TEXTURE_BASE + irisTargets.size()));
         if (this.textures.length < this.textureCount) {
             this.textures = new int[this.textureCount];
             this.samplers = new int[this.textureCount];
+            this.irisTextures = new int[Math.max(0, this.textureCount - IRIS_TEXTURE_BASE)];
+        } else if (this.irisTextures.length < this.textureCount - IRIS_TEXTURE_BASE) {
             this.irisTextures = new int[this.textureCount - IRIS_TEXTURE_BASE];
         }
-        this.activeTexture = glGetInteger(GL_ACTIVE_TEXTURE);
-        this.mojangActiveTexture = GlStateManager._getActiveTexture();
-        if (this.activeTexture - GL_TEXTURE0 >= this.textureCount) {
-            this.extraActiveBinding = glGetInteger(GL_TEXTURE_BINDING_2D);
-        }
-        try {
-            for (int unit = 0; unit < this.textureCount; unit++) {
-                glActiveTexture(GL_TEXTURE0 + unit);
-                this.textures[unit] = glGetInteger(GL_TEXTURE_BINDING_2D);
-                this.samplers[unit] = glGetIntegeri(GL_SAMPLER_BINDING, unit);
-                if (unit < IRIS_TEXTURE_BASE) {
-                    for (int i = 0; i < TEXTURE_BINDINGS.length; i++) {
-                        this.lowTextures[unit][i] = glGetInteger(TEXTURE_BINDINGS[i]);
-                    }
-                } else if (unit - IRIS_TEXTURE_BASE < irisTargets.size()) {
-                    int slot = unit - IRIS_TEXTURE_BASE;
-                    int target = irisTargets.get(slot);
-                    if (target != GL_TEXTURE_2D) {
-                        this.irisTextures[slot] = glGetInteger(TEXTURE_BINDINGS[textureTargetIndex(target)]);
-                    }
-                }
-            }
-        } finally {
-            glActiveTexture(this.activeTexture);
-        }
-        this.ssbos.capture(Math.max(16, IRIS_SSBO_BASE + irisSsboCount));
-        this.ubos.capture(8);
-        this.drawBufferCount = glGetInteger(GL_MAX_DRAW_BUFFERS);
+        this.drawBufferCount = this.maxDrawBuffers;
         if (this.blend.length < this.drawBufferCount) this.blend = new int[this.drawBufferCount][8];
         try (var stack = MemoryStack.stackPush()) {
-            var mask = stack.malloc(4);
+            var iv = stack.mallocInt(4);
+            var lv = stack.mallocLong(1);
+            var bv = stack.malloc(4);
+
+            this.activeTexture = getInt(GL_ACTIVE_TEXTURE, iv);
+            this.mojangActiveTexture = GlStateManager._getActiveTexture();
+            if (this.activeTexture - GL_TEXTURE0 >= this.textureCount) {
+                this.extraActiveBinding = getInt(GL_TEXTURE_BINDING_2D, iv);
+            }
+            try {
+                for (int unit = 0; unit < this.textureCount; unit++) {
+                    glActiveTexture(GL_TEXTURE0 + unit);
+                    this.textures[unit] = getInt(GL_TEXTURE_BINDING_2D, iv);
+                    this.samplers[unit] = getInti(GL_SAMPLER_BINDING, unit, iv);
+                    if (unit < IRIS_TEXTURE_BASE) {
+                        for (int i = 0; i < TEXTURE_BINDINGS.length; i++) {
+                            this.lowTextures[unit][i] = getInt(TEXTURE_BINDINGS[i], iv);
+                        }
+                    } else if (unit - IRIS_TEXTURE_BASE < irisTargets.size()) {
+                        int slot = unit - IRIS_TEXTURE_BASE;
+                        int target = irisTargets.get(slot);
+                        if (target != GL_TEXTURE_2D) {
+                            this.irisTextures[slot] = getInt(TEXTURE_BINDINGS[textureTargetIndex(target)], iv);
+                        }
+                    }
+                }
+            } finally {
+                glActiveTexture(this.activeTexture);
+            }
+            this.ssbos.capture(Math.min(Math.max(16, IRIS_SSBO_BASE + irisSsboCount), this.ssboLimit), iv, lv);
+            this.ubos.capture(Math.min(8, this.uboLimit), iv, lv);
             for (int i = 0; i < this.drawBufferCount; i++) {
                 var state = this.blend[i];
-                for (int j = 0; j < BLEND_STATE.length; j++) state[j] = glGetIntegeri(BLEND_STATE[j], i);
+                for (int j = 0; j < BLEND_STATE.length; j++) state[j] = getInti(BLEND_STATE[j], i, iv);
                 state[6] = glIsEnabledi(GL_BLEND, i) ? 1 : 0;
-                glGetBooleani_v(GL_COLOR_WRITEMASK, i, mask);
-                state[7] = mask.get(0) | mask.get(1) << 1 | mask.get(2) << 2 | mask.get(3) << 3;
+                glGetBooleani_v(GL_COLOR_WRITEMASK, i, bv);
+                state[7] = (bv.get(0) != 0 ? 1 : 0) | ((bv.get(1) != 0 ? 1 : 0) << 1)
+                        | ((bv.get(2) != 0 ? 1 : 0) << 2) | ((bv.get(3) != 0 ? 1 : 0) << 3);
             }
-            var modes = stack.mallocInt(2);
-            glGetIntegerv(GL_POLYGON_MODE, modes);
-            this.polygonMode = modes.get(0);
+            glGetIntegerv(GL_POLYGON_MODE, iv);
+            this.polygonMode = iv.get(0);
+            this.drawFramebuffer = getInt(GL_DRAW_FRAMEBUFFER_BINDING, iv);
+            this.readFramebuffer = getInt(GL_READ_FRAMEBUFFER_BINDING, iv);
+            glGetIntegerv(GL_VIEWPORT, iv);
+            iv.get(0, this.viewport);
+            this.program = getInt(GL_CURRENT_PROGRAM, iv);
+            this.vao = getInt(GL_VERTEX_ARRAY_BINDING, iv);
+            if (this.vao == 0) this.element = getInt(GL_ELEMENT_ARRAY_BUFFER_BINDING, iv);
+            this.array = getInt(GL_ARRAY_BUFFER_BINDING, iv);
+            this.depthTest = glIsEnabled(GL_DEPTH_TEST);
+            glGetBooleanv(GL_DEPTH_WRITEMASK, bv);
+            this.depthWrite = bv.get(0) != 0;
+            this.depthFunc = getInt(GL_DEPTH_FUNC, iv);
+            this.stencilTest = glIsEnabled(GL_STENCIL_TEST);
+            captureStencil(this.stencilFront, GL_STENCIL_FUNC, GL_STENCIL_REF, GL_STENCIL_VALUE_MASK,
+                    GL_STENCIL_WRITEMASK, GL_STENCIL_FAIL, GL_STENCIL_PASS_DEPTH_FAIL, GL_STENCIL_PASS_DEPTH_PASS, iv);
+            captureStencil(this.stencilBack, GL_STENCIL_BACK_FUNC, GL_STENCIL_BACK_REF, GL_STENCIL_BACK_VALUE_MASK,
+                    GL_STENCIL_BACK_WRITEMASK, GL_STENCIL_BACK_FAIL, GL_STENCIL_BACK_PASS_DEPTH_FAIL, GL_STENCIL_BACK_PASS_DEPTH_PASS, iv);
+            this.cull = glIsEnabled(GL_CULL_FACE);
+            this.cullFace = getInt(GL_CULL_FACE_MODE, iv);
+            this.frontFace = getInt(GL_FRONT_FACE, iv);
+            this.provokingVertex = getInt(GL_PROVOKING_VERTEX, iv);
+            this.scissor = glIsEnabled(GL_SCISSOR_TEST);
+            glGetIntegerv(GL_SCISSOR_BOX, iv);
+            iv.get(0, this.scissorBox);
+            this.drawIndirect = getInt(GL_DRAW_INDIRECT_BUFFER_BINDING, iv);
+            this.dispatchIndirect = getInt(GL_DISPATCH_INDIRECT_BUFFER_BINDING, iv);
+            if (this.representativeFragments) this.representativeFragmentTest = glIsEnabled(GL_REPRESENTATIVE_FRAGMENT_TEST_NV);
+            if (this.indirectParameters) this.parameter = getInt(GL_PARAMETER_BUFFER_BINDING, iv);
+            this.image = getInti(GL_IMAGE_BINDING_NAME, 0, iv);
+            this.imageLevel = getInti(GL_IMAGE_BINDING_LEVEL, 0, iv);
+            this.imageLayered = getInti(GL_IMAGE_BINDING_LAYERED, 0, iv) != 0;
+            this.imageLayer = getInti(GL_IMAGE_BINDING_LAYER, 0, iv);
+            this.imageAccess = getInti(GL_IMAGE_BINDING_ACCESS, 0, iv);
+            this.imageFormat = getInti(GL_IMAGE_BINDING_FORMAT, 0, iv);
+            for (int i = 0; i < UNPACK_STATE.length; i++) this.unpack[i] = getInt(UNPACK_STATE[i], iv);
         }
-        this.drawFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
-        this.readFramebuffer = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
-        glGetIntegerv(GL_VIEWPORT, this.viewport);
-        this.program = glGetInteger(GL_CURRENT_PROGRAM);
-        this.vao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
-        if (this.vao == 0) this.element = glGetInteger(GL_ELEMENT_ARRAY_BUFFER_BINDING);
-        this.array = glGetInteger(GL_ARRAY_BUFFER_BINDING);
-        this.depthTest = glIsEnabled(GL_DEPTH_TEST);
-        this.depthWrite = glGetBoolean(GL_DEPTH_WRITEMASK);
-        this.depthFunc = glGetInteger(GL_DEPTH_FUNC);
-        this.stencilTest = glIsEnabled(GL_STENCIL_TEST);
-        captureStencil(this.stencilFront, GL_STENCIL_FUNC, GL_STENCIL_REF, GL_STENCIL_VALUE_MASK,
-                GL_STENCIL_WRITEMASK, GL_STENCIL_FAIL, GL_STENCIL_PASS_DEPTH_FAIL, GL_STENCIL_PASS_DEPTH_PASS);
-        captureStencil(this.stencilBack, GL_STENCIL_BACK_FUNC, GL_STENCIL_BACK_REF, GL_STENCIL_BACK_VALUE_MASK,
-                GL_STENCIL_BACK_WRITEMASK, GL_STENCIL_BACK_FAIL, GL_STENCIL_BACK_PASS_DEPTH_FAIL, GL_STENCIL_BACK_PASS_DEPTH_PASS);
-        this.cull = glIsEnabled(GL_CULL_FACE);
-        this.cullFace = glGetInteger(GL_CULL_FACE_MODE);
-        this.frontFace = glGetInteger(GL_FRONT_FACE);
-        this.provokingVertex = glGetInteger(GL_PROVOKING_VERTEX);
-        this.scissor = glIsEnabled(GL_SCISSOR_TEST);
-        glGetIntegerv(GL_SCISSOR_BOX, this.scissorBox);
-        this.drawIndirect = glGetInteger(GL_DRAW_INDIRECT_BUFFER_BINDING);
-        this.dispatchIndirect = glGetInteger(GL_DISPATCH_INDIRECT_BUFFER_BINDING);
-        var caps = GL.getCapabilities();
-        this.representativeFragments = caps.GL_NV_representative_fragment_test;
-        if (this.representativeFragments) this.representativeFragmentTest = glIsEnabled(GL_REPRESENTATIVE_FRAGMENT_TEST_NV);
-        this.indirectParameters = caps.OpenGL46 || caps.GL_ARB_indirect_parameters;
-        if (this.indirectParameters) this.parameter = glGetInteger(GL_PARAMETER_BUFFER_BINDING);
-        this.image = glGetIntegeri(GL_IMAGE_BINDING_NAME, 0);
-        this.imageLevel = glGetIntegeri(GL_IMAGE_BINDING_LEVEL, 0);
-        this.imageLayered = glGetIntegeri(GL_IMAGE_BINDING_LAYERED, 0) != 0;
-        this.imageLayer = glGetIntegeri(GL_IMAGE_BINDING_LAYER, 0);
-        this.imageAccess = glGetIntegeri(GL_IMAGE_BINDING_ACCESS, 0);
-        this.imageFormat = glGetIntegeri(GL_IMAGE_BINDING_FORMAT, 0);
-        for (int i = 0; i < UNPACK_STATE.length; i++) this.unpack[i] = glGetInteger(UNPACK_STATE[i]);
         return this;
     }
 
@@ -156,6 +241,28 @@ public final class GlStateGuard implements AutoCloseable {
         GlStateManager._glBindVertexArray(this.vao);
         if (this.vao == 0 && glGetInteger(GL_ELEMENT_ARRAY_BUFFER_BINDING) != this.element) {
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, this.element);
+        }
+        if (this.depthBlitOnly) {
+            setEnabled(GL_DEPTH_TEST, this.depthTest);
+            setEnabled(GL_STENCIL_TEST, this.stencilTest);
+            setEnabled(GL_CULL_FACE, this.cull);
+            glPolygonMode(GL_FRONT_AND_BACK, this.polygonMode);
+            if (this.scissor) glEnablei(GL_SCISSOR_TEST, 0); else glDisablei(GL_SCISSOR_TEST, 0);
+            for (int i = 0; i < this.drawBufferCount; i++) {
+                var state = this.blend[i];
+                if (state[6] != 0) glEnablei(GL_BLEND, i); else glDisablei(GL_BLEND, i);
+                int mask = state[7];
+                glColorMaski(i, (mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, (mask & 8) != 0);
+            }
+            GlStateManager._activeTexture(GL_TEXTURE0);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, this.textures[0]);
+            GlStateManager._bindTexture(this.textures[0]);
+            glBindSampler(0, this.samplers[0]);
+            GlStateManager._activeTexture(this.mojangActiveTexture);
+            glActiveTexture(this.activeTexture);
+            IrisUtil.syncSamplerCache(this.samplers, 1);
+            return;
         }
         glBindBuffer(GL_ARRAY_BUFFER, this.array);
         glBindBuffer(GL_DRAW_INDIRECT_BUFFER, this.drawIndirect);
@@ -222,14 +329,14 @@ public final class GlStateGuard implements AutoCloseable {
         if (enabled) glEnable(state); else glDisable(state);
     }
 
-    private static void captureStencil(int[] state, int func, int ref, int mask, int write, int fail, int depthFail, int pass) {
-        state[0] = glGetInteger(func);
-        state[1] = glGetInteger(ref);
-        state[2] = glGetInteger(mask);
-        state[3] = glGetInteger(write);
-        state[4] = glGetInteger(fail);
-        state[5] = glGetInteger(depthFail);
-        state[6] = glGetInteger(pass);
+    private static void captureStencil(int[] state, int func, int ref, int mask, int write, int fail, int depthFail, int pass, IntBuffer buf) {
+        state[0] = getInt(func, buf);
+        state[1] = getInt(ref, buf);
+        state[2] = getInt(mask, buf);
+        state[3] = getInt(write, buf);
+        state[4] = getInt(fail, buf);
+        state[5] = getInt(depthFail, buf);
+        state[6] = getInt(pass, buf);
     }
 
     private static void restoreStencil(int face, int[] state) {
@@ -239,32 +346,31 @@ public final class GlStateGuard implements AutoCloseable {
     }
 
     private static final class IndexedBuffers {
-        private final int target, binding, start, size, limit;
+        private final int target, binding, start, size;
         private int[] buffers = NONE;
         private long[] starts = new long[0], sizes = new long[0];
         private int count, generic;
 
-        IndexedBuffers(int target, int binding, int start, int size, int limit) {
+        IndexedBuffers(int target, int binding, int start, int size) {
             this.target = target;
             this.binding = binding;
             this.start = start;
             this.size = size;
-            this.limit = limit;
         }
 
-        void capture(int count) {
-            this.count = Math.min(count, glGetInteger(this.limit));
+        void capture(int count, IntBuffer iv, LongBuffer lv) {
+            this.count = count;
             if (this.buffers.length < this.count) {
                 this.buffers = new int[this.count];
                 this.starts = new long[this.count];
                 this.sizes = new long[this.count];
             }
-            this.generic = glGetInteger(this.binding);
+            this.generic = getInt(this.binding, iv);
             for (int i = 0; i < this.count; i++) {
-                int buffer = this.buffers[i] = glGetIntegeri(this.binding, i);
+                int buffer = this.buffers[i] = getInti(this.binding, i, iv);
                 if (buffer != 0) {
-                    this.starts[i] = glGetInteger64i(this.start, i);
-                    this.sizes[i] = glGetInteger64i(this.size, i);
+                    this.starts[i] = getLongi(this.start, i, lv);
+                    this.sizes[i] = getLongi(this.size, i, lv);
                 }
             }
         }

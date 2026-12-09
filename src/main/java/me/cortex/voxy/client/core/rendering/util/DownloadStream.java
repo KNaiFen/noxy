@@ -26,10 +26,13 @@ public class DownloadStream {
         void consume(long ptr, long size);
     }
 
+    private static final int MAX_POOLED_FRAMES = 16;
+
     private final AllocationArena allocationArena = new AllocationArena();
     private final GlPersistentMappedBuffer downloadBuffer;
 
     private final Deque<DownloadFrame> frames = new ArrayDeque<>();
+    private final Deque<DownloadFrame> framePool = new ArrayDeque<>(MAX_POOLED_FRAMES);
     private final LongArrayList thisFrameAllocations = new LongArrayList();
     private final Deque<DownloadData> downloadList = new ArrayDeque<>();
     private final ArrayList<DownloadData> thisFrameDownloadList = new ArrayList<>();
@@ -128,7 +131,15 @@ public class DownloadStream {
     private void submitFrame() {
         this.commit();
         if (!this.thisFrameAllocations.isEmpty()) {
-            this.frames.add(new DownloadFrame(new GlFence(), new LongArrayList(this.thisFrameAllocations), new ArrayList<>(this.thisFrameDownloadList)));
+            var fence = new GlFence();
+            var frame = this.framePool.pollFirst();
+            if (frame == null) {
+                frame = new DownloadFrame();
+            }
+            frame.fence = fence;
+            frame.allocations.addAll(this.thisFrameAllocations);
+            frame.data.addAll(this.thisFrameDownloadList);
+            this.frames.add(frame);
             this.thisFrameAllocations.clear();
             this.thisFrameDownloadList.clear();
         }
@@ -147,7 +158,8 @@ public class DownloadStream {
             var frame = this.frames.pop();
 
             try {
-                for (var data : frame.data) {
+                for (int i = 0, n = frame.data.size(); i < n; i++) {
+                    var data = frame.data.get(i);
                     try {
                         data.resultConsumer.consume(this.downloadBuffer.addr() + data.downloadStreamOffset, data.size);
                     } catch (RuntimeException | Error e) {
@@ -157,9 +169,20 @@ public class DownloadStream {
                 }
             } finally {
                 try {
-                    frame.allocations.forEach(this.allocationArena::free);
+                    for (int i = 0, n = frame.allocations.size(); i < n; i++) {
+                        this.allocationArena.free(frame.allocations.getLong(i));
+                    }
                 } finally {
-                    frame.fence.free();
+                    try {
+                        frame.fence.free();
+                    } finally {
+                        frame.fence = null;
+                        frame.allocations.clear();
+                        frame.data.clear();
+                        if (this.framePool.size() < MAX_POOLED_FRAMES) {
+                            this.framePool.addFirst(frame);
+                        }
+                    }
                 }
             }
         }
@@ -181,7 +204,11 @@ public class DownloadStream {
         rethrow(failure);
     }
 
-    private record DownloadFrame(GlFence fence, LongArrayList allocations, ArrayList<DownloadData> data) {}
+    private static final class DownloadFrame {
+        GlFence fence;
+        final LongArrayList allocations = new LongArrayList();
+        final ArrayList<DownloadData> data = new ArrayList<>();
+    }
     private record DownloadData(GlBuffer target, long downloadStreamOffset, long targetOffset, long size, DownloadResultConsumer resultConsumer) {}
 
 

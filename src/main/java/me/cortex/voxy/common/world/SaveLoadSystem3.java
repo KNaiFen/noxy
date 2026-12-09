@@ -12,9 +12,12 @@ import java.util.Arrays;
 public class SaveLoadSystem3 {
     public static final int STORAGE_VERSION = 0;
 
-    private record SerializationCache(Long2ShortOpenHashMap lutMapCache, MemoryBuffer memoryBuffer) {
+    private record SerializationCache(Long2ShortOpenHashMap lutMapCache, MemoryBuffer memoryBuffer, long[] lutBuf, byte[] solidBuf) {
         public SerializationCache() {
-            this(new Long2ShortOpenHashMap(1024), ThreadLocalMemoryBuffer.create(WorldSection.SECTION_VOLUME*2+WorldSection.SECTION_VOLUME*8+1024));
+            this(new Long2ShortOpenHashMap(1024),
+                    ThreadLocalMemoryBuffer.create(WorldSection.SECTION_VOLUME * 2 + WorldSection.SECTION_VOLUME * 8 + 1024),
+                    new long[256],
+                    new byte[256]);
             this.lutMapCache.defaultReturnValue((short) -1);
         }
     }
@@ -155,20 +158,64 @@ public class SaveLoadSystem3 {
             return deserializeLargePalette(section, ptr, lutBasePtr, lutSize);
         }
 
-        long[] lut = new long[lutSize];
-        boolean[] lutIsSolid = new boolean[lutSize];
-        for (int i = 0; i < lutSize; i++) {
-            lut[i] = MemoryUtil.memGetLong(lutBasePtr + i * 8L);
-            lutIsSolid[i] = !Mapper.isAir(lut[i]);
+        final var cache = CACHE.get();
+        final long[] lut = cache.lutBuf;
+        final int maxValid = lutSize - 1;
+        if (section.lvl == 0) {
+            final byte[] solid = cache.solidBuf;
+            for (int i = 0; i < lutSize; i++) {
+                long voxel = MemoryUtil.memGetLong(lutBasePtr + i * 8L);
+                lut[i] = voxel;
+                solid[i] = (byte) (Mapper.isAir(voxel) ? 0 : 1);
+            }
+            int nonEmptyBlockCount = 0;
+            for (int i = 0; i < WorldSection.SECTION_VOLUME; i += 4) {
+                int idx0 = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr));
+                int idx1 = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr + 2));
+                int idx2 = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr + 4));
+                int idx3 = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr + 6));
+                ptr += 8;
+                if (((maxValid - idx0) | (maxValid - idx1) | (maxValid - idx2) | (maxValid - idx3)) < 0) {
+                    if (idx0 >= lutSize) return invalidIndex(section, idx0, i);
+                    blockData[i] = lut[idx0];
+                    if (idx1 >= lutSize) return invalidIndex(section, idx1, i + 1);
+                    blockData[i + 1] = lut[idx1];
+                    if (idx2 >= lutSize) return invalidIndex(section, idx2, i + 2);
+                    blockData[i + 2] = lut[idx2];
+                    return invalidIndex(section, idx3, i + 3);
+                }
+                blockData[i] = lut[idx0];
+                blockData[i + 1] = lut[idx1];
+                blockData[i + 2] = lut[idx2];
+                blockData[i + 3] = lut[idx3];
+                nonEmptyBlockCount += solid[idx0] + solid[idx1] + solid[idx2] + solid[idx3];
+            }
+            section.nonEmptyBlockCount = nonEmptyBlockCount;
+        } else {
+            for (int i = 0; i < lutSize; i++) {
+                lut[i] = MemoryUtil.memGetLong(lutBasePtr + i * 8L);
+            }
+            for (int i = 0; i < WorldSection.SECTION_VOLUME; i += 4) {
+                int idx0 = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr));
+                int idx1 = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr + 2));
+                int idx2 = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr + 4));
+                int idx3 = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr + 6));
+                ptr += 8;
+                if (((maxValid - idx0) | (maxValid - idx1) | (maxValid - idx2) | (maxValid - idx3)) < 0) {
+                    if (idx0 >= lutSize) return invalidIndex(section, idx0, i);
+                    blockData[i] = lut[idx0];
+                    if (idx1 >= lutSize) return invalidIndex(section, idx1, i + 1);
+                    blockData[i + 1] = lut[idx1];
+                    if (idx2 >= lutSize) return invalidIndex(section, idx2, i + 2);
+                    blockData[i + 2] = lut[idx2];
+                    return invalidIndex(section, idx3, i + 3);
+                }
+                blockData[i] = lut[idx0];
+                blockData[i + 1] = lut[idx1];
+                blockData[i + 2] = lut[idx2];
+                blockData[i + 3] = lut[idx3];
+            }
         }
-        int nonEmptyBlockCount = 0;
-        for (int i = 0; i < WorldSection.SECTION_VOLUME; i++) {
-            int lutIdx = Short.toUnsignedInt(MemoryUtil.memGetShort(ptr)); ptr += 2;
-            if (lutIdx >= lutSize) return invalidIndex(section, lutIdx, i);
-            blockData[i] = lut[lutIdx];
-            nonEmptyBlockCount += lutIsSolid[lutIdx] ? 1 : 0;
-        }
-        if (section.lvl == 0) section.nonEmptyBlockCount = nonEmptyBlockCount;
 
         return true;
     }

@@ -108,50 +108,39 @@ public class WorldUpdater {
 
         //TODO: remove the nonAirCountDelta stuff if level != 0
 
-        {//Do a bunch of funny math
+        {//Do sequential row writes aligned with VoxelizedSection layout
             var secD = worldSection.data;
             int baseSec = bx | (bz << 5) | (by << 10);
             if (lvl == 0) {
-                final int secMsk = 0b1100|(0xf << 5) | (0xf << 10);
-                final int iSecMsk1 = (~secMsk) + 1;
-
-                int secIdx = 0;
-
-                //TODO rotate the loop parralelization
-                // i.e. instead of doing 4 consecutive blocks, which would all be in the same cache line
-                // do 4 seperate rows so they are in different cache lines, should allow
-                // more instruction pipelining (in theory)
-                for (int i = 0; i <= 0xFFF; i+=4) {
-                    int cSecIdx = secIdx + baseSec;
-                    secIdx = (secIdx + iSecMsk1) & secMsk;
-
-                    long oldId0 = secD[cSecIdx+0]; secD[cSecIdx+0] = vdat[i+0];
-                    long oldId1 = secD[cSecIdx+1]; secD[cSecIdx+1] = vdat[i+1];
-                    long oldId2 = secD[cSecIdx+2]; secD[cSecIdx+2] = vdat[i+2];
-                    long oldId3 = secD[cSecIdx+3]; secD[cSecIdx+3] = vdat[i+3];
-
-                    airCount += Mapper.isAir(oldId0)?1:0; didStateChange |= vdat[i+0] != oldId0;
-                    airCount += Mapper.isAir(oldId1)?1:0; didStateChange |= vdat[i+1] != oldId1;
-                    airCount += Mapper.isAir(oldId2)?1:0; didStateChange |= vdat[i+2] != oldId2;
-                    airCount += Mapper.isAir(oldId3)?1:0; didStateChange |= vdat[i+3] != oldId3;
+                int vIdx = 0;
+                for (int y = 0; y < 16; y++) {
+                    int yBase = baseSec + (y << 10);
+                    for (int z = 0; z < 16; z++) {
+                        int rowBase = yBase + (z << 5);
+                        for (int x = 0; x < 16; x++) {
+                            long newId = vdat[vIdx++];
+                            long oldId = secD[rowBase + x];
+                            airCount += Mapper.isAir(oldId) ? 1 : 0;
+                            didStateChange |= newId != oldId;
+                            secD[rowBase + x] = newId;
+                        }
+                    }
                 }
             } else {
-                int baseVIdx = VoxelizedSection.getBaseIndexForLevel(lvl);
-
-                int secMsk = 0xF >> lvl;
-                secMsk |= (secMsk << 5) | (secMsk << 10);
-                int iSecMsk1 = (~secMsk) + 1;
-
-                int secIdx = 0;
-                //TODO: manually unroll and do e.g. 4 iterations per loop
-                for (int i = baseVIdx; i <= (0xFFF >> (lvl * 3)) + baseVIdx; i++) {
-                    int cSecIdx = secIdx + baseSec;
-                    secIdx = (secIdx + iSecMsk1) & secMsk;
-                    long newId = vdat[i];
-                    long oldId = secD[cSecIdx];
-                    didStateChange |= newId != oldId;
-                    wroteNonAir |= !Mapper.isAir(newId);
-                    secD[cSecIdx] = newId;
+                final int size = 16 >> lvl;
+                int vIdx = VoxelizedSection.getBaseIndexForLevel(lvl);
+                for (int y = 0; y < size; y++) {
+                    int yBase = baseSec + (y << 10);
+                    for (int z = 0; z < size; z++) {
+                        int rowBase = yBase + (z << 5);
+                        for (int x = 0; x < size; x++) {
+                            long newId = vdat[vIdx++];
+                            long oldId = secD[rowBase + x];
+                            didStateChange |= newId != oldId;
+                            wroteNonAir |= !Mapper.isAir(newId);
+                            secD[rowBase + x] = newId;
+                        }
+                    }
                 }
             }
         }

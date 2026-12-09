@@ -70,6 +70,9 @@ public class VoxyRenderSystem {
     private final AbstractRenderPipeline pipeline;
     private final GlStateGuard glState = new GlStateGuard();
     private final int[] sourceViewport = new int[4];
+    private final int[] viewportDims = new int[4];
+    private final Matrix4f scratchProjInv = new Matrix4f();
+    private final Matrix4f scratchProjBase = new Matrix4f();
     private boolean inLevelFrame, opaquePrepared;
     private boolean warnedDefaultFramebuffer;
     private DeferredFrame deferredFrame;
@@ -231,9 +234,7 @@ public class VoxyRenderSystem {
         }
 
         //cameraY += 100;
-        var voxyProjection = computeProjectionMat(this.properties, vanillaProjection);
-
-        int[] dims = new int[4];
+        final int[] dims = this.viewportDims;
         glGetIntegerv(GL_VIEWPORT, dims);
 
         int width = dims[2];
@@ -251,10 +252,12 @@ public class VoxyRenderSystem {
             return null;
         }
 
+        var voxyProjection = this.computeProjectionMat(this.properties, vanillaProjection, viewport.projection);
+
         viewport
                 .setVanillaProjection(vanillaProjection)
                 .setProjection(voxyProjection)
-                .setModelView(new Matrix4f(modelView))
+                .setModelView(modelView)
                 .setCamera(cameraX, cameraY, cameraZ)
                 .setScreenSize(width, height)
                 .update();
@@ -316,7 +319,7 @@ public class VoxyRenderSystem {
         if (!sameRaster) return false;
 
         if (!this.opaquePrepared) this.prepareOpaque(viewport);
-        try (var ignored = this.glState.capture()) {
+        try (var ignored = this.glState.captureDepthBlit()) {
             this.pipeline.captureTerrainDepth(depth, viewport.width, viewport.height);
         }
         this.deferredFrame = new DeferredFrame(viewport, sourceFb, depth, width, height, textureWidth, textureHeight, format);
@@ -418,11 +421,11 @@ public class VoxyRenderSystem {
     }
 
 
-    private static Matrix4f computeProjectionMat(RenderProperties properties, Matrix4fc base) {
+    private Matrix4f computeProjectionMat(RenderProperties properties, Matrix4fc base, Matrix4f dest) {
 
         //this jank is to capture the extra crap they inject like viewbobbing
         var rawMCProj = RenderSystem.getProjectionMatrix();
-        var extraProjection = rawMCProj.invert(new Matrix4f()).mul(base);
+        var extraProjection = rawMCProj.invert(this.scratchProjInv).mul(base);
 
         float near = getRenderDistance()<=32.0f?8f:16f;
         near = VoxyClient.disableSodiumChunkRender()?0.1f:near;
@@ -438,9 +441,10 @@ public class VoxyRenderSystem {
         }
 
         return extraProjection.mulLocal(
-                new Matrix4f(rawMCProj)
+                this.scratchProjBase.set(rawMCProj)
                 .m22((properties.isZero2One()?far:(far+near)) / (near - far))
-                .m32((properties.isZero2One()?far:(far+far)) * near / (near - far))
+                .m32((properties.isZero2One()?far:(far+far)) * near / (near - far)),
+                dest
         );
     }
 

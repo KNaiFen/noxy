@@ -1228,6 +1228,10 @@ public class ModelFactory {
         return this.renderMappings;
     }
 
+    public long[] _unsafeRawMetadataAccess() {
+        return this.metadataCache;
+    }
+
     public int getModelId(int blockId) {
         int map = this.renderMappings[blockId];
         if (map == -1) {
@@ -1251,6 +1255,9 @@ public class ModelFactory {
     public boolean isWaterModel(int modelId) { return this.waterModels[modelId]; }
 
     public boolean isSourceWaterBlock(int blockId) {
+        if (this.sourceWaterBlocks == null) {
+            return this.mapper != null && me.cortex.voxy.common.world.other.FlatWaterSummary.fromState(this.mapper.getBlockStateFromBlockId(blockId)) == 2;
+        }
         byte known = this.sourceWaterBlocks[blockId];
         if (known == 0) {
             known = (byte) (me.cortex.voxy.common.world.other.FlatWaterSummary.fromState(this.mapper.getBlockStateFromBlockId(blockId)) == 2 ? 2 : 1);
