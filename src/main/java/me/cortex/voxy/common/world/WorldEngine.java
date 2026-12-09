@@ -134,6 +134,7 @@ public class WorldEngine {
         if (section.tracker != this.sectionTracker) {
             throw new IllegalStateException("Section is not from here");
         }
+        section.markPresent();
         var callback = this.dirtyCallback;
         if (callback != null && (this.coverage==null||!this.coverage.deferUpdate(section,changeState,neighborMsk))) {
             callback.accept(section, changeState, neighborMsk);

@@ -18,13 +18,14 @@ public class UnifiedServiceThreadPool {
 
     public UnifiedServiceThreadPool() {
         this.dedicatedPool = new ThreadGroup("Voxy Dedicated Service");
-        this.serviceManager = new ServiceManager(this::release);
+        this.serviceManager = new ServiceManager(this::release, this::consume);
         this.groupSemaphore = new MultiThreadPrioritySemaphore(this.serviceManager::tryRunAJob);
 
         this.selfBlock = this.groupSemaphore.createBlock();
     }
 
     private final void release(int i) {this.groupSemaphore.pooledRelease(i);}
+    private void consume(int count) {this.groupSemaphore.pooledConsume(count);}
 
     public boolean setNumThreads(int threads) {
         synchronized (this.threads) {

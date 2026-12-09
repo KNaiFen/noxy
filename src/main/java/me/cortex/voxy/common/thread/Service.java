@@ -83,8 +83,8 @@ public class Service {
     public synchronized int shutdown() {
         if (this.isStopping) throw new IllegalStateException("Service not live");
         this.isStopping = true;
-        this.sm.removeService(this);
         int remaining = this.drain();
+        this.sm.removeService(this);
         boolean interrupted = false;
         while (this.runningJobs != 0) {
             try {
@@ -102,14 +102,14 @@ public class Service {
         if (this.isStopping || !this.tasks.tryAcquire()) {
             return false;
         }
-        this.sm.remJobs(1);
+        this.sm.cancelJobs(1);
         return true;
     }
 
     public synchronized int drain() {
         int tasks = this.tasks.drainPermits();
         if (tasks != 0) {
-            this.sm.remJobs(tasks);
+            this.sm.cancelJobs(tasks);
         }
         return tasks;
     }

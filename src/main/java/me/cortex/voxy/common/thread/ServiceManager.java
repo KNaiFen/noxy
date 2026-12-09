@@ -25,13 +25,19 @@ public class ServiceManager {
     }
 
     private final IntConsumer jobRelease;
+    private final IntConsumer jobConsume;
     private final ThreadLocal<ThreadCtx> accelerationContext = ThreadLocal.withInitial(ThreadCtx::new);
     private final AtomicInteger totalJobs = new AtomicInteger();
     private volatile Service[] services = new Service[0];
     private volatile boolean isShutdown = false;
 
     public ServiceManager(IntConsumer jobRelease) {
+        this(jobRelease, count -> {});
+    }
+
+    ServiceManager(IntConsumer jobRelease, IntConsumer jobConsume) {
         this.jobRelease = jobRelease;
+        this.jobConsume = jobConsume;
     }
 
 
@@ -162,12 +168,15 @@ public class ServiceManager {
     }
 
     void remJobs(int remaining) {
-        //TODO:FIXME: THIS NEEDS TO BUBBLE UP TO THE jobRelease thing
-        // AFAK! if this is zero inside the runAJob loop, it must return
-
         if (this.totalJobs.addAndGet(-remaining)<0) {
             throw new IllegalStateException("total jobs <0");
         }
+    }
+
+    void cancelJobs(int remaining) {
+        // Reclaim unclaimed permits before workers can observe an empty pool.
+        this.jobConsume.accept(remaining);
+        this.remJobs(remaining);
     }
 
     void handleException(Service service, Exception exception) {

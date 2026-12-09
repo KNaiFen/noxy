@@ -606,127 +606,12 @@ public class NodeManager {
                     }
                 }
                 rem ^= reqRem;
+                // Materialize ready requests and compact the surviving children in one allocation.
+                if (request.isSatisfied() && this.finishRequest(requestId, request, rem)) rem = 0;
             }
-
             if (rem != 0) {
-                //There are child node entries that need removing
-                // and of course still delete all the old data
-
-
-
-                //Compact the node data with respect to what has been removed
-                int oldPtr = this.nodeData.getChildPtr(nodeId);
-                int oldCount = this.nodeData.getChildPtrCount(nodeId);
-                if (oldPtr == -1) {
-                    throw new IllegalStateException();
-                }
-                int oldExistence = 0;
-                for (int i = 0; i < oldCount; i++) {
-                    if (!this.nodeData.nodeExists(i+oldPtr)) throw new IllegalStateException();
-                    oldExistence |= 1<<getChildIdx(this.nodeData.nodePosition(i+oldPtr));
-                }
-
-                if ((rem&oldExistence)!=rem) {//If rem contains stuff that does not exist, is illegal
-                    throw new IllegalStateException();
-                }
-
-                int remaining = rem^oldExistence;
-
-                if (remaining == 0) {
-                    //This state should only ever occur when a node is inflight, or... if an inner node has existance mask of 0... sigh
-                    if (childExistence != 0 && !this.nodeData.isNodeRequestInFlight(nodeId)) {
-                        throw new IllegalStateException();
-                    }
-                    //TODO: TRIPPLY CHECK THIS IS RIGHT
-                    //TODO: make new SENTINAL value for this!!! NodeStore.NODE_ID_MSK-1
-                    // check in shader aswell!!!
-
-                    this.nodeData.setAllChildrenAreLeaf(nodeId, false);//Children dont exist, therefor set them to false
-                    this.nodeData.setChildPtr(nodeId, SENTINEL_EMPTY_CHILD_PTR);
-                    this.nodeData.setChildPtrCount(nodeId, 8);
-                    for (int i = 0; i < 8; i++) {
-                        if ((rem&(1<<i))==0) continue;
-                        long cPos = makeChildPos(pos, i);
-                        this.recurseRemoveNode(cPos);
-                    }
-                    //this.nodeData.free(oldPtr, oldCount);
-
-                } else {
-
-                    int newCnt = Integer.bitCount(remaining);
-                    int newPtr = this.nodeData.allocate(newCnt);
-                    int prevChildId = oldPtr - 1;
-                    int newChildId = newPtr - 1;
-
-                    boolean allChildNodesLeaf = true;
-                    //Need to compact the old into the new
-                    for (int i = 0; i < 8; i++) {
-                        if ((oldExistence & (1 << i)) == 0) continue;
-                        prevChildId++;
-                        if ((rem & (1 << i)) != 0) {//If we removing
-                            long cPos = makeChildPos(pos, i);
-                            this.recurseRemoveNode(cPos);
-                        } else {//We are compacting
-                            newChildId++;
-                            long cPos = this.nodeData.nodePosition(prevChildId);
-                            if (cPos != makeChildPos(pos, i)) {
-                                throw new IllegalStateException();
-                            }
-
-                            //copy the previous entry to its new location
-                            this.nodeData.copyNode(prevChildId, newChildId);
-
-                            this.clearAllocId(newChildId);
-                            this.clearMoveId(prevChildId, newChildId);
-                            this.clearFreeId(prevChildId);
-
-                            int prevNodeId = this.activeSectionMap.get(cPos);
-                            if ((prevNodeId & NODE_TYPE_MSK) == NODE_TYPE_REQUEST) {
-                                throw new IllegalStateException();
-                            }
-                            if ((prevNodeId & NODE_ID_MSK) != prevChildId) {
-                                throw new IllegalStateException("State inconsistency");
-                            }
-                            allChildNodesLeaf &= (prevNodeId & NODE_TYPE_MSK) == NODE_TYPE_LEAF;
-                            this.activeSectionMap.put(cPos, (prevNodeId & NODE_TYPE_MSK) | newChildId);
-
-                            //Release the old entry
-                            this.nodeData.free(prevChildId);
-                            //Need to invalidate the old and the new
-                            this.invalidateNode(prevChildId);
-                            this.invalidateNode(newChildId);
-                        }
-                    }
-                    this.nodeData.setAllChildrenAreLeaf(nodeId, allChildNodesLeaf);
-
-                    //Put the new childPtr into the map
-                    this.nodeData.setChildPtr(nodeId, newPtr);
-                    this.nodeData.setChildPtrCount(nodeId, newCnt);
-
-                    if (VERIFY_NODE_MANAGER_OPERATIONS) {
-                        //Verify all old is free
-                        for (int i = 0; i < oldCount; i++) {
-                            if (this.nodeData.nodeExists(i + oldPtr)) {
-                                throw new IllegalStateException();
-                            }
-                        }
-                    }
-                }
-
-                //Invalidate the node as data has changed
+                this.rebuildInnerChildren(nodeId, pos, rem, null);
                 this.invalidateNode(nodeId);
-            }
-
-            //TODO: reuse requestId and obj from before (its faster)
-            //Only finish the request after so that compaction of the child msk is correct
-            if (this.nodeData.isNodeRequestInFlight(nodeId)) {//Also only need to do this after/if there are removals to be done
-                int requestId = this.nodeData.getNodeRequest(nodeId);
-                var request = this.childRequests.get(requestId);// TODO: do not assume request is childRequest (it will probably always be)
-                if (request.getPosition() != pos) throw new IllegalStateException("Request is not at pos");
-
-                if (request.isSatisfied()) {
-                    this.finishRequest(requestId, request);
-                }
             }
         }
 
@@ -982,13 +867,18 @@ public class NodeManager {
     }
 
     private void finishRequest(int requestId, NodeChildRequest request) {
+        this.finishRequest(requestId, request, 0);
+    }
+
+    // Returns true when an inner node's old children were rebuilt as part of completion.
+    private boolean finishRequest(int requestId, NodeChildRequest request, int removed) {
         for (int child = 0; child < 8; child++) {
             if (!request.invalidateOldMesh(child)) continue;
             long pos = makeChildPos(request.getPosition(), child);
             this.watcher.unwatch(pos, UPDATE_TYPE_BLOCK_BIT);
             this.watcher.watch(pos, UPDATE_TYPE_BLOCK_BIT);
         }
-        if (!request.isSatisfied()) return;
+        if (!request.isSatisfied()) return false;
         int parentNodeId = this.activeSectionMap.get(request.getPosition());
         if (parentNodeId == -1 || (parentNodeId&NODE_TYPE_MSK)==NODE_TYPE_REQUEST) {
             throw new IllegalStateException("CRITICAL BAD STATE!!! finishRequest tried to finish for a node that no longer exists in the map or has become a request type somehow?!!?!!" + WorldEngine.pprintPos(request.getPosition()) + " " + parentNodeId);
@@ -1011,7 +901,7 @@ public class NodeManager {
             this.invalidateNode(parentNodeId);
 
             //TODO: verify things here
-            return;
+            return false;
         }
         if (parentNodeType==NODE_TYPE_LEAF) {
             int msk = Byte.toUnsignedInt(request.getMsk());
@@ -1082,132 +972,78 @@ public class NodeManager {
                 this.invalidateNode(ppnId&NODE_ID_MSK);
             }
         } else if (parentNodeType==NODE_TYPE_INNER) {
-            //For this, only need to add the nodes to the existing child set thing (shuffle around whatever) dont ever have to remove nodes
-
-            int oldChildPtr = this.nodeData.getChildPtr(parentNodeId);
-            int oldChildCnt = this.nodeData.getChildPtrCount(parentNodeId);
-            if (oldChildPtr == -1) {
-                throw new IllegalStateException();
-            }
-
-            int existingChildMsk = 0;
-
-            //If the pointer is the empty ptr, dont check the count
-            if (oldChildPtr != SENTINEL_EMPTY_CHILD_PTR) {
-                //Ok so technically, it _is ok_ to just add to the end of the childPtr, however, imo that is stupid
-                // and it should follow the logical allocation with respect to the 8 child indices
-                // this means, need to extract the child indices already in the ptr (or technically could use the child existance? but having both and doing verification would be good)
-
-                for (int i = 0; i < oldChildCnt; i++) {
-                    if (!this.nodeData.nodeExists(i + oldChildPtr)) {
-                        throw new IllegalStateException();
-                    }
-                    existingChildMsk |= 1 << getChildIdx(this.nodeData.nodePosition(i + oldChildPtr));
-                }
-            }
-            int reqMsk = Byte.toUnsignedInt(request.getMsk());
-            if ((byte) (existingChildMsk|reqMsk) != this.nodeData.getNodeChildExistence(parentNodeId)) {
-                //System.out.println(Integer.toBinaryString(Byte.toUnsignedInt(this.nodeData.getNodeChildExistence(parentNodeId))));System.out.println(Integer.toBinaryString(existingChildMsk));System.out.println(Integer.toBinaryString(reqMsk));
-                    throw new IllegalStateException("node data existence state does not match pointer mask");
-            }
-
-
-            if ((reqMsk&existingChildMsk)!=0) {
-                throw new IllegalStateException("Overlapping child data!!! BAD");
-            }
-
-            //Create the new allocation
-            int newMsk = reqMsk | existingChildMsk;
-            int newChildPtr = this.nodeData.allocate(Integer.bitCount(newMsk));
-
-            //Need to interlace the old and new data into the new allocation
-            // FOR OLD ALLOCATIONS, NEED TO UPDATE POINTERS
-            int childId = newChildPtr-1;
-            int prevChildId = oldChildPtr-1;
-
-            for (int i = 0; i < 8; i++) {
-                if ((newMsk&(1<<i))==0) continue;
-                childId++;
-
-                if ((reqMsk&(1<<i))!=0) {
-
-                    //Its an entry from the request
-                    long childPos = makeChildPos(request.getPosition(), i);
-
-                    this.nodeData.setNodePosition(childId, childPos);
-                    byte childExistence = request.getChildChildExistence(i);
-                    if (childExistence == 0) {
-
-                        //TODO: make into warning or log error
-                        //throw new IllegalStateException("Request result with child existence of 0");
-
-
-                    }
-                    this.nodeData.setNodeChildExistence(childId, childExistence);
-                    this.nodeData.setNodeGeometry(childId, request.getChildMesh(i));
-
-                    //Mark for update
-                    this.invalidateNode(childId);
-
-                    //Put in map
-                    int pid = this.activeSectionMap.put(childPos, childId|NODE_TYPE_LEAF);
-                    if ((pid&NODE_TYPE_MSK) != NODE_TYPE_REQUEST) {
-                        throw new IllegalStateException("Put node in map from request but type was not request: " + pid + " " + WorldEngine.pprintPos(childPos));
-                    }
-                    this.clearAllocId(childId);
-                } else {
-                    prevChildId++;
-
-                    long pos = this.nodeData.nodePosition(prevChildId);
-
-                    //Its a previous entry, copy it to its new location
-                    this.nodeData.copyNode(prevChildId, childId);
-
-                    this.clearAllocId(childId);
-                    this.clearMoveId(prevChildId, childId);
-                    this.clearFreeId(prevChildId);
-
-                    int prevNodeId = this.activeSectionMap.get(pos);
-                    if ((prevNodeId&NODE_TYPE_MSK) == NODE_TYPE_REQUEST) {
-                        throw new IllegalStateException();
-                    }
-                    if ((prevNodeId&NODE_ID_MSK) != prevChildId) {
-                        throw new IllegalStateException("State inconsistency");
-                    }
-                    this.activeSectionMap.put(pos, (prevNodeId&NODE_TYPE_MSK)|childId);
-                    //Need to invalidate the old and the new
-                    this.invalidateNode(prevChildId);
-                    this.invalidateNode(childId);
-                }
-            }
-
-            //Do final steps
-
-            //Free the old child data
-            if (oldChildPtr != SENTINEL_EMPTY_CHILD_PTR) {
-                this.nodeData.free(oldChildPtr, oldChildCnt);
-            }
-
-            //If the old ptr was sentinal null, this node is now pure leaf children
-            if (oldChildPtr == SENTINEL_EMPTY_CHILD_PTR) {
-                this.nodeData.setAllChildrenAreLeaf(parentNodeId, true);
-            }
-
-            //Free request
+            this.rebuildInnerChildren(parentNodeId, request.getPosition(), removed, request);
             this.childRequests.release(requestId);
-
-            //Update the parent
-            this.nodeData.setChildPtr(parentNodeId, newChildPtr);
-            this.nodeData.setChildPtrCount(parentNodeId, Integer.bitCount(newMsk));
             this.nodeData.setNodeRequest(parentNodeId, NULL_REQUEST_ID);
             this.activeNodeRequestCount--;
             this.nodeData.unmarkRequestInFlight(parentNodeId);
-
-            //Invalidate parent
             this.invalidateNode(parentNodeId);
+            return true;
         } else {
             throw new IllegalStateException();
         }
+        return false;
+    }
+
+    private void rebuildInnerChildren(int parent, long pos, int removed, NodeChildRequest request) {
+        int oldPtr = this.nodeData.getChildPtr(parent);
+        if (oldPtr == -1) throw new IllegalStateException();
+        int oldMask = 0;
+        if (oldPtr != SENTINEL_EMPTY_CHILD_PTR) {
+            int oldCount = this.nodeData.getChildPtrCount(parent);
+            for (int id = oldPtr; id < oldPtr + oldCount; id++) {
+                if (!this.nodeData.nodeExists(id)) throw new IllegalStateException();
+                oldMask |= 1 << getChildIdx(this.nodeData.nodePosition(id));
+            }
+        }
+        if ((removed & oldMask) != removed) throw new IllegalStateException("Removed child has no node");
+        int ready = request == null ? 0 : Byte.toUnsignedInt(request.getMsk());
+        int mask = (oldMask & ~removed) | ready;
+        if (request != null && ((oldMask & ready) != 0 || (byte) mask != this.nodeData.getNodeChildExistence(parent))) {
+            throw new IllegalStateException("Node child existence does not match allocation");
+        }
+        int count = Integer.bitCount(mask);
+        int newPtr = count == 0 ? SENTINEL_EMPTY_CHILD_PTR : this.nodeData.allocate(count);
+        int next = newPtr, prev = oldPtr;
+        boolean allLeaves = count != 0;
+        for (int i = 0; i < 8; i++) {
+            int bit = 1 << i;
+            if (((oldMask | ready) & bit) == 0) continue;
+            long childPos = makeChildPos(pos, i);
+            if ((ready & bit) != 0) {
+                this.nodeData.setNodePosition(next, childPos);
+                this.nodeData.setNodeChildExistence(next, request.getChildChildExistence(i));
+                this.nodeData.setNodeGeometry(next, request.getChildMesh(i));
+                int previous = this.activeSectionMap.put(childPos, next | NODE_TYPE_LEAF);
+                if ((previous & NODE_TYPE_MSK) != NODE_TYPE_REQUEST) throw new IllegalStateException();
+                this.clearAllocId(next);
+                this.invalidateNode(next++);
+            } else {
+                if (this.nodeData.nodePosition(prev) != childPos) throw new IllegalStateException();
+                if ((removed & bit) != 0) {
+                    this.recurseRemoveNode(childPos);
+                } else {
+                    int previous = this.activeSectionMap.get(childPos);
+                    int type = previous & NODE_TYPE_MSK;
+                    if (type == NODE_TYPE_REQUEST || (previous & NODE_ID_MSK) != prev) {
+                        throw new IllegalStateException("State inconsistency");
+                    }
+                    this.nodeData.copyNode(prev, next);
+                    this.clearAllocId(next);
+                    this.clearMoveId(prev, next);
+                    this.clearFreeId(prev);
+                    this.activeSectionMap.put(childPos, type | next);
+                    allLeaves &= type == NODE_TYPE_LEAF;
+                    this.nodeData.free(prev);
+                    this.invalidateNode(prev);
+                    this.invalidateNode(next++);
+                }
+                prev++;
+            }
+        }
+        this.nodeData.setChildPtr(parent, newPtr);
+        this.nodeData.setChildPtrCount(parent, count == 0 ? 8 : count);
+        this.nodeData.setAllChildrenAreLeaf(parent, allLeaves);
     }
 
     //==================================================================================================================

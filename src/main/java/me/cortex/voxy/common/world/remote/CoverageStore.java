@@ -248,7 +248,7 @@ public final class CoverageStore {
         try{synchronized(this){page(x,y,z,true);}}finally{RemoteLodDiagnostics.end(RemoteLodDiagnostics.Metric.CLIENT_COVERAGE_MESH_LOAD,started);}
         if(RemoteLodDiagnostics.mesh())RemoteLodDiagnostics.log("CLIENT mesh_coverage_load node={} level={} page={} can_split={} elapsed_ms={}",node,l,pageKey(x,y,z),canSplit(node),started==0?0:RemoteLodDiagnostics.millis(System.nanoTime()-started));
     }
-    public void meshBegin(int x,int z,int min,int max){if(writeDepth++==0)meshToggle(x,z,min,max);}
+    public void meshBegin(int x,int z,int min,int max){if(writeDepth==0)meshToggle(x,z,min,max);writeDepth++;}
     public void meshEnd(int x,int z,int min,int max){if(--writeDepth==0)meshToggle(x,z,min,max);}
     public synchronized boolean deferUpdate(me.cortex.voxy.common.world.WorldSection section,int flags,int neighbors){
         if(writeDepth==0)return false;
@@ -262,8 +262,18 @@ public final class CoverageStore {
         finally{for(var section:deferredUpdates.keySet())section.release();deferredUpdates.clear();}
     }
     private void meshToggle(int x,int z,int min,int max){
+        if(min>=max)return;
+        // Load every page before making any mesh generation odd.
+        int first=min>>5,last=(max-1)>>5;
+        Page firstPage=page(x,min,z);
+        Page[] otherPages=first==last?null:new Page[last-first];
+        for(int py=first+1;py<=last;py++)otherPages[py-first-1]=page(x,py<<5,z);
         for(int l=0;l<=4;l++)for(int y=min>>(l+1);y<=((max-1)>>(l+1));y++){
-            long k=node(l,x>>(l+1),y,z>>(l+1));Page p=page(x,y<<(l+1),z);int i=meshIndex(k);
+            // Every node spans a power-of-two divisor of the page height (32).
+            int py=y>>(4-l);
+            Page p=py==first?firstPage:otherPages[py-first-1];
+            long k=node(l,x>>(l+1),y,z>>(l+1));
+            int i=meshIndex(k);
             long generation=(++meshSequence<<1)|((p.meshes.get(i)&1)^1);p.meshes.set(i,generation);
             if(l==0)continue;
             int mask=(2<<l)-1,low=y<<(l+1),high=low+mask,faces=0;

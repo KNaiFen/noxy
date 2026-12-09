@@ -1171,6 +1171,7 @@ public class RenderDataFactory {
                                 long meta = this.modelMan.getModelMetadataFromClientId(modelId);
 
                                 if ((this.isCoarse || !ModelQueries.faceHasLayers(Am, (axis << 1) | side))
+                                        && ModelQueries.faceCanBeOccluded(Am, (axis << 1) | side)
                                         && ModelQueries.faceOccludes(meta, (axis << 1) | (1 - side))) {
                                     fail = true;
                                 }
@@ -1187,6 +1188,7 @@ public class RenderDataFactory {
                             failB = true;
                         } else {
                             if ((this.isCoarse || !ModelQueries.faceHasLayers(Am, (axis << 1) | (1 - side)))
+                                    && ModelQueries.faceCanBeOccluded(Am, (axis << 1) | (1 - side))
                                     && ModelQueries.faceOccludes(nB, (axis << 1) | (side))) {
                                 failB = true;
                             }
@@ -1430,9 +1432,8 @@ public class RenderDataFactory {
         if (fluid && ModelQueries.containsFluid(metadata)) {
             int fluidId = this.modelMan.getFluidClientStateId((int) (quad >>> 26) & 65535);
             metadata = this.modelMan.getModelMetadataFromClientId(fluidId);
-            // Keep the existing positive-X pass type for waterlogged geometry.
             quad = (quad & ~(0xFFFFL << 26)) | ((long) fluidId << 26);
-            if (side == 0) quad = (quad & ~0b110L) | getQuadTyping(metadata);
+            quad = (quad & ~0b110L) | getQuadTyping(metadata);
         }
         int blockId = Mapper.getBlockId(neighbor);
         if (blockId != 0 && this.canCullNeighborFace(neighbor, 4 | side)) {

@@ -86,7 +86,8 @@ public class ActiveSectionTracker {
             if (holder != null) {//Return already loaded entry
                 section = holder.obj;
                 if (section != null) {
-                    section.acquire();
+                    if (nullOnEmpty && section.isEmptyUnstored()) section = null;
+                    else section.acquire();
                     lock.unlockRead(stamp);
                     return section;
                 }
@@ -174,6 +175,7 @@ public class ActiveSectionTracker {
                     int sky = 15;
                     int block = 0;
                     Arrays.fill(section.data, Mapper.composeMappingId((byte) (sky|(block<<4)),0,0));
+                    section.markEmptyUnstored();
                 }
                 section.acquire(1);
             }
@@ -181,17 +183,10 @@ public class ActiveSectionTracker {
             section.acquire(preAcquireCount);//pre acquire amount
             VolatileHolder.POST_ACQUIRE_COUNT.set(holder, preAcquireCount);
 
-            //TODO: mark if the section was loaded null
-
             synchronized (holder) {
                 holder.obj = section;
                 holder.notifyAll();
             }
-            if (nullOnEmpty && status == 1) {//If its air return null as stated, release the section aswell
-                section.release();
-                return null;
-            }
-            return section;
         } else {
             // Only competing misses wait. Cache hits keep the read-lock fast path.
             // Finish the acquisition even when interrupted: the loader may already
@@ -207,23 +202,16 @@ public class ActiveSectionTracker {
                 if (holder.failure instanceof Error failure) throw failure;
             }
 
-            //Try to acquire a pre lock
-            if (0<((int)VolatileHolder.POST_ACQUIRE_COUNT.getAndAdd(holder, -1))) {
-                //We managed to acquire one of the pre locks, so just return the section
-                return section;
-            } else {
-                //lock.lock();
-                {//Dont think need to lock here
-                    if (section.tryAcquire()) {
-                        return section;
-                    }
-                }
-                //lock.unlock();
-
-                //We failed everything, try get it again
+            // Use a reserved reference or acquire one if we missed the reservation.
+            if ((int) VolatileHolder.POST_ACQUIRE_COUNT.getAndAdd(holder, -1) <= 0 && !section.tryAcquire()) {
                 return this.acquire(key, nullOnEmpty);
             }
         }
+        if (nullOnEmpty && section.isEmptyUnstored()) {
+            section.release();
+            return null;
+        }
+        return section;
     }
 
     void tryUnload(WorldSection section, int hints) {

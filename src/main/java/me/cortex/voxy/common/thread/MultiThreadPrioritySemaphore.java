@@ -114,6 +114,10 @@ public class MultiThreadPrioritySemaphore {
         }
     }
 
+    void pooledConsume(int count) {
+        while (count-- > 0 && this.pooledSemaphore.tryAcquire()) {}
+    }
+
     private boolean tryRun(Block block) {
         if (!this.pooledSemaphore.tryAcquire()) {//No jobs for the unified pool
             return false;
@@ -126,9 +130,17 @@ public class MultiThreadPrioritySemaphore {
             if (2 <= status) {//2 and 3 mean failed to find a service that can currently run, but should try again after a delay
                 try {
                     if (block.localSemaphore.tryAcquire(10, TimeUnit.MILLISECONDS)) {//Await 10 millis for a local job to come in
-                        //We do this confusing thing
-                        block.blockSemaphore.tryAcquire();//Try acquire the block that we just got
-                        this.pooledRelease(1);//We need to release back into the pool
+                        block.blockSemaphore.tryAcquire();
+                        this.pooledSemaphore.release();
+                        // A block may have spent its wakeup while this worker held the permit.
+                        // Restore a pooled wakeup only if none remains beyond its local permits.
+                        for (var waiting : this.blocks) {
+                            synchronized (waiting) {
+                                if (waiting.blockSemaphore.availablePermits() <= waiting.localSemaphore.availablePermits()) {
+                                    waiting.blockSemaphore.release();
+                                }
+                            }
+                        }
                         return true;
                     }
                 } catch (InterruptedException e) {

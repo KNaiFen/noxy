@@ -61,8 +61,12 @@ public final class WorldSection {
     volatile boolean isDirty;
     // A newly created AIR node still needs its first stored snapshot.
     private volatile boolean stored;
+    private volatile boolean emptyUnstored;
     public boolean isStored(){return this.stored;}
-    public void markStored(){this.stored=true;}
+    public void markStored(){this.stored=true;this.markPresent();}
+    boolean isEmptyUnstored(){return this.emptyUnstored;}
+    void markEmptyUnstored(){this.emptyUnstored=true;}
+    void markPresent(){this.emptyUnstored=false;}
 
     //When the first bit is set it means its loaded
     @SuppressWarnings("all")
@@ -216,6 +220,7 @@ public final class WorldSection {
         int idx = getIndex(x,y,z);
         long old = this.data[idx];
         this.data[idx] = id;
+        if (old != id) this.markPresent();
         return old;
     }
 
@@ -254,6 +259,7 @@ public final class WorldSection {
             next = (byte) ((prev&(~msk))|(child.getNonEmptyChildren()!=0?msk:0));
         } while (!NON_EMPTY_CHILD_HANDLE.compareAndSet(this, prev, next));
 
+        if (prev != next) this.markPresent();
         return ((prev!=0)^(next!=0))?2:(prev!=next?1:0);
     }
 
@@ -282,11 +288,13 @@ public final class WorldSection {
             prev = this.getNonEmptyChildren();
             next = (byte) (((int)NON_EMPTY_BLOCK_HANDLE.get(this))==0?0:0xFF);
         } while (!NON_EMPTY_CHILD_HANDLE.compareAndSet(this, prev, next));
+        if (prev != next) this.markPresent();
         return prev != next;
     }
 
     public void _unsafeSetNonEmptyChildren(byte nonEmptyChildren) {
         NON_EMPTY_CHILD_HANDLE.set(this, nonEmptyChildren);
+        if (nonEmptyChildren != 0) this.markPresent();
     }
 
     public static WorldSection _createRawUntrackedUnsafeSection(int lvl, int x, int y, int z) {
@@ -295,6 +303,7 @@ public final class WorldSection {
 
     public void markDirty() {
         IS_DIRTY_HANDLE.getAndSet(this, true);
+        this.markPresent();
     }
 
 
