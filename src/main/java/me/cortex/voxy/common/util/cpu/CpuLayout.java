@@ -157,28 +157,6 @@ public class CpuLayout {
     }
 //? }
 
-    public static void main(String[] args) throws InterruptedException {
-//? if 1.21.1 {
-        System.err.println(Arrays.toString(CORES));
-        setThreadAffinity(CORES[0], CORES[1]);
-        for (int i = 0; i < 20; i++) {
-            int finalI = i;
-            new Thread(()->{
-                setThreadAffinity(CORES[finalI&3]);
-                Random r = new Random();
-                int j= 0;
-                while (r.nextLong()!=0) {
-                    j++;
-                }
-                System.out.println(j);
-            }).start();
-        }
-        while (true) {
-            Thread.sleep(100);
-        }
-//? }
-    }
-
     public static int getCoreCount() {
 //? if 1.20.1 {
         return Runtime.getRuntime().availableProcessors();
