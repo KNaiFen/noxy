@@ -175,11 +175,12 @@ public class AsyncUploadCheck {
             verify(geometry, 11);
             if (added.get() != 1) throw new AssertionError("Top-level delta did not resume with geometry");
 
-            var request = new MemoryBuffer(16).zero();
-            MemoryUtil.memPutInt(request.address, 1);
-            MemoryUtil.memPutInt(request.address + 8, (int) (parent >>> 32));
-            MemoryUtil.memPutInt(request.address + 12, (int) parent);
-            nodes.submitRequestBatch(request);
+            var submitRequest = AsyncNodeManager.class.getDeclaredMethod("submitRequestBatch", int.class, MemoryBuffer.class);
+            submitRequest.setAccessible(true);
+            var request = new MemoryBuffer(8).zero();
+            MemoryUtil.memPutInt(request.address, (int) (parent >>> 32));
+            MemoryUtil.memPutInt(request.address + 4, (int) parent);
+            submitRequest.invoke(nodes, 1, request);
             awaitResult(nodes);
             nodes.tick(nodeBuffer, cleaner);
             submit.invoke(nodes, mesh(child, 12, 1024, consumed));
