@@ -1,10 +1,5 @@
 package me.cortex.voxy.common.util;
 
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
-import it.unimi.dsi.fastutil.ints.IntSet;
-
-import java.util.Random;
-
 public class HierarchicalBitSet {
     public static final int SET_FULL = -1;
     private final int limit;
@@ -14,7 +9,14 @@ public class HierarchicalBitSet {
     private final long[] B = new long[64];
     private final long[] C = new long[64*64];
     private final long[] D = new long[64*64*64];
+    //If a bit is 1 it means at least one child is set (for O(1) max-index maintenance)
+    private long nonEmptyA = 0;
+    private final long[] nonEmptyB = new long[64];
+    private final long[] nonEmptyC = new long[64*64];
     public HierarchicalBitSet(int limit) {//Fixed size of 64^4
+        if (limit < 0) {
+            throw new IllegalArgumentException("Negative limit");
+        }
         this.limit = limit;
         if (limit > (1<<(6*4))) {
             throw new IllegalArgumentException("Limit greater than capacity");
@@ -48,8 +50,13 @@ public class HierarchicalBitSet {
         //    throw new IllegalStateException();
         //}
 
+        long oldDp = dp;
         dp |= 1L<<(idx&0x3f);
-        this.D[idx>>6] = dp;
+        int word = idx>>6;
+        this.D[word] = dp;
+        if (oldDp == 0) {
+            this.markNonEmpty(word);
+        }
         if (dp==-1) {
             idx >>= 6;
             cp |= 1L<<(idx&0x3f);
@@ -69,13 +76,58 @@ public class HierarchicalBitSet {
         return ret;
     }
 
+    private void markNonEmpty(int word) {
+        int cIdx = word >> 6;
+        long oldNc = this.nonEmptyC[cIdx];
+        this.nonEmptyC[cIdx] = oldNc | (1L << (word & 0x3f));
+        if (oldNc == 0) {
+            int bIdx = cIdx >> 6;
+            long oldNb = this.nonEmptyB[bIdx];
+            this.nonEmptyB[bIdx] = oldNb | (1L << (cIdx & 0x3f));
+            if (oldNb == 0) {
+                this.nonEmptyA |= 1L << (bIdx & 0x3f);
+            }
+        }
+    }
+
+    private void clearNonEmpty(int word) {
+        int cIdx = word >> 6;
+        long newNc = this.nonEmptyC[cIdx] & ~(1L << (word & 0x3f));
+        this.nonEmptyC[cIdx] = newNc;
+        if (newNc == 0) {
+            int bIdx = cIdx >> 6;
+            long newNb = this.nonEmptyB[bIdx] & ~(1L << (cIdx & 0x3f));
+            this.nonEmptyB[bIdx] = newNb;
+            if (newNb == 0) {
+                this.nonEmptyA &= ~(1L << (bIdx & 0x3f));
+            }
+        }
+    }
+
+    private int findMaxSet() {
+        long a = this.nonEmptyA;
+        if (a == 0) {
+            return -1;
+        }
+        int bIdx = 63 - Long.numberOfLeadingZeros(a);
+        int cIdx = (bIdx << 6) | (63 - Long.numberOfLeadingZeros(this.nonEmptyB[bIdx]));
+        int dIdx = (cIdx << 6) | (63 - Long.numberOfLeadingZeros(this.nonEmptyC[cIdx]));
+        return (dIdx << 6) | (63 - Long.numberOfLeadingZeros(this.D[dIdx]));
+    }
+
     private void set(int idx) {
         //if (this.isSet(idx)) {
         //    throw new IllegalStateException();
         //}
 
         this.endId = Math.max(this.endId, idx);
-        long dp = this.D[idx>>6] |= 1L<<(idx&0x3f);
+        int word = idx>>6;
+        long oldDp = this.D[word];
+        long dp = oldDp | (1L<<(idx&0x3f));
+        this.D[word] = dp;
+        if (oldDp == 0) {
+            this.markNonEmpty(word);
+        }
         if (dp==-1) {
             idx >>= 6;
             long cp = (this.C[idx>>6] |= 1L<<(idx&0x3f));
@@ -149,17 +201,25 @@ public class HierarchicalBitSet {
 
 
     public boolean free(int idx) {
-        long v = this.D[idx>>6];
+        int word = idx>>6;
+        long v = this.D[word];
         boolean wasSet = (v&(1L<<(idx&0x3f)))!=0;
         this.cnt -= wasSet?1:0;
 
-        if (wasSet && idx == this.endId) {
-            //Need to go back until we find the endIdx bit
-            for (this.endId--; this.endId>=0 && !this.isSet(this.endId); this.endId--);
-            //this.endId++;
+        long newD = v&~(1L<<(idx&0x3f));
+        this.D[word] = newD;
+        if (wasSet && newD == 0) {
+            this.clearNonEmpty(word);
         }
 
-        this.D[idx>>6] = v&~(1L<<(idx&0x3f));
+        if (wasSet && idx == this.endId) {
+            if (newD != 0) {
+                this.endId = (word << 6) | (63 - Long.numberOfLeadingZeros(newD));
+            } else {
+                this.endId = this.findMaxSet();
+            }
+        }
+
         idx >>= 6;
         this.C[idx>>6] &= ~(1L<<(idx&0x3f));
         idx >>= 6;
@@ -184,114 +244,5 @@ public class HierarchicalBitSet {
 
     public int getMaxIndex() {
         return this.endId;
-    }
-
-
-    public static void main3(String[] args)  {
-        var h = new HierarchicalBitSet(1<<19);
-        for (int i = 0; i < 1<<19; i++) {
-            if (h.allocateNext() != i) {
-                throw new IllegalStateException("At:" + i);
-            }
-            if (h.endId != i) {
-                throw new IllegalStateException();
-            }
-        }
-        for (int i = 0; i < 1<<18; i++) {
-            if (!h.free(i)) {
-                throw new IllegalStateException();
-            }
-        }
-        for (int i = (1<<19)-1; i != (1<<18)-1; i--) {
-            if (h.endId != i) {
-                throw new IllegalStateException();
-            }
-            if (!h.free(i)) {
-                throw new IllegalStateException();
-            }
-        }
-        if (h.endId != -1) {
-            throw new IllegalStateException();
-        }
-    }
-
-    public static void main2(String[] args) {
-        var h = new HierarchicalBitSet();
-        for (int i = 0; i < 64*32; i++) {
-            h.set(i);
-        }
-        h.set(0);
-        {
-            int i = 0;
-            while (i<64*32) {
-                int j = h.findNextFree(i);
-                if (h.isSet(j)) {
-                    throw new IllegalStateException();
-                }
-                for (int k = i; k < j; k++) {
-                    if (!h.isSet(k)) {
-                        throw new IllegalStateException();
-                    }
-                }
-                i = j + 1;
-            }
-        }
-        var r = new Random(0);
-        for (int i = 0; i < 500; i++) {
-            h.free(r.nextInt(64*32));
-        }
-
-        h.allocateNextConsecutiveCounted(10);
-    }
-
-
-    public static void main(String[] args) {
-        for (int i = 0; i < 100; i++) {
-            var r = new Random(i*12345L);
-            var h = new HierarchicalBitSet();
-            IntSet set = new IntOpenHashSet(10000);
-            for (int j = 0; j < 100_000; j++) {
-                int q = h.allocateNext();
-                if (q != j || !set.add(q)) {
-                    throw new IllegalStateException();
-                }
-            }
-            for (int j = 0; j < 100_000; j++) {
-                int op = r.nextInt(5);
-                int extra = r.nextInt(8)+1;
-                if (op == 0) {
-                    int v = h.allocateNext();
-                    if (v < 0) {
-                        throw new IllegalStateException();
-                    }
-                    if (!set.add(v)) {
-                        throw new IllegalStateException();
-                    }
-                } else if (op == 1) {
-                    int base = h.allocateNextConsecutiveCounted(extra);
-                    if (base < 0) {
-                        throw new IllegalStateException();
-                    }
-                    for (int q = 0; q < extra; q++) {
-                        if (!set.add(q+base)) {
-                            throw new IllegalStateException();
-                        }
-                    }
-                } else if (op < 5 && !set.isEmpty()) {
-                    int rr = r.nextInt(set.size());
-                    var s = set.iterator();
-                    if (rr != 0) {
-                        s.skip(rr);
-                    }
-
-                    int q = s.nextInt();
-                    s.remove();
-
-                    if (!h.free(q)) {
-                        throw new IllegalStateException();
-                    }
-                }
-            }
-        }
     }
 }

@@ -24,6 +24,9 @@ import static org.lwjgl.opengl.GL33.*;
 public class IrisShaderPatch {
     /** Immutable shader-pack request; the pipeline publishes its effective parameters. */
     public record WorldCurvature(int contract,boolean enabled,float radiusBlocks,float protectedRadiusBlocks) {
+        public WorldCurvature {
+            if (!Float.isFinite(radiusBlocks) || radiusBlocks <= 0f) enabled = false;
+        }
         public static final WorldCurvature OFF=new WorldCurvature(0,false,0,0);
         public float inverseTwoRadius(){return enabled?1/(2*radiusBlocks):0;}
     }
