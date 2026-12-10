@@ -81,13 +81,23 @@ public final class SectionPoolAndSaveLimitCheck {
             var failure = field(SectionSavingService.class, "storageFailure");
             outstanding.set(limit - 1);
             check(saving.canAcceptIngest(), "Ingest paused below the limit");
+            check(saving.canAcceptFinalIngest(), "Final ingest paused below the limit");
             outstanding.set(limit);
             check(!saving.canAcceptIngest(), "Ingest accepted at the limit");
+            if (limit < 1200) {
+                check(saving.canAcceptFinalIngest(), "Final unload ingest dropped in low/mid-heap soft-limit band");
+                outstanding.set(1199);
+                check(saving.canAcceptFinalIngest(), "Final unload ingest paused below 1200 ceiling");
+            }
+            outstanding.set(1200);
+            check(!saving.canAcceptFinalIngest(), "Final unload ingest accepted at 1200 ceiling");
             outstanding.set(0);
             failure.set(saving, new IllegalStateException("expected storage failure"));
             check(!saving.canAcceptIngest(), "Ingest accepted with a storage failure");
+            check(!saving.canAcceptFinalIngest(), "Final ingest accepted with a storage failure");
             failure.set(saving, null);
             check(saving.canAcceptIngest(), "Ingest did not resume after recovery");
+            check(saving.canAcceptFinalIngest(), "Final ingest did not resume after recovery");
         } finally {
             saving.shutdown();
             manager.shutdown();

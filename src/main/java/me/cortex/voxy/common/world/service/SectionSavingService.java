@@ -15,6 +15,7 @@ import me.cortex.voxy.common.util.Pair;
 // might have some issues with threading if the same section is saved from multiple threads?
 public class SectionSavingService {
     private static final int SOFT_MAX_QUEUE_SIZE = 5_000;
+    private static final int FINAL_INGEST_SOFT_LIMIT = 1200;
     private static final int INGEST_SOFT_LIMIT = computeIngestSoftLimit(Runtime.getRuntime().maxMemory());
 
     static int computeIngestSoftLimit(long maxMemory) {
@@ -179,4 +180,6 @@ public class SectionSavingService {
     public boolean hasStorageFailure() { return this.storageFailure != null; }
 
     public boolean canAcceptIngest() { return this.storageFailure == null && this.getTaskCount() < INGEST_SOFT_LIMIT; }
+
+    public boolean canAcceptFinalIngest() { return this.storageFailure == null && this.getTaskCount() < FINAL_INGEST_SOFT_LIMIT; }
 }

@@ -80,7 +80,7 @@ public class VoxelIngestService {
             while(finalUpdate&&existing==null&&this.pending.size()>=MAX_PENDING&&!this.stopping){
                 // An unload has no later event to retry. Bound RAM by backpressuring
                 // this rare saturated path, rather than dropping its final state.
-                if(world.instanceIn!=null&&!world.instanceIn.savingServiceRateLimiter.getAsBoolean())return false;
+                if(world.instanceIn!=null&&!world.instanceIn.canAcceptFinalIngest())return false;
                 try{this.pending.wait(10);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IllegalStateException("Interrupted retaining final chunk snapshot",e);}
                 existing=this.pending.get(key);
             }
@@ -114,11 +114,13 @@ public class VoxelIngestService {
 
     private boolean enqueueIngest(WorldEngine engine, LevelChunk chunk,boolean finalUpdate) {
         boolean saveThrottled = false;
+        boolean finalSaveThrottled = false;
         if (engine.instanceIn != null) {
             if (engine.instanceIn.hasStorageFailure()) return false;
             if (!engine.instanceIn.savingServiceRateLimiter.getAsBoolean()) {
                 if (!finalUpdate) return false;
                 saveThrottled = true;
+                finalSaveThrottled = !engine.instanceIn.canAcceptFinalIngest();
             }
         }
         var remote=me.cortex.voxy.common.world.remote.RemoteLodHooks.handler;
@@ -157,11 +159,11 @@ public class VoxelIngestService {
             for (var section : chunk.getSections()) {
                 i++;
                 if (section == null || !shouldIngestSection(section, chunk.getPos().x, i, chunk.getPos().z)) continue;
-                boolean accepted = this.enqueue(engine,section,chunk.getPos().x,i,chunk.getPos().z,null,null,finalUpdate,saveThrottled);
-                if(saveThrottled){anyUpdated|=accepted;continue;}
+                boolean accepted = this.enqueue(engine,section,chunk.getPos().x,i,chunk.getPos().z,null,null,finalUpdate,finalSaveThrottled);
+                if(finalSaveThrottled){anyUpdated|=accepted;continue;}
                 if(!accepted)return false;
             }
-            return !saveThrottled || anyUpdated;
+            return !finalSaveThrottled || anyUpdated;
         }
 
         if (!gotLighting) {
@@ -188,11 +190,11 @@ public class VoxelIngestService {
             //if (blNone && slNone) {
             //    continue;
             //}
-            boolean accepted = this.enqueue(engine,section,chunk.getPos().x,i,chunk.getPos().z,bl,sl,finalUpdate,saveThrottled);
-            if(saveThrottled){anyUpdated|=accepted;continue;}
+            boolean accepted = this.enqueue(engine,section,chunk.getPos().x,i,chunk.getPos().z,bl,sl,finalUpdate,finalSaveThrottled);
+            if(finalSaveThrottled){anyUpdated|=accepted;continue;}
             if(!accepted)return false;
         }
-        return !saveThrottled || anyUpdated;
+        return !finalSaveThrottled || anyUpdated;
     }
 
     public int getTaskCount() {
