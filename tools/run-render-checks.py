@@ -20,7 +20,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 JAVA = Path(os.environ.get('JAVA_HOME', 'C:/Program Files/Java/jdk-21')) / 'bin'
 paths = runtime_paths(BUILD, OUT, neoforge)
 cp = os.pathsep.join([str(OUT), *dict.fromkeys(paths)])
-checks = args.checks or ['StorageBackendCheck', 'NoxyConfigCheck', 'SettingsCheck', 'ServiceBudgetCheck', 'ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
+checks = args.checks or ['StorageBackendCheck', 'NoxyConfigCheck', 'SettingsCheck', 'ServiceBudgetCheck', 'SectionPoolAndSaveLimitCheck', 'ModelSwitchCheck', 'BiomeCheck', 'BiomeUploadBatchCheck', 'TraversalCheck', 'TranslucentCheck', 'SceneUniformCheck', 'HiZCheck', 'MeshWaitCheck', 'ModelUploadCheck',
                          'ShadowContractCheck', 'ShadowTraversalCheck', 'ShadowLifecycleCheck', 'ShadowCommandCheck',
                          'EmptyMeshRaceCheck', 'NeighborMeshRaceCheck', 'LodSeamCheck', 'MeshPassCheck', 'LayeredMeshCheck', 'SeasonalSnowCheck', 'SeasonRefreshCheck', 'MeshSingleFlightCheck', 'OccupancyBatchCheck', 'UnchangedSnapshotCheck', 'CoveredSaveCheck', 'SnapshotConversionCheck', 'ChunkBoundsReloadCheck', 'ObjectDepthCheck', 'SamplerLifecycleCheck', 'GlStateRestoreCheck', 'SablePlotGuardCheck', 'SableDepthOcclusionCheck', 'UploadStreamCheck', 'AsyncUploadCheck', 'CoverageCheckpointCheck', 'RenderInitFailureCheck', 'CompatHardeningCheck']
 if neoforge and not args.checks:
@@ -57,6 +57,9 @@ for name in checks:
     elif name == 'ModelSwitchCheck':
         for layers, depth in [('false','false'), ('true','false'), ('true','true')]:
             run([*launch, name, client_extra, layers, depth], name+'-'+layers+'-'+depth)
+    elif name == 'SectionPoolAndSaveLimitCheck':
+        for heap, pool, ingest in [('2G', '64', '512'), ('4G', '128', '800'), ('7G', '256', '1200')]:
+            run([launch[0], f'-Xmx{heap}', *launch[1:], name, pool, ingest], name + '-' + heap)
     elif name == 'SablePlotGuardCheck':
         for mode in ('absent', 'no-platform', 'present'):
             run([*launch, name, mode], name+'-'+mode)

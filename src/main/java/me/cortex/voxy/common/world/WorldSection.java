@@ -35,11 +35,15 @@ public final class WorldSection {
     }
 
 
-    //TODO: should make it dynamically adjust the size allowance based on memory pressure/WorldSection allocation rate (e.g. is it doing a world import)
-    private static final int ARRAY_REUSE_CACHE_SIZE = 400;//500;//32*32*32*8*ARRAY_REUSE_CACHE_SIZE == number of bytes
-    //TODO: maybe just swap this to a ConcurrentLinkedDeque
+    private static final int ARRAY_REUSE_CACHE_SIZE = computeReuseCacheSize(Runtime.getRuntime().maxMemory());
     private static final AtomicInteger ARRAY_REUSE_CACHE_COUNT = new AtomicInteger(0);
     private static final ConcurrentLinkedDeque<long[]> ARRAY_REUSE_CACHE = new ConcurrentLinkedDeque<>();
+
+    static int computeReuseCacheSize(long maxMemory) {
+        if (maxMemory < (1L << 32) - (200L << 20)) return 64;
+        if (maxMemory < (6L << 30)) return 128;
+        return 256;
+    }
 
 
     public final int lvl;
@@ -186,14 +190,22 @@ public final class WorldSection {
     }
 
     void _releaseArray() {
-        if (VERIFY_WORLD_SECTION_EXECUTION && this.data == null) {
+        long[] array = this.data;
+        if (VERIFY_WORLD_SECTION_EXECUTION && array == null) {
             throw new IllegalStateException();
         }
-        if (ARRAY_REUSE_CACHE_COUNT.get() < ARRAY_REUSE_CACHE_SIZE) {
-            ARRAY_REUSE_CACHE.add(this.data);
-            ARRAY_REUSE_CACHE_COUNT.incrementAndGet();
-        }
         this.data = null;
+        if (array == null) return;
+
+        // Reserve capacity before publishing the array to a borrower.
+        for (;;) {
+            int current = ARRAY_REUSE_CACHE_COUNT.get();
+            if (current >= ARRAY_REUSE_CACHE_SIZE) return;
+            if (ARRAY_REUSE_CACHE_COUNT.compareAndSet(current, current + 1)) {
+                ARRAY_REUSE_CACHE.add(array);
+                return;
+            }
+        }
     }
 
 
