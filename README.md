@@ -5,7 +5,9 @@ Noxy is an LoD rendering mod for minecraft
 
 本工作区的开发与上游同步说明见 [统一文档](../docs/noxy/README.md)。
 
-当前版本为 `0.1.40`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.40+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.40+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+当前版本为 `0.1.41`，同时支持 **Minecraft 1.20.1（Forge 47.4.0+）** 与 **Minecraft 1.21.1（NeoForge 21.1.228+）**，Windows 安装包名为 `noxy-0.1.41+1.20.1-legacyforge-windows.jar` 与 `noxy-0.1.41+1.21.1-neoforge-windows.jar`，模组显示名为 Noxy；它保留结构化诊断与原生 Voxy SR 全距离深度，并修复粗细 LOD 交界的边界面误剔除。内部 Mod ID `voxy` 保留兼容，升级时替换旧包，不要同时安装。
+
+`0.1.41` 修复低堆本地摄取模式下区块卸载最终快照被保存软限提前丢弃的隐患，磁盘存储格式与多人准入保持向后兼容（`displayTest="IGNORE_ALL_VERSION"`，老 `.voxy` 缓存零迁移直接复用）：`SectionSavingService` 新增 `canAcceptFinalIngest()` 并经 `VoxyInstance` 暴露，`VoxelIngestService` 保留普通摄取与远程回压的按堆软限（`<3896 MiB: 512` / `<6 GiB: 800` / `>=6 GiB: 1200`），同时让本地区块卸载 `finalUpdate` 在存储健康时保持原有的 `1200` 缓冲上限，避免 `<6 GiB` 堆客户端快速跑图卸载修改区块时丢失最后一份 LOD 快照；`SectionPoolAndSaveLimitCheck` 补齐三档堆（`2G/4G/7G`）最终快照准入与故障恢复断言。建议配套 Voxy Distant `0.2.76` 与 Photon-Noxy `0.4.48`。
 
 `0.1.40` 聚焦上传流非阻塞回收、可选模型上传首项让步与区段数组池并发/按堆分级加固，磁盘存储格式与多人准入保持向后兼容（`displayTest="IGNORE_ALL_VERSION"`，老 `.voxy` 缓存零迁移直接复用）：`UploadStream` 新增非阻塞完成帧回收 `reclaimCompletedFrames()` 供 `canUpload()` 复用，并在 `rawUploadAddress()` 调用 `tick(false)` 后优先重试分配再退回 `glFinish()`（同时补齐 `glFinishCount` 计数）；`ModelFactory` 在开启 `noxy.budgetModelUploads`（默认仍为 `false`）且非 Frex 模式下启用带 `deferredHead` 防饥饿的有界首项让步，且未提交任何模型时跳过空提交；`WorldSection._releaseArray()` 改为 CAS 先占位再入队消除并发超容越界，同时将 `ARRAY_REUSE_CACHE_SIZE`（`64/128/256`）与 `SectionSavingService.INGEST_SOFT_LIMIT`（`512/800/1200`）按 JVM 最大堆分级（`<3896 MiB` / `<6 GiB` / `>=6 GiB`）；补齐离线三档堆压测与并发门禁，并在 305-Mod 双机 256 区块冷/热缓存（含飞行、长距 TP 与主世界↔下界切维）下完成实机验收。建议配套 Voxy Distant `0.2.75` 与 Photon-Noxy `0.4.48`。
 
