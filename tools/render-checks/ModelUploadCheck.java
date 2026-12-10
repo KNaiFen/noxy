@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.*;
 import it.unimi.dsi.fastutil.ints.*;
 import me.cortex.voxy.client.core.gl.*;
 import me.cortex.voxy.client.core.model.ModelStore;
+import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import me.cortex.voxy.common.util.MemoryBuffer;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
@@ -31,7 +32,7 @@ public class ModelUploadCheck {
         field(type,"idMappings").set(factory,ids);field(type,"fluidStateLUT").set(factory,fluids);
         field(type,"renderMappings").set(factory,ids.clone());
         var queue=new ConcurrentLinkedDeque<>();field(type,"uploadResults").set(factory,queue);
-        field(type,"uploadedBatches").set(factory,new ConcurrentLinkedDeque<>());
+        var uploadedBatches=new ConcurrentLinkedDeque<IntArrayList>();field(type,"uploadedBatches").set(factory,uploadedBatches);
         var publish=type.getDeclaredMethod("publishUploadedModels");publish.setAccessible(true);
         field(type,"pendingMappings").set(factory,new Int2ObjectOpenHashMap<IntArrayList>());
         field(type,"uploadedModels").set(factory,new boolean[1<<16]);
@@ -55,9 +56,22 @@ public class ModelUploadCheck {
         AtomicInteger woke=new AtomicInteger();AtomicReference<Thread> wakeThread=new AtomicReference<>();
         factory.awaitModel(1,true,()->{woke.incrementAndGet();wakeThread.set(Thread.currentThread());});
         if(woke.get()!=0||factory._unsafeRawAccess()[1]!=-1)throw new AssertionError("Model visible before upload");
-        var worker=Executors.newSingleThreadExecutor(r->new Thread(r,"Model publication test"));
+        var stream=UploadStream.INSTANCE;
+        int capacity=(int)stream.capacity(), modelBytes=UploadStream.alignUpAlloc(ModelStore.MODEL_SIZE);
+        var deferredHead=field(type,"deferredHead");
+        var caddr=field(UploadStream.class,"caddr");
+        Object head=queue.peek();
+        stream.rawUploadAddress(capacity-modelBytes);stream.commit();
+        long uncommitted=stream.rawUploadAddress(modelBytes);
+        if(!stream.hasInFlight()||stream.canUpload(modelBytes))throw new AssertionError("Fixture staging is not blocked by committed allocations");
+        if(factory.processUploads(0)||queue.peek()!=head||!uploadedBatches.isEmpty()||factory._unsafeRawAccess()[1]!=-1
+                ||woke.get()!=0||caddr.getLong(stream)!=uncommitted||deferredHead.get(factory)!=head)
+            throw new AssertionError("Blocked first item must stay queued without a commit or publication");
+        stream.tick();glFinish();stream.tick();
+        if(!stream.canUpload(capacity))throw new AssertionError("Fixture staging did not retire");
+        var worker=Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("Model publication test").factory());
         for(int done=1;done<=4;done++){
-            factory.processUploads(0);
+            if(!factory.processUploads(0)||deferredHead.get(factory)!=null)throw new AssertionError("Admitted model did not submit or clear deferral");
             if(queue.size()!=4-done)throw new AssertionError("Budget did not split FIFO");
             if(factory._unsafeRawAccess()[done]!=-1)throw new AssertionError("Render thread published mappings");
             worker.submit(()->{try{publish.invoke(factory);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}}).get();
@@ -75,6 +89,21 @@ public class ModelUploadCheck {
             int stride=(48*32>>level)*4;
             for(int m=1;m<=4;m++)if(pixels.get((m*48>>level)*4)!=(byte)(m*10))throw new AssertionError("Mip upload differs");MemoryUtil.memFree(pixels);
         }
+        for(boolean allowDeferFirst:new boolean[]{true,false}){
+            int model=allowDeferFirst?22:23;
+            stream.tick();glFinish();stream.tick();
+            stream.rawUploadAddress(capacity);stream.commit();
+            Object entry=ctor.newInstance();field(entryType,"modelId").set(entry,model);queue.add(entry);
+            if(!stream.hasInFlight()||stream.canUpload(modelBytes))throw new AssertionError("Fixture staging is not full");
+            if(allowDeferFirst&&(factory.processUploads(0)||queue.peek()!=entry||!uploadedBatches.isEmpty()
+                    ||deferredHead.get(factory)!=entry||!stream.hasInFlight()||stream.canUpload(modelBytes)))
+                throw new AssertionError("First pressure attempt must defer without freeing staging");
+            if(!factory.processUploads(0,allowDeferFirst)||!queue.isEmpty()||deferredHead.get(factory)!=null
+                    ||uploadedBatches.size()!=1||!uploadedBatches.peek().equals(IntList.of(model)))
+                throw new AssertionError(allowDeferFirst?"Repeatedly blocked head did not advance":"Non-deferring mode stalled on first item");
+            worker.submit(()->{try{publish.invoke(factory);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}}).get();
+        }
+        System.out.println("MODEL_ADMISSION_PASS first defer without commit/publication, released staging readback, repeated pressure progress, non-deferring mode");
         // Complete the old-stride models and relocation together; defer the new-stride tail.
         Class<?> biomeType=loader.loadClass(name+"$BiomeUploadResult");var biomeCtor=biomeType.getDeclaredConstructor(int.class,int.class);biomeCtor.setAccessible(true);
         Object biome=biomeCtor.newInstance(2,1);MemoryBuffer biomeColours=(MemoryBuffer)field(biomeType,"biomeColourBuffer").get(biome);
@@ -88,6 +117,10 @@ public class ModelUploadCheck {
         for(int b=0;b<3;b++)MemoryUtil.memPutInt(laterColours.address+b*4L,0xFF667788+b);
         var laterPairs=(MemoryBuffer)field(biomeType,"modelBiomeIndexPairs").get(laterBiome);MemoryUtil.memPutLong(laterPairs.address,1);
         ((AtomicInteger)field(type,"biomeUploads").get(factory)).incrementAndGet();queue.add(laterBiome);
+        stream.tick();glFinish();stream.tick();
+        stream.rawUploadAddress(capacity-modelBytes);stream.commit();
+        if(!stream.canUpload(modelBytes)||stream.canUpload(modelBytes+UploadStream.BASE_ALLOCATION_ALIGNEMENT))
+            throw new AssertionError("Fixture must leave space for the model but not its relocation");
         factory.processUploads(0);
         worker.submit(()->{try{publish.invoke(factory);}catch(ReflectiveOperationException e){throw new RuntimeException(e);}}).get();worker.shutdown();
         if(queue.size()!=3||((AtomicInteger)field(type,"biomeUploads").get(factory)).get()!=1)throw new AssertionError("Later relocation forced the first transaction past its budget");
@@ -120,7 +153,6 @@ public class ModelUploadCheck {
         MemoryUtil.memPutLong(relocationPairs.address,12L);MemoryUtil.memPutLong(relocationPairs.address+8,13L|(3L<<32));
         envelope.add(relocation);var frozen=List.copyOf(envelope);envelope.clear();
         streamBytes+=me.cortex.voxy.client.core.rendering.util.UploadStream.alignUpAlloc(24)+2L*me.cortex.voxy.client.core.rendering.util.UploadStream.alignUpAlloc(4);
-        var stream=me.cortex.voxy.client.core.rendering.util.UploadStream.INSTANCE;
         stream.commit();
         if(!stream.canUpload(streamBytes))throw new AssertionError("Fixture finite transaction unavailable");
         boolean oversized=false;try{stream.canUpload((1L<<26)+1);}catch(IllegalArgumentException expected){oversized=true;}
@@ -148,6 +180,31 @@ public class ModelUploadCheck {
         for(int model=12;model<=13;model++){glGetNamedBufferSubData(models.id,model*64L+28,offsets);if(offsets.getInt(0)!=(model-12)*3)throw new AssertionError("Old stride survived relocation");}MemoryUtil.memFree(offsets);
         Object pending;while((pending=queue.poll())!=null)free.invoke(pending);
         System.out.println("FINITE_REAL_UPLOAD_PASS prefix=3 concurrent_tail=8 aligned_bytes="+actualAligned+" oversize_rejected commit_then_mapping colors_and_offsets_readback");
+
+        // After a relocation has submitted, a following oversized relocation waits for the next tick.
+        NoxyRenderConfig.CONFIG.budgetModelUploads=true;
+        publish.invoke(factory);
+        var biomeUploads=(AtomicInteger)field(type,"biomeUploads").get(factory);
+        Object first=biomeCtor.newInstance(1,1), large=biomeCtor.newInstance(capacity/4,1);
+        MemoryUtil.memPutInt(((MemoryBuffer)field(biomeType,"biomeColourBuffer").get(first)).address,0xFF123456);
+        MemoryUtil.memPutLong(((MemoryBuffer)field(biomeType,"modelBiomeIndexPairs").get(first)).address,1);
+        var largeColours=((MemoryBuffer)field(biomeType,"biomeColourBuffer").get(large)).zero();
+        MemoryUtil.memPutInt(largeColours.address,0xFF234567);
+        MemoryUtil.memPutInt(largeColours.address+capacity-4L,0xFF345678);
+        MemoryUtil.memPutLong(((MemoryBuffer)field(biomeType,"modelBiomeIndexPairs").get(large)).address,1L|(17L<<32));
+        queue.add(first);queue.add(large);biomeUploads.set(2);
+        if(!factory.processUploads(TimeUnit.SECONDS.toNanos(30))||queue.size()!=1||queue.peek()!=large||biomeUploads.get()!=1)
+            throw new AssertionError("Oversized relocation should defer after submission");
+        if(!factory.processUploads(0)||!queue.isEmpty()||biomeUploads.get()!=0)
+            throw new AssertionError("Oversized relocation at the head must submit in chunks");
+        colours=(GlBuffer)field(storeType,"modelColourBuffer").get(store);
+        int[] sample=new int[1];glGetNamedBufferSubData(colours.id,0,sample);
+        if(sample[0]!=0xFF234567)throw new AssertionError("First oversized chunk differs");
+        glGetNamedBufferSubData(colours.id,capacity-4L,sample);
+        if(sample[0]!=0xFF345678)throw new AssertionError("Last oversized chunk differs");
+        glGetNamedBufferSubData(models.id,ModelStore.MODEL_SIZE+28L,sample);
+        if(sample[0]!=17)throw new AssertionError("Oversized relocation offset differs");
+        System.out.println("MODEL_RELOCATION_PRESSURE_PASS atomic old-stride prefix; oversized relocation deferred then completed with GPU readback");
         models.free();colours.free();atlas.free();if(glGetError()!=GL_NO_ERROR)throw new AssertionError("GL error");
         GLFW.glfwDestroyWindow(w);GLFW.glfwTerminate();
         System.out.println("MODEL_UPLOAD_PASS budget/FIFO, pre-upload hidden mappings, duplicate before/after upload, one wake, metadata and four mips, atomic biome relocation with budgeted tail, disabled drain");

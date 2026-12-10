@@ -1,4 +1,6 @@
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import me.cortex.voxy.client.core.gl.GlBuffer;
+import me.cortex.voxy.client.core.gl.GlFence;
 import me.cortex.voxy.client.core.rendering.util.UploadStream;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
@@ -46,6 +48,28 @@ public class UploadStreamCheck {
         System.out.println("UNCOMMITTED_UPLOAD_PASS pressure and tick(false) preserve staged copies");
     }
 
+    @SuppressWarnings("unchecked")
+    private static void fillWithCompletedFrame(UploadStream stream, GlBuffer target) throws Exception {
+        // Fast drivers can signal the new fence during tick itself. Hold an earlier fence
+        // in the queue so tick still creates the real frame and the next operation reclaims it.
+        class HeldFence extends GlFence {
+            boolean released;
+            @Override public boolean signaled() { return this.released && super.signaled(); }
+        }
+        var held = new HeldFence();
+        var framesField = UploadStream.class.getDeclaredField("frames"); framesField.setAccessible(true);
+        var frames = (java.util.Deque<Object>) framesField.get(stream);
+        var frame = Class.forName(UploadStream.class.getName() + "$UploadFrame").getDeclaredConstructor(GlFence.class, LongArrayList.class);
+        frame.setAccessible(true);
+        frames.add(frame.newInstance(held, new LongArrayList()));
+        MemoryUtil.memSet(stream.upload(target, 0, 4096), 0x29, 4096);
+        stream.commit();
+        stream.tick();
+        glFinish();
+        held.released = true;
+        if (frames.size() != 2) throw new AssertionError("Fixture needs an unreclaimed completed frame");
+    }
+
     public static void main(String[] args) throws Exception {
         if (!GLFW.glfwInit()) throw new AssertionError("GLFW");
         GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
@@ -54,7 +78,7 @@ public class UploadStreamCheck {
         long window = GLFW.glfwCreateWindow(32, 32, "Upload stream", 0, 0);
         GLFW.glfwMakeContextCurrent(window); GL.createCapabilities();
         var stream = new UploadStream(4096);
-        var target = new GlBuffer(256);
+        var target = new GlBuffer(4096);
         var address = UploadStream.class.getDeclaredField("caddr"); address.setAccessible(true);
         if (!stream.canUpload(4096)) throw new AssertionError("Empty stream admission");
         stream.rawUploadAddress(4096);
@@ -62,6 +86,21 @@ public class UploadStreamCheck {
         if (stream.canUpload(64)) throw new AssertionError("In-flight allocation admitted twice");
         stream.tick(); glFinish(); stream.tick();
         if (!stream.canUpload(4096)) throw new AssertionError("Completed frame not reclaimed");
+        var finishCount = UploadStream.class.getDeclaredField("glFinishCount"); finishCount.setAccessible(true);
+        fillWithCompletedFrame(stream, target);
+        long finishes = finishCount.getLong(stream);
+        if (!stream.canUpload(4096) || stream.hasInFlight() || finishCount.getLong(stream) != finishes)
+            throw new AssertionError("Admission did not reclaim a completed frame without waiting");
+        fillWithCompletedFrame(stream, target);
+        long reclaimed = stream.rawUploadAddress(4096);
+        if (finishCount.getLong(stream) != finishes) throw new AssertionError("Pressure called glFinish after reclaiming enough space");
+        MemoryUtil.memSet(stream.getBaseAddress() + reclaimed, 0x6c, 4096);
+        stream.commit();
+        glCopyNamedBufferSubData(stream.getRawBufferId(), target.id, reclaimed, 0, 4096);
+        int[] recycled = new int[1024]; glGetNamedBufferSubData(target.id, 0, recycled);
+        for (int value : recycled) if (value != 0x6c6c6c6c) throw new AssertionError("Reclaimed upload was corrupted");
+        stream.tick(); glFinish(); stream.tick();
+        System.out.println("NONBLOCKING_UPLOAD_PASS admission and raw allocation reclaimed completed frames; zero staging glFinish calls");
         for (int frame = 0; frame < 128; frame++) {
             long first = stream.rawUploadAddress(64);
             MemoryUtil.memSet(stream.getBaseAddress() + first, frame, 64);

@@ -163,6 +163,7 @@ public class ModelFactory {
 
     private final ConcurrentLinkedDeque<ResultUploader> uploadResults = new ConcurrentLinkedDeque<>();
     private final ConcurrentLinkedDeque<IntArrayList> uploadedBatches = new ConcurrentLinkedDeque<>();
+    private ResultUploader deferredHead;
 
     private Object2IntMap<BlockState> customBlockStateIdMapping;
 
@@ -441,10 +442,17 @@ public class ModelFactory {
     }
 
     public boolean processUploads(long budgetNanos) {
+        return this.processUploads(budgetNanos, true);
+    }
+
+    public boolean processUploads(long budgetNanos, boolean allowDeferFirst) {
         long deadline = System.nanoTime() + budgetNanos;
         boolean budgeted = NoxyRenderConfig.CONFIG.budgetModelUploads;
         var upload = this.uploadResults.peek();
-        if (upload==null) return false;
+        if (upload == null) {
+            this.deferredHead = null;
+            return false;
+        }
         IntArrayList completed = budgeted ? new IntArrayList() : null;
 
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
@@ -458,8 +466,12 @@ public class ModelFactory {
             long bytes = upload.uploadBytes();
             if (bytes > stream.capacity() || !stream.canUpload(bytes)) {
                 if (submitted && budgeted && !beforeRelocation) break;
-                // The first result must make progress. A relocation must also finish
-                // before we publish the batch; commit prior copies before any wait.
+                if (!submitted && budgeted && allowDeferFirst && !beforeRelocation
+                        && bytes <= stream.capacity() && stream.hasInFlight() && upload != this.deferredHead) {
+                    this.deferredHead = upload;
+                    break;
+                }
+                // A relocation or a head that must make progress may wait on prior copies.
                 stream.commit();
             }
             this.uploadResults.remove();
@@ -467,6 +479,7 @@ public class ModelFactory {
             int modelId = upload instanceof ModelBakeResultUpload model ? model.modelId : -1;
             upload.upload(this.storage);
             upload.free();
+            this.deferredHead = null;
             if (modelId == -1) {
                 this.biomeUploads.decrementAndGet();
             }
@@ -479,6 +492,7 @@ public class ModelFactory {
             if (budgeted && !beforeRelocation && System.nanoTime() >= deadline) break;
             upload = this.uploadResults.peek();
         } while (upload != null);
+        if (!submitted) return false;
         UploadStream.INSTANCE.commit();
         if (budgeted) {
             // The GL commit precedes publication. Mapping and mesh wakeups belong to the model worker.

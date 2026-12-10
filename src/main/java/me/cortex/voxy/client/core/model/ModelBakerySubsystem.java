@@ -47,11 +47,15 @@ public class ModelBakerySubsystem {
     public void start() { this.processingThread.start(); }
 
     public void tick(long totalBudget) {
+        this.tick(totalBudget, true);
+    }
+
+    public void tick(long totalBudget, boolean allowDeferFirst) {
         if (this.processingThreadException != null) {
             Logger.error(this.processingThreadException.getStackTrace().toString(), this.processingThreadException);
             throw new RuntimeException(this.processingThreadException);
         }
-        if (this.factory.processUploads(totalBudget)) LockSupport.unpark(this.processingThread);
+        if (this.factory.processUploads(totalBudget, allowDeferFirst)) LockSupport.unpark(this.processingThread);
     }
 
     public void shutdown() {

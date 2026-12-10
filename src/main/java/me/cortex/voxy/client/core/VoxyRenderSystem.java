@@ -400,7 +400,9 @@ public class VoxyRenderSystem {
 
             while (this.renderDistanceTracker.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());//While FF is active, run until everything is processed
             TimingStatistics.H.start();
-            do { this.modelService.tick(me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.modelUploadBudgetMicros * 1000L); } while (VoxyClient.isFrexActive() && !this.modelService.areQueuesEmpty());
+            do {
+                this.modelService.tick(me.cortex.voxy.common.config.NoxyRenderConfig.CONFIG.modelUploadBudgetMicros * 1000L, !VoxyClient.isFrexActive());
+            } while (VoxyClient.isFrexActive() && !this.modelService.areQueuesEmpty());
             TimingStatistics.H.stop();
             GPUTiming.INSTANCE.marker();
             TimingStatistics.postDynamic.stop();
@@ -455,7 +457,7 @@ public class VoxyRenderSystem {
         //If frex is running we must tick everything to ensure correctness
         UploadStream.INSTANCE.tick();
         //Done here as is allows less gl state resetup
-        this.modelService.tick(100_000_000);
+        this.modelService.tick(100_000_000, false);
         GL11.glFinish();
         return this.nodeManager.hasWork() || this.renderGen.getTaskCount()!=0 || !this.modelService.areQueuesEmpty();
     }

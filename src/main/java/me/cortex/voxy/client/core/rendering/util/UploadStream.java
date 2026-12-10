@@ -42,6 +42,7 @@ public class UploadStream {
 
     private long caddr = -1;
     private long offset = 0;
+    private long glFinishCount;
     public void upload(GlBuffer buffer, long destOffset, MemoryBuffer data) {//Note: does not free data, nor does it commit
         data.cpyTo(this.upload(buffer, destOffset, data.size));
     }
@@ -66,10 +67,17 @@ public class UploadStream {
     public boolean canUpload(long bytes) {
         if (bytes == 0) return true;
         if (bytes > this.uploadBuffer.size()) throw new IllegalArgumentException("Upload transaction exceeds stream capacity: " + bytes);
-        return this.allocationArena.canAlloc((int) alignUp(bytes, BASE_ALLOCATION_ALIGNEMENT));
+        int aligned = (int) alignUp(bytes, BASE_ALLOCATION_ALIGNEMENT);
+        if (this.allocationArena.canAlloc(aligned)) return true;
+        this.reclaimCompletedFrames();
+        return this.allocationArena.canAlloc(aligned);
     }
 
     public long capacity() { return this.uploadBuffer.size(); }
+
+    public boolean hasInFlight() {
+        return !this.frames.isEmpty() || !this.committedAllocations.isEmpty();
+    }
 
     public long rawUploadAddress(int size) {
         if (size < 0) {
@@ -92,8 +100,11 @@ public class UploadStream {
             }
             this.caddr = this.allocationArena.alloc((int) size);//TODO: replace with allocFromLargest
             for (int attempts = 0; this.caddr == SIZE_LIMIT && attempts < 9; attempts++) {
-                if (this.frames.isEmpty() && this.committedAllocations.isEmpty()) break;
+                if (!this.hasInFlight()) break;
                 this.tick(false);
+                this.caddr = this.allocationArena.alloc(size);
+                if (this.caddr != SIZE_LIMIT || !this.hasInFlight()) break;
+                this.glFinishCount++;
                 glFinish();
                 this.tick(false);
                 this.caddr = this.allocationArena.alloc(size);
@@ -153,6 +164,10 @@ public class UploadStream {
             this.committedAllocations = new LongArrayList();
         }
 
+        this.reclaimCompletedFrames();
+    }
+
+    private void reclaimCompletedFrames() {
         while (!this.frames.isEmpty()) {
             //Since the ordering of frames is the ordering of the gl commands if we encounter an unsignaled fence
             // all the other fences should also be unsignaled
